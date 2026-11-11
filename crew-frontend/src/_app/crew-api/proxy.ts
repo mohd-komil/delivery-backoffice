@@ -4,6 +4,7 @@ import { crewApiBasePath, crewApiPath } from '../../shared/lib/crew-path';
 const authCookie = 'crew_session';
 const noStore = { 'Cache-Control': 'private, no-store' };
 const backendOrigin = z.enum(['http://127.0.0.1:3001', 'http://localhost:3001']);
+const isolatedBackendOrigin = z.literal('http://127.0.0.1:3011');
 const commandBodyLimit = 4096;
 const attemptFailureBodyLimit = 16 * 1024; // Allow a 2,000-character reason with JSON escapes.
 const finishBodyLimit = 32 * 1024 * 1024; // Base64 for 20 MiB of photos, plus line notes and signatures.
@@ -18,7 +19,8 @@ function problem(status: number, message: string): Response {
 
 function backendBaseUrl(cloud: boolean): URL | null {
   if (!cloud) {
-    const local = backendOrigin.safeParse(process.env.CREW_API_ORIGIN ?? 'http://127.0.0.1:3001');
+    const allowed = process.env.BACKOFFICE_TEST === '1' ? z.union([backendOrigin, isolatedBackendOrigin]) : backendOrigin;
+    const local = allowed.safeParse(process.env.CREW_API_ORIGIN ?? 'http://127.0.0.1:3001');
     return local.success ? new URL(local.data) : null;
   }
 
@@ -36,6 +38,15 @@ function endpoint(method: string, segments: string[]): CrewEndpoint | undefined 
     if (method === 'POST' && (key === 'login' || key === 'logout')) {
       return { path: `/api/crew/auth/${key}`, bodyLimit: commandBodyLimit };
     }
+  }
+  if (resource === 'routes') {
+    if (method === 'GET' && segments.length === 1) return { path: '/api/crew/routes' };
+    if (!z.uuid().safeParse(key).success) return undefined;
+    if (method === 'GET' && segments.length === 2) return { path: `/api/crew/routes/${key}` };
+    if (method === 'POST' && segments.length === 3 && ['depart', 'returning', 'return'].includes(action ?? '')) {
+      return { path: `/api/crew/routes/${key}/${action}`, bodyLimit: attemptFailureBodyLimit };
+    }
+    return undefined;
   }
   if (resource !== 'visits') return undefined;
   if (method === 'GET' && segments.length === 1) return { path: '/api/crew/visits' };
