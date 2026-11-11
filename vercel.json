@@ -7,7 +7,9 @@
     },
     "backend": {
       "root": "backoffice-backend",
-      "framework": "nestjs"
+      "framework": "nestjs",
+      "entrypoint": "src/main.ts",
+      "outputDirectory": "."
     },
     "crew": {
       "root": "crew-frontend",
