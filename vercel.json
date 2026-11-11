@@ -7,9 +7,8 @@
     },
     "backend": {
       "root": "backoffice-backend",
-      "framework": "nestjs",
-      "entrypoint": "src/main.ts",
-      "outputDirectory": "."
+      "runtime": "container",
+      "entrypoint": "Dockerfile"
     },
     "crew": {
       "root": "crew-frontend",
