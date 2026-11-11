@@ -1,0 +1,51 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "backoffice": {
+      "root": "backoffice-frontend",
+      "framework": "nextjs"
+    },
+    "backend": {
+      "root": "backoffice-backend",
+      "framework": "nestjs"
+    },
+    "crew": {
+      "root": "crew-frontend",
+      "framework": "nextjs",
+      "bindings": [
+        {
+          "type": "service",
+          "service": "backend",
+          "format": "url",
+          "env": "BACKEND_URL"
+        }
+      ]
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/crew",
+      "destination": {
+        "service": "crew"
+      }
+    },
+    {
+      "source": "/crew/(.*)",
+      "destination": {
+        "service": "crew"
+      }
+    },
+    {
+      "source": "/api/((?![Cc][Rr][Ee][Ww](?:/|$)).*)",
+      "destination": {
+        "service": "backend"
+      }
+    },
+    {
+      "source": "/(.*)",
+      "destination": {
+        "service": "backoffice"
+      }
+    }
+  ]
+}

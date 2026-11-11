@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, rename, writeFile } from 'node:fs/promises';
-import path from 'node:path';
 import { ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import type { EntityManager } from 'typeorm';
@@ -170,9 +168,7 @@ export class Execution {
       await this.store.audit(manager, authorized.actor, 'evidence.demo_upload_started', { id, appointmentId: authorized.appointmentId }, delivery.id);
     });
     try {
-      await mkdir(this.files.directory, { recursive: true });
-      await writeFile(path.join(this.files.directory, `${id}.pending`), file.bytes, { flag: 'wx' });
-      await rename(path.join(this.files.directory, `${id}.pending`), path.join(this.files.directory, id));
+      await this.files.writeStoredFile(id, file);
       await this.store.db.source.transaction(async (manager) => {
         await manager.query('SELECT pg_advisory_xact_lock(7041001)');
         const delivery = await this.store.get(authorized.deliveryId, manager, true);

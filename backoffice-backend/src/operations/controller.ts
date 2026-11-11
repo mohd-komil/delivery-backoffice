@@ -6,6 +6,7 @@ import { Operations } from './operations';
 import { DeliveryStore } from './store';
 import { Files } from '../evidence/files';
 import { sendPrivateDownload } from '../evidence/download-response';
+import { prepareStagedUpload, readUploadPayload } from '../evidence/staged-upload';
 import { Importer } from '../integration/importer';
 import { DeliveryMap } from '../routing/delivery-map';
 
@@ -77,9 +78,19 @@ export class OperationsController {
   @Get('calendar') calendar(@Query() query:unknown) { return this.operations.calendar(query); }
   @Get('imports') imports() { return this.importer.list(); }
   @Post('imports') runImport(@Req() request:unknown) { return this.importer.run(actor(request)); }
-  @Post('deliveries/:id/files') upload(@Param('id') id:string,@Body() body:unknown,@Req() request:unknown) { return this.files.upload(IdSchema.parse(id),body,actor(request)); }
+  @Post('deliveries/:id/files/upload')
+  prepareFileUpload(@Param('id') id: string, @Body() body: unknown, @Req() request: unknown) {
+    const resourceId = IdSchema.parse(id);
+    return prepareStagedUpload({ action: 'delivery-file', resourceId, actorId: actor(request).id }, body, () => this.store.get(resourceId));
+  }
+  @Post('deliveries/:id/files')
+  async upload(@Param('id') id: string, @Body() body: unknown, @Req() request: unknown) {
+    const resourceId = IdSchema.parse(id);
+    const principal = actor(request);
+    const input = await readUploadPayload({ action: 'delivery-file', resourceId, actorId: principal.id }, body, () => this.store.get(resourceId));
+    return this.files.upload(resourceId, input, principal);
+  }
   @Get('deliveries/:id/files/:fileId') async download(@Param('id') id:string,@Param('fileId') fileId:string,@Res() response:Response<unknown>) {
-    const result=await this.files.download(IdSchema.parse(id),IdSchema.parse(fileId));
-    sendPrivateDownload(response, result);
+    await sendPrivateDownload(response, await this.files.streamDownload(IdSchema.parse(id), IdSchema.parse(fileId)));
   }
 }

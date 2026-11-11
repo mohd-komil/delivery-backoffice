@@ -4,12 +4,15 @@ import { defaultLocale, resolveLocale } from '@/i18n/config';
 import { workPlanErrorMessage } from '@/i18n/work-plan';
 
 const rawApiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:3001/api';
-const parsedApiUrl = z.url().parse(rawApiUrl);
-const apiOrigin = new URL(parsedApiUrl);
-if (!['http:', 'https:'].includes(apiOrigin.protocol) || apiOrigin.username || apiOrigin.password) {
-  throw new Error('NEXT_PUBLIC_API_URL must be an HTTP URL without credentials.');
+function apiBaseUrl(value: string): string {
+  if (value === '/api') return value;
+  const parsed = new URL(z.url().parse(value));
+  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+    throw new Error('NEXT_PUBLIC_API_URL must be /api or an HTTP URL without credentials.');
+  }
+  return value.replace(/\/$/, '');
 }
-export const API_URL = parsedApiUrl.replace(/\/$/, '');
+export const API_URL = apiBaseUrl(rawApiUrl);
 
 const errorSchema = z.object({ message: z.union([z.string(), z.array(z.string())]).optional() });
 

@@ -5,6 +5,7 @@ import { useFormatter, useLocale, useTranslations } from 'next-intl';
 import { useRef, useState } from 'react';
 import { z } from 'zod';
 import { API_URL } from '@/lib/api';
+import { evidenceUploadBody } from '@/lib/evidence-upload';
 import type { DeliveryDetail, Appointment } from '@/lib/contracts';
 import { sourceLineLabel } from '@/lib/source';
 import { formatDateTime } from '@/lib/time';
@@ -132,7 +133,8 @@ function UploadForm({ detail, command, replacement, onUploaded }: { detail: Deli
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(payload)));
     const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
     if (uploadReceipt.current?.fingerprint !== fingerprint) uploadReceipt.current = { fingerprint, requestId: crypto.randomUUID() };
-    await command('/files', { ...payload, requestId: uploadReceipt.current.requestId });
+    const body = await evidenceUploadBody(detail.delivery.id, { ...payload, requestId: uploadReceipt.current.requestId });
+    await command('/files', body);
     uploadReceipt.current = null;
     onUploaded();
   }}>

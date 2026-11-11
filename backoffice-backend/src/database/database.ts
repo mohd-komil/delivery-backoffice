@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { Global, Injectable, Module, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { DataSource, EntitySchema, type EntityManager } from 'typeorm';
 import { z } from 'zod';
-import { applicationUrl } from '../config';
+import { applicationUrl, config } from '../config';
 import { InitialSchema1793700000000 } from './migration';
 import { RelationalParticipants1793700100000 } from './participants-migration';
 import { UniqueDefaultCrew1793700200000 } from './default-crew-migration';
@@ -22,7 +22,11 @@ export const DeliveryRecordSchema = new EntitySchema<{id:string;source_instance:
 });
 export const applicationMigrations=[InitialSchema1793700000000,RelationalParticipants1793700100000,UniqueDefaultCrew1793700200000,ParticipantSkills1793700300000,VehicleTransport1793700400000,CrewSession1793700500000,FailedAttempt1793700600000,RouteDraft1793700700000,DestinationEntrance1793700800000,DocumentVersions1793700900000,WorkReadiness1793701000000,RoutePublication1793701100000];
 export function makeDataSource(test = false) {
-  return new DataSource({type:'postgres',url:applicationUrl(test),entities:[DeliveryRecordSchema],migrations:applicationMigrations,synchronize:false,logging:false});
+  return new DataSource({
+    type:'postgres', url:applicationUrl(test), entities:[DeliveryRecordSchema], migrations:applicationMigrations,
+    synchronize:false, logging:false,
+    ...(config().BACKOFFICE_RUNTIME === 'vercel' ? { poolSize: 3, connectTimeoutMS: 10000 } : {}),
+  });
 }
 export type Executor = Pick<EntityManager, 'query'>;
 export async function rows<T>(executor: Executor, schema: z.ZodType<T>, sql: string, parameters: unknown[] = []): Promise<T[]> {

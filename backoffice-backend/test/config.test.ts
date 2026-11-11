@@ -95,6 +95,44 @@ void test('owned PostgreSQL schema isolation options remain valid without allowi
   }
 });
 
+function vercelEnvironment() {
+  const endpoint = 'ep-demo.eu-central-1.aws.neon.tech';
+  return {
+    BACKOFFICE_RUNTIME: 'vercel',
+    FRONTEND_ORIGIN: 'https://delivery-backoffice-demo.vercel.app',
+    DATABASE_URL: `postgresql://app_runtime:synthetic-password@${endpoint}/delivery_backoffice?sslmode=verify-full`,
+    ODOO_DATABASE_URL: `postgresql://odoo_reader:synthetic-password@${endpoint}/odoo_mock?sslmode=verify-full`,
+  };
+}
+
+void test('Vercel runtime uses a shared HTTPS origin and direct Neon targets without a test database', () => {
+  const input = vercelEnvironment();
+  const parsed = parseEnvironment(input);
+  assert.equal(parsed.HOST, '0.0.0.0');
+  assert.equal(parsed.FRONTEND_ORIGIN, input.FRONTEND_ORIGIN);
+  assert.equal(parsed.CREW_FRONTEND_ORIGIN, input.FRONTEND_ORIGIN);
+  assert.equal(parsed.TEST_DATABASE_URL, undefined);
+  assert.equal(parsed.DATABASE_URL, input.DATABASE_URL);
+  assert.throws(() => parseEnvironment({ ...input, BACKOFFICE_TEST: '1' }));
+  assert.throws(() => parseEnvironment({ ...input, TEST_DATABASE_URL: environment().TEST_DATABASE_URL }));
+});
+
+void test('Vercel rejects pooled, insecure or shadowed database targets and cross-site Crew origins', () => {
+  const input = vercelEnvironment();
+  for (const DATABASE_URL of [
+    input.DATABASE_URL.replace('ep-demo.', 'ep-demo-pooler.'),
+    input.DATABASE_URL.replace('verify-full', 'disable'),
+    input.DATABASE_URL.replace('/delivery_backoffice', '/delivery_backoffice_test'),
+    input.DATABASE_URL + '&host=example.com',
+    input.DATABASE_URL + '&sslmode=verify-full',
+    environment().DATABASE_URL,
+  ]) assert.throws(() => parseEnvironment({ ...input, DATABASE_URL }));
+  assert.throws(() => parseEnvironment({ ...input, ODOO_DATABASE_URL: input.ODOO_DATABASE_URL.replace('odoo_reader', 'owner') }));
+  assert.throws(() => parseEnvironment({ ...input, FRONTEND_ORIGIN: input.FRONTEND_ORIGIN + '/' }));
+  assert.throws(() => parseEnvironment({ ...input, FRONTEND_ORIGIN: input.FRONTEND_ORIGIN.replace('https:', 'http:') }));
+  assert.throws(() => parseEnvironment({ ...input, CREW_FRONTEND_ORIGIN: 'https://different-project.vercel.app' }));
+});
+
 void test('config/applicationUrl share the explicitly selected Docker runtime without changing NODE_ENV policy', { concurrency: false }, () => {
   const values = { ...environment('db'), BACKOFFICE_RUNTIME: 'docker', PORT: '3001', FRONTEND_ORIGIN: 'http://127.0.0.1:3000', NODE_ENV: 'production' };
   const originals = new Map(Object.keys(values).map((key) => [key, process.env[key]]));

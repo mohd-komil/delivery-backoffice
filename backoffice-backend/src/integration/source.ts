@@ -31,14 +31,15 @@ const MoveRow = z.object({
 export class OdooSource {
   private readonly dataSource: DataSource;
   constructor() {
-    const url = config().ODOO_DATABASE_URL;
+    const environment = config();
+    const url = environment.ODOO_DATABASE_URL;
     const parsed = new URL(url);
     if (parsed.pathname !== '/odoo_mock' || parsed.username !== 'odoo_reader') {
       throw new Error('The source adapter requires the isolated odoo_mock reader');
     }
     this.dataSource = new DataSource({
       type: 'postgres', url, entities: [], synchronize: false, logging: false,
-      extra: { connectionTimeoutMillis: 3000, statement_timeout: 15000, max: 2 },
+      extra: { connectionTimeoutMillis: environment.BACKOFFICE_RUNTIME === 'vercel' ? 10000 : 3000, statement_timeout: 15000, max: 2 },
     });
   }
 

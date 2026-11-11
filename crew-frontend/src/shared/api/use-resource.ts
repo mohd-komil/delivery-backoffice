@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiResult } from './client';
+import { crewPath } from '@/shared/lib/crew-path';
 
 export type ResourceState<T> =
   | { state: 'loading' }
@@ -42,7 +43,7 @@ export function useCrewResource<T>(load: (signal: AbortSignal) => Promise<ApiRes
         ? { ...previous, refreshError: status }
         : { state: 'error', status });
 
-      if (status === 401) window.location.replace('/login');
+      if (status === 401) window.location.replace(crewPath('/login'));
     });
   }, [load, revision]);
 

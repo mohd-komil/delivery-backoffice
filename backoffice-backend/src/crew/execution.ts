@@ -47,6 +47,11 @@ export class CrewExecution {
     @Inject(Files) private readonly files: Files,
   ) {}
 
+  async authorizeUpload(id: string, principal: CrewProfile, action: 'crew-issue' | 'crew-finish') {
+    const { appointment } = await this.visits.assignedRow(id, principal);
+    if (action === 'crew-finish') authorizeFinish(appointment, assignedActor(appointment, principal));
+  }
+
   private async mutate(location: { deliveryId: string; appointment: Appointment }, request: unknown, command: CrewCommand) {
     const principal = crewActor(request);
     const appointmentId = location.appointment.id;

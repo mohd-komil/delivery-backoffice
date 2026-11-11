@@ -163,6 +163,6 @@ export class CrewVisits {
     const [file] = await this.files.crewDocuments(row.deliveryId, row.appointment.id,
       row.source.items.map(({ sourceLineId }) => sourceLineId), IdSchema.parse(fileId));
     if (!file) throw new NotFoundException('Document not found');
-    return this.files.readStoredFile(file);
+    return this.files.streamStoredFile(file);
   }
 }

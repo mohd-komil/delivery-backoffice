@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { crewApiBasePath, crewApiPath } from '../../shared/lib/crew-path';
 
 const authCookie = 'crew_session';
 const noStore = { 'Cache-Control': 'private, no-store' };
@@ -13,6 +14,19 @@ type CrewEndpoint = { path: string; bodyLimit?: number; document?: true };
 
 function problem(status: number, message: string): Response {
   return Response.json({ statusCode: status, message }, { status, headers: noStore });
+}
+
+function backendBaseUrl(cloud: boolean): URL | null {
+  if (!cloud) {
+    const local = backendOrigin.safeParse(process.env.CREW_API_ORIGIN ?? 'http://127.0.0.1:3001');
+    return local.success ? new URL(local.data) : null;
+  }
+
+  // BACKEND_URL is injected into this service by its Vercel binding at runtime.
+  const url = URL.parse(process.env.BACKEND_URL ?? '');
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return null;
+  if (!url.pathname.endsWith('/')) url.pathname += '/';
+  return url;
 }
 
 function endpoint(method: string, segments: string[]): CrewEndpoint | undefined {
@@ -31,6 +45,9 @@ function endpoint(method: string, segments: string[]): CrewEndpoint | undefined 
   if (method === 'GET' && segments.length === 2) return { path: visit };
   if (method === 'GET' && segments.length === 4 && action === 'documents' && z.uuid().safeParse(item).success) {
     return { path: `${visit}/documents/${item}`, document: true };
+  }
+  if (method === 'POST' && segments.length === 4 && item === 'upload' && (action === 'finish' || action === 'issues')) {
+    return { path: `${visit}/${action}/upload`, bodyLimit: commandBodyLimit };
   }
   if (method === 'POST' && segments.length === 3) {
     if (action === 'start') return { path: `${visit}/start`, bodyLimit: commandBodyLimit };
@@ -74,8 +91,9 @@ async function readJsonBody(request: Request, maxBodyBytes: number): Promise<str
 export async function proxyCrewRequest(request: Request, segments: string[]): Promise<Response> {
   const target = endpoint(request.method, segments);
   if (!target) return problem(404, 'Crew endpoint not found.');
-  const base = backendOrigin.safeParse(process.env.CREW_API_ORIGIN ?? 'http://127.0.0.1:3001');
-  if (!base.success) return problem(503, 'Crew API is unavailable.');
+  const browserCookiePath = crewApiPath();
+  const base = backendBaseUrl(browserCookiePath !== crewApiBasePath);
+  if (!base) return problem(503, 'Crew API is unavailable.');
 
   const headers = new Headers({ Accept: target.document ? '*/*' : 'application/json' });
   const origin = request.headers.get('origin');
@@ -93,7 +111,7 @@ export async function proxyCrewRequest(request: Request, segments: string[]): Pr
   }
 
   try {
-    const result = await fetch(new URL(target.path, base.data), {
+    const result = await fetch(new URL(target.path.slice(1), base), {
       method: request.method, headers, body, cache: 'no-store', redirect: 'error',
       signal: AbortSignal.timeout(10_000),
     });
@@ -113,7 +131,10 @@ export async function proxyCrewRequest(request: Request, segments: string[]): Pr
     const retryAfter = result.headers.get('retry-after');
     if (retryAfter) outgoing.set('Retry-After', retryAfter);
     for (const value of result.headers.getSetCookie()) {
-      if (value.startsWith(`${authCookie}=`)) outgoing.append('Set-Cookie', value);
+      if (!value.startsWith(`${authCookie}=`)) continue;
+      const cookie = browserCookiePath === crewApiBasePath ? value : value.replace(/(;\s*)Path=([^;]+)/i,
+        (attribute: string, separator: string, path: string) => path === crewApiBasePath ? `${separator}Path=${browserCookiePath}` : attribute);
+      outgoing.append('Set-Cookie', cookie);
     }
     return new Response(result.body, { status: result.status, headers: outgoing });
   } catch {

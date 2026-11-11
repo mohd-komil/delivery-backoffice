@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { Body, CanActivate, Controller, ExecutionContext, ForbiddenException, Get, Global, Inject, Injectable, Module, Post, Req, Res, SetMetadata, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import type { Response } from 'express';
+import type { CookieOptions, Response } from 'express';
 import { z } from 'zod';
 import { Database, rows } from '../database/database';
 import { config } from '../config';
@@ -14,6 +14,9 @@ export { hashPassword, verifyPassword } from './password';
 export { header } from './session';
 
 const BACKOFFICE_SESSION_COOKIE = 'backoffice_session';
+function cookieOptions(): CookieOptions {
+  return { httpOnly: true, sameSite: 'strict', secure: config().FRONTEND_ORIGIN.startsWith('https:'), path: '/api' };
+}
 const ActorSchema = z.object({id:z.string().uuid(),name:z.string(),role:z.enum(['admin','operator'])});
 const UserSchema = ActorSchema.extend({password_hash:z.string()});
 const actors = new WeakMap<object,OperatorActor>();
@@ -96,12 +99,12 @@ export class IdentityController {
   @Public() @Post('login')
   async login(@Body() body:unknown,@Res({passthrough:true}) response:Response<unknown>) {
     const result=await this.identity.login(body);
-    response.cookie(BACKOFFICE_SESSION_COOKIE,result.token,{httpOnly:true,sameSite:'strict',secure:false,path:'/api',maxAge:8*60*60*1000});
+    response.cookie(BACKOFFICE_SESSION_COOKIE,result.token,{ ...cookieOptions(), maxAge:8*60*60*1000 });
     return result.user;
   }
   @Get('me') me(@Req() request:unknown) { return actor(request); }
   @Post('logout') async logout(@Req() request:unknown,@Res({passthrough:true}) response:Response<unknown>) {
-    await this.identity.logout(request); response.clearCookie(BACKOFFICE_SESSION_COOKIE,{path:'/api'}); return {ok:true};
+    await this.identity.logout(request); response.clearCookie(BACKOFFICE_SESSION_COOKIE,cookieOptions()); return {ok:true};
   }
 }
 @Global()

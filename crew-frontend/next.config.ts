@@ -1,8 +1,11 @@
 import type { NextConfig } from 'next';
 
+const basePath = process.env.VERCEL === '1' ? '/crew' : '';
 const privateHeaders = [{ key: 'Cache-Control', value: 'private, no-store' }];
 
 const config: NextConfig = {
+  basePath,
+  env: { NEXT_PUBLIC_CREW_BASE_PATH: basePath },
   poweredByHeader: false,
   reactStrictMode: true,
   headers() {

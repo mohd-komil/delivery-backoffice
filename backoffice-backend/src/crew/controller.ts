@@ -1,7 +1,9 @@
 import { Body, Controller, Get, Inject, Module, Param, Patch, Post, Req, Res } from '@nestjs/common';
 import type { CookieOptions, Response } from 'express';
 import { config } from '../config';
+import { IdSchema } from '../domain/model';
 import { sendPrivateDownload } from '../evidence/download-response';
+import { prepareStagedUpload, readUploadPayload } from '../evidence/staged-upload';
 import { CREW_SESSION_COOKIE, CREW_SESSION_DURATION_MS, CrewIdentity, crewActor } from '../identity/crew-identity';
 import { CrewAccess, Public } from '../identity/identity';
 import { OperationsModule } from '../operations/module';
@@ -51,7 +53,7 @@ export class CrewVisitsController {
 
   @Get(':id/documents/:fileId')
   async document(@Param('id') id: string, @Param('fileId') fileId: string, @Req() request: unknown, @Res() response: Response<unknown>) {
-    sendPrivateDownload(response, await this.visits.downloadDocument(id, fileId, crewActor(request)));
+    await sendPrivateDownload(response, await this.visits.downloadDocument(id, fileId, crewActor(request)));
   }
 
   @Post(':id/start')
@@ -64,14 +66,37 @@ export class CrewVisitsController {
     return this.execution.checklist(id, checklistId, input, request);
   }
 
+  private stagedUpload(id: string, request: unknown, action: 'crew-issue' | 'crew-finish') {
+    const resourceId = IdSchema.parse(id);
+    const principal = crewActor(request);
+    return {
+      scope: { action, resourceId, actorId: principal.id },
+      authorize: () => this.execution.authorizeUpload(resourceId, principal, action),
+    };
+  }
+
+  @Post(':id/issues/upload')
+  prepareIssueUpload(@Param('id') id: string, @Body() input: unknown, @Req() request: unknown) {
+    const { scope, authorize } = this.stagedUpload(id, request, 'crew-issue');
+    return prepareStagedUpload(scope, input, authorize);
+  }
+
   @Post(':id/issues')
-  issue(@Param('id') id: string, @Body() input: unknown, @Req() request: unknown) {
-    return this.execution.issue(id, input, request);
+  async issue(@Param('id') id: string, @Body() input: unknown, @Req() request: unknown) {
+    const { scope, authorize } = this.stagedUpload(id, request, 'crew-issue');
+    return this.execution.issue(id, await readUploadPayload(scope, input, authorize), request);
+  }
+
+  @Post(':id/finish/upload')
+  prepareFinishUpload(@Param('id') id: string, @Body() input: unknown, @Req() request: unknown) {
+    const { scope, authorize } = this.stagedUpload(id, request, 'crew-finish');
+    return prepareStagedUpload(scope, input, authorize);
   }
 
   @Post(':id/finish')
-  finish(@Param('id') id: string, @Body() input: unknown, @Req() request: unknown) {
-    return this.execution.finish(id, input, request);
+  async finish(@Param('id') id: string, @Body() input: unknown, @Req() request: unknown) {
+    const { scope, authorize } = this.stagedUpload(id, request, 'crew-finish');
+    return this.execution.finish(id, await readUploadPayload(scope, input, authorize), request);
   }
 
   @Post(':id/attempt-failure')

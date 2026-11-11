@@ -9,6 +9,7 @@ import { Button } from '@/shared/ui/button';
 import { Notice } from '@/shared/ui/feedback';
 import { Icon } from '@/shared/ui/icon';
 import { InstallHelp, Preferences } from '@/shared/ui/preferences';
+import { crewPath } from '@/shared/lib/crew-path';
 
 export function LoginScreen() {
   const t = useTranslations('crew');
@@ -32,7 +33,7 @@ export function LoginScreen() {
     setError(null);
     const result = await signIn(login.trim(), password);
     if (result.ok) {
-      window.location.replace('/visits');
+      window.location.replace(crewPath('/visits'));
       return;
     }
 

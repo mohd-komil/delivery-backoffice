@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { buffer } from 'node:stream/consumers';
 import path from 'node:path';
 import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
@@ -11,6 +12,7 @@ import { FileSchema } from '../operations/contracts';
 import { rows } from '../database/database';
 import { IdSchema, type OperatorActor } from '../domain/model';
 import { FILE_COLUMNS } from './file-record';
+import { discardEvidenceBlob, openEvidenceBlob, usesPrivateBlob, writeEvidenceBlob } from './blob-storage';
 export const FilePayloadSchema=z.object({name:z.string().min(1).max(120),base64:z.string().max(7_000_000)}).strict();
 export const UploadSchema=FilePayloadSchema.extend({requestId:IdSchema.optional(),kind:z.enum(['document','photo']),appointmentId:IdSchema.nullable(),itemId:z.number().int().positive().nullable(),issueId:IdSchema.nullable(),
   documentPurpose:z.enum(['general','instruction','drawing']).optional(),supersedesFileId:IdSchema.optional()});
@@ -65,7 +67,16 @@ export class Files {
   readonly directory=path.resolve('.local',process.env['BACKOFFICE_TEST']==='1'?'files-test':'files');
   constructor(@Inject(DeliveryStore) private readonly store:DeliveryStore) {}
 
+  async writeStoredFile(id: string, file: { bytes: Buffer; mime: string }) {
+    if (usesPrivateBlob()) return writeEvidenceBlob(id, file);
+    await mkdir(this.directory, { recursive: true });
+    const filename = path.join(this.directory, IdSchema.parse(id));
+    await writeFile(filename + '.pending', file.bytes, { flag: 'wx', mode: 0o600 });
+    await rename(filename + '.pending', filename);
+  }
+
   async writeCrewPhoto(id: string, photo: CrewPhoto) {
+    if (usesPrivateBlob()) return writeEvidenceBlob(id, photo);
     await mkdir(this.directory, { recursive: true });
     const filename = path.join(this.directory, IdSchema.parse(id));
     const handle = await open(filename, 'wx', 0o600);
@@ -90,7 +101,9 @@ export class Files {
       const fileId = IdSchema.parse(id);
       const found = await rows(this.store.db.source.manager, z.object({ id: IdSchema }), 'SELECT id FROM file_record WHERE id = $1', [fileId]);
       // Preserve private bytes if a commit succeeded before the connection reported an error.
-      if (!found.length) await rm(path.join(this.directory, fileId), { force: true });
+      if (found.length) return;
+      if (usesPrivateBlob()) await discardEvidenceBlob(fileId);
+      else await rm(path.join(this.directory, fileId), { force: true });
     } catch (error: unknown) {
       logCrewPhotoCleanupFailure(error);
     }
@@ -138,9 +151,7 @@ export class Files {
     });
     if(replayed) return this.store.detail(deliveryId);
     try{
-      await mkdir(this.directory,{recursive:true});
-      await writeFile(path.join(this.directory,id+'.pending'),file.bytes,{flag:'wx'});
-      await rename(path.join(this.directory,id+'.pending'),path.join(this.directory,id));
+      await this.writeStoredFile(id, file);
       await this.store.db.source.transaction(async(manager)=>{
         const delivery=await this.store.get(deliveryId,manager,true);
         if(delivery.completedAt) throw new ConflictException('Delivery closed during upload; reopen it before adding files');
@@ -157,12 +168,20 @@ export class Files {
     }
     return this.store.detail(deliveryId);
   }
-  async download(deliveryId:string,id:string) {
+  private async readyFile(deliveryId: string, id: string) {
     // In this single-workspace prototype both authenticated roles can read all deliveries.
     await this.store.get(deliveryId);
     const file=(await rows(this.store.db.source.manager,FileSchema,`SELECT ${FILE_COLUMNS} FROM file_record f WHERE f.id=$1 AND f.delivery_id=$2`,[id,deliveryId]))[0];
     if(!file||file.status!=='ready') throw new NotFoundException('File is not available');
-    return this.readStoredFile(file);
+    return file;
+  }
+
+  async download(deliveryId: string, id: string) {
+    return this.readStoredFile(await this.readyFile(deliveryId, id));
+  }
+
+  async streamDownload(deliveryId: string, id: string) {
+    return this.streamStoredFile(await this.readyFile(deliveryId, id));
   }
 
   crewDocuments(deliveryId: string, appointmentId: string, sourceLineIds: number[], fileId: string | null = null, manager:EntityManager=this.store.db.source.manager) {
@@ -177,10 +196,31 @@ export class Files {
   }
 
   async readStoredFile<T extends { id: string; size: number }>(file: T) {
+    if (usesPrivateBlob()) {
+      const bytes = await buffer(await openEvidenceBlob(file.id, file.size));
+      if (bytes.length !== file.size) throw new ConflictException('Stored file is incomplete');
+      return {file, bytes};
+    }
     let bytes:Buffer;
     try{bytes=await readFile(path.join(this.directory,IdSchema.parse(file.id)));}catch{throw new NotFoundException('Stored file is missing; recovery is required');}
     if(bytes.length!==file.size) throw new ConflictException('Stored file is incomplete');
     return {file,bytes};
+  }
+
+  async streamStoredFile<T extends { id: string; size: number }>(file: T) {
+    if (usesPrivateBlob()) return { file, stream: await openEvidenceBlob(file.id, file.size) };
+    const filename = path.join(this.directory, IdSchema.parse(file.id));
+    const handle = await open(filename, 'r').catch(() => {
+      throw new NotFoundException('Stored file is missing; recovery is required');
+    });
+    try {
+      const stats = await handle.stat();
+      if (!stats.isFile() || stats.size !== file.size) throw new ConflictException('Stored file is incomplete');
+      return { file, stream: handle.createReadStream() };
+    } catch (error: unknown) {
+      await handle.close();
+      throw error;
+    }
   }
 }
 

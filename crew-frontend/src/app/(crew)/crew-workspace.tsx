@@ -12,6 +12,7 @@ import { Loading } from '@/shared/ui/feedback';
 import { Icon } from '@/shared/ui/icon';
 import { InstallHelp, Preferences } from '@/shared/ui/preferences';
 import { ResourceError } from '@/shared/ui/resource-feedback';
+import { crewPath } from '@/shared/lib/crew-path';
 
 export function CrewWorkspace({ children }: { children: ReactNode }) {
   const t = useTranslations('crew');
@@ -25,7 +26,7 @@ export function CrewWorkspace({ children }: { children: ReactNode }) {
     const result = await signOut();
 
     if (result.ok || result.status === 401) {
-      window.location.replace('/login');
+      window.location.replace(crewPath('/login'));
       return;
     }
 

@@ -166,3 +166,43 @@ void test('crew proxy exposes only the private document path and blocks active c
   assert.equal(error.headers.get('content-type'), 'application/json');
   assert.equal(upstream.mock.callCount(), 3);
 });
+
+void test('cloud Crew routes use the private binding and scope sessions to the Crew prefix', async (t) => {
+  const beforePrefix = process.env.NEXT_PUBLIC_CREW_BASE_PATH;
+  const beforeBinding = process.env.BACKEND_URL;
+  t.after(() => {
+    if (beforePrefix === undefined) delete process.env.NEXT_PUBLIC_CREW_BASE_PATH;
+    else process.env.NEXT_PUBLIC_CREW_BASE_PATH = beforePrefix;
+    if (beforeBinding === undefined) delete process.env.BACKEND_URL;
+    else process.env.BACKEND_URL = beforeBinding;
+  });
+  process.env.NEXT_PUBLIC_CREW_BASE_PATH = '/crew';
+  process.env.BACKEND_URL = 'https://backend.internal/binding/';
+
+  const cloudOrigin = 'https://crew-demo.example.test';
+  const visitId = '7e478ed3-3d44-41a5-8993-a69c8ed36248';
+  const body = JSON.stringify({ size: 5 * 1024 * 1024 });
+  const call = () => new Request(`${cloudOrigin}/crew/api/crew/visits/${visitId}/finish/upload`, {
+    method: 'POST', body,
+    headers: { Origin: cloudOrigin, 'Content-Type': 'application/json', Cookie: 'backoffice_session=ignore; crew_session=demo' },
+  });
+  const upstream = t.mock.method(globalThis, 'fetch', (destination: URL, init: RequestInit) => {
+    assert.equal(destination.href, `https://backend.internal/binding/api/crew/visits/${visitId}/finish/upload`);
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get('origin'), cloudOrigin);
+    assert.equal(headers.get('cookie'), 'crew_session=demo');
+    assert.equal(init.body, body);
+    const response = Response.json({ ok: true });
+    response.headers.append('Set-Cookie', 'crew_session=demo; Path=/api/crew; Secure; HttpOnly; SameSite=Strict');
+    response.headers.append('Set-Cookie', 'backoffice_session=ignore; Path=/api');
+    return Promise.resolve(response);
+  });
+
+  const path = ['visits', visitId, 'finish', 'upload'];
+  const result = await proxyCrewRequest(call(), path);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.headers.getSetCookie(), ['crew_session=demo; Path=/crew/api/crew; Secure; HttpOnly; SameSite=Strict']);
+  delete process.env.BACKEND_URL;
+  assert.equal((await proxyCrewRequest(call(), path)).status, 503);
+  assert.equal(upstream.mock.callCount(), 1);
+});

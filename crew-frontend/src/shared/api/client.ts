@@ -1,4 +1,5 @@
 import { z, type ZodType } from 'zod';
+import { crewApiPath } from '../lib/crew-path';
 import { crewUserSchema, signedOutSchema, visitDetailSchema, visitsSchema } from './contracts';
 
 export type ApiError = { ok: false; status: number; code?: string };
@@ -7,7 +8,7 @@ const errorCodeSchema = z.object({ code: z.string().max(100) });
 
 export async function request<T>(path: string, schema: ZodType<T>, init?: RequestInit): Promise<ApiResult<T>> {
   try {
-    const response = await fetch(`/api/crew${path}`, {
+    const response = await fetch(crewApiPath(path), {
       ...init,
       credentials: 'same-origin',
       cache: 'no-store',

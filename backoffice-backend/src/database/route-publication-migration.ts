@@ -1,5 +1,6 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 import { z } from 'zod';
+import { config } from '../config';
 
 /** Additive publication ownership; existing drafts, appointments and ledgers are not rewritten. */
 export class RoutePublication1793701100000 implements MigrationInterface {
@@ -7,7 +8,18 @@ export class RoutePublication1793701100000 implements MigrationInterface {
 
   async up(runner: QueryRunner): Promise<void> {
     const target: unknown = await runner.query('SELECT current_database() AS name, inet_server_port() AS port');
-    z.array(z.object({ name: z.enum(['delivery_backoffice', 'delivery_backoffice_test']), port: z.literal(55432) })).length(1).parse(target);
+    const [database] = z.array(z.object({
+      name: z.enum(['delivery_backoffice', 'delivery_backoffice_test']),
+      port: z.number().nullable(),
+    })).length(1).parse(target);
+    if (process.env['BACKOFFICE_RUNTIME'] === 'vercel') {
+      const { options } = runner.connection;
+      if (database?.name !== 'delivery_backoffice' || options.type !== 'postgres' || options.url !== config().DATABASE_URL) {
+        throw new Error('Run the publication migration against the configured Neon application database');
+      }
+    } else if (database?.port !== 55432) {
+      throw new Error('Run the publication migration against the isolated local application database');
+    }
     if (!runner.isTransactionActive) throw new Error('Run the publication migration inside a transaction');
     await runner.query(`CREATE TABLE route_publication (
       id uuid PRIMARY KEY REFERENCES route_draft(id), version integer NOT NULL CHECK(version > 0),

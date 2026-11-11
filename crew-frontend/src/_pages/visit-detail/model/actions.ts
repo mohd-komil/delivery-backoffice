@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import type { ApiError, ApiResult } from '@/shared/api/client';
 import type { VisitDetail } from '@/shared/api/contracts';
+import { crewPath } from '@/shared/lib/crew-path';
 
 export type Action = 'start' | 'checklist' | 'issue' | 'finish' | 'attemptFailure';
 
@@ -58,7 +59,7 @@ export function useVisitActions(publish: (data: VisitDetail) => void, revalidate
         return true;
       }
 
-      if (result.status === 401) window.location.replace('/login');
+      if (result.status === 401) window.location.replace(crewPath('/login'));
       else toast.error(t(failureMessage(result, action)), notification);
       if ([401, 403, 404, 409].includes(result.status)) await revalidate();
       return false;

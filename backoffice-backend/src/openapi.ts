@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { UploadSchema } from './evidence/files';
+import { StagedUploadReference, StagedUploadRequest, StagedUploadResponse } from './evidence/staged-upload';
 import { AppointmentSchema, DeliverySchema, LineServiceStatusSchema, MAX_VISIT_EVIDENCE, ScopeReviewReasonSchema, SkillIdsSchema, SourceSchema, TaskTemplateSchema, ViewSchema } from './domain/model';
 import { CREW_FINISH_JSON_MAX_BYTES, CREW_FINISH_PHOTOS_MAX_BYTES, CREW_VISIT_LIST_LIMIT, CrewAttemptFailureInput, CrewChecklistInput, CrewFinishInput, CrewIssueInput, CrewLoginInput, CrewLogoutInput, CrewLogoutResult, CrewProfileSchema, CrewStartInput, CrewVisitDetailSchema, CrewVisitListSchema } from './crew/contracts';
 import { CREW_SESSION_COOKIE } from './identity/crew-identity';
@@ -54,8 +55,10 @@ const routes=[
   ['get','/crew/visits',null],['get','/crew/visits/{id}',null],
   ['get','/crew/visits/{id}/documents/{fileId}',null],
   ['post','/crew/visits/{id}/start',CrewStartInput],['patch','/crew/visits/{id}/checklist/{checklistId}',CrewChecklistInput],
-  ['post','/crew/visits/{id}/issues',CrewIssueInput],
-  ['post','/crew/visits/{id}/finish',CrewFinishInput],
+  ['post','/crew/visits/{id}/issues',z.union([CrewIssueInput, StagedUploadReference])],
+  ['post','/crew/visits/{id}/issues/upload',StagedUploadRequest],
+  ['post','/crew/visits/{id}/finish',z.union([CrewFinishInput, StagedUploadReference])],
+  ['post','/crew/visits/{id}/finish/upload',StagedUploadRequest],
   ['post','/crew/visits/{id}/attempt-failure',CrewAttemptFailureInput],
   ['get','/deliveries',null],['get','/deliveries/map',null],['get','/deliveries/{id}',null],['patch','/deliveries/{id}/instructions',InstructionsInput],
   ['get','/deliveries/{id}/entrance',null],['patch','/deliveries/{id}/entrance',ConfirmEntranceInputSchema],
@@ -89,7 +92,8 @@ const routes=[
   ['get','/templates',null],['post','/templates',TaskTemplateSchema.omit({id:true,version:true})],['patch','/templates/{id}',TaskTemplateUpdateInput],
   ['get','/templates/{id}',null],['delete','/templates/{id}',VersionSchema.strict()],
   ['get','/calendar',null],['get','/imports',null],['post','/imports',z.object({}).strict()],
-  ['post','/deliveries/{id}/files',UploadSchema],
+  ['post','/deliveries/{id}/files',z.union([UploadSchema, StagedUploadReference])],
+  ['post','/deliveries/{id}/files/upload',StagedUploadRequest],
   ['get','/deliveries/{id}/files/{fileId}',null],
   ['get','/routes',null],['get','/routes/jobs',null],['post','/routes/preview',RoutePreviewInputSchema],['post','/routes/suggest-order',RouteSuggestInputSchema],
   ['get','/routes/{id}',null],['post','/routes',RouteCreateInputSchema],['patch','/routes/{id}',RouteUpdateInputSchema],
@@ -108,7 +112,8 @@ export function apiDocument() {
     if(path==='/calendar'||path==='/participants/{id}/calendar') for(const name of ['from','to']) parameters.push({name,in:'query',required:true,schema:{type:'string',format:'date-time'},description:`Explicit offset; half-open range at most ${CALENDAR_MAX_DAYS} days`});
     if(path.endsWith('/transport/availability')) for(const name of ['from','to']) parameters.push({name,in:'query',required:true,schema:{type:'string',format:'date-time'},description:`Explicit offset; half-open transport interval at most ${TRANSPORT_MAX_DAYS} days, covering the complete visit. Current appointment is excluded from conflicts.`});
     const crew=path.startsWith('/crew/');
-    const response=method==='delete'?DirectoryDeletionSchema:path.startsWith('/auth/')?(path==='/auth/logout'?z.object({ok:z.literal(true)}):User)
+    const stagedUpload=path.endsWith('/upload');
+    const response=stagedUpload?StagedUploadResponse:method==='delete'?DirectoryDeletionSchema:path.startsWith('/auth/')?(path==='/auth/logout'?z.object({ok:z.literal(true)}):User)
       :path.startsWith('/crew/auth/')?(path==='/crew/auth/logout'?CrewLogoutResult:CrewProfileSchema)
       :path==='/crew/visits'?CrewVisitListSchema:path.startsWith('/crew/visits/')?CrewVisitDetailSchema
       :path==='/deliveries'?List:path==='/deliveries/map'?DeliveryMapSchema:path==='/calendar'?Calendar:path==='/participants/{id}/calendar'?ParticipantCalendarSchema
@@ -130,7 +135,9 @@ export function apiDocument() {
     const responseSchema=response===Detail?{$ref:'#/components/schemas/DeliveryDetail'}:response===List?{$ref:'#/components/schemas/DeliveryList'}:z.toJSONSchema(response);
     const success={description:'Successful operation',content:{'application/json':{schema:responseSchema}}};
     const crewMutation = crew && method!=='get' && path.startsWith('/crew/visits/');
-    const description = crewMutation
+    const description = stagedUpload
+      ? 'Available on Vercel. Request a short-lived private PUT URL for the byte size of the original JSON body. PUT that JSON to the returned URL with application/json, then send uploadId and expiresAt to the corresponding command endpoint.'
+      : crewMutation
       ? `${routeDescriptions[path]} Retrying the same request ID and command returns the current visit without applying the command again. The version may be refreshed on a retry.`
       : routeDescriptions[path];
     const operation={summary:method.toUpperCase()+' '+path,description:method==='delete'?'Administrator only. Deletes an unused directory record with its current version. References in delivery history, route drafts or resource reservations block deletion; disable the record instead. Participants must first leave their default crew. Deleting an unused crew detaches its roster without deleting people. Historical snapshots are never rewritten.':description,security:path.endsWith('/auth/login')?[]:crew?[{crewSession:[]}]:[{session:[]}],parameters,

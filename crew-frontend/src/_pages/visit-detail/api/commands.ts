@@ -1,4 +1,5 @@
-import { request } from '@/shared/api/client';
+import { z } from 'zod';
+import { request, type ApiResult } from '@/shared/api/client';
 import { visitDetailSchema } from '@/shared/api/contracts';
 import type { IncompleteWork } from '../model/incomplete-work';
 import type { ItemCheck } from '../model/item-check';
@@ -27,12 +28,51 @@ export type FinishResult = {
   crewSignature: { strokes: SignatureStrokes };
 };
 
+const jsonHeaders = { 'Content-Type': 'application/json' };
+const prepareUploadSchema = z.strictObject({
+  uploadId: z.uuid(),
+  expiresAt: z.number().int().positive(),
+  url: z.url().refine((value) => value.startsWith('https://vercel.com/api/blob/?')),
+});
+const MAX_INLINE_JSON_BYTES = 4_000_000;
+
+function visitPath(visitId: string, path: string) {
+  return `/visits/${encodeURIComponent(visitId)}${path}`;
+}
+
 function command(visitId: string, path: string, method: 'POST' | 'PATCH', body: VersionedRequest) {
-  return request(`/visits/${encodeURIComponent(visitId)}${path}`, visitDetailSchema, {
-    method,
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+  return request(visitPath(visitId, path), visitDetailSchema, { method, headers: jsonHeaders, body: JSON.stringify(body) });
+}
+
+async function photoCommand(visitId: string, path: '/issues' | '/finish', input: VersionedRequest): Promise<ApiResult<z.infer<typeof visitDetailSchema>>> {
+  if (process.env.NEXT_PUBLIC_CREW_BASE_PATH !== '/crew') return command(visitId, path, 'POST', input);
+  const json = JSON.stringify(input);
+  const payload = new Blob([json], { type: 'application/json' });
+  const endpoint = visitPath(visitId, path);
+  if (payload.size <= MAX_INLINE_JSON_BYTES) {
+    return request(endpoint, visitDetailSchema, { method: 'POST', headers: jsonHeaders, body: json });
+  }
+  const prepared = await request(`${endpoint}/upload`, prepareUploadSchema, {
+    method: 'POST',
+    headers: jsonHeaders,
+    body: JSON.stringify({ size: payload.size }),
   });
+  if (!prepared.ok) return prepared;
+  const { url, uploadId, expiresAt } = prepared.data;
+  try {
+    const response = await fetch(url, {
+      method: 'PUT',
+      headers: jsonHeaders,
+      body: payload,
+      credentials: 'omit',
+      redirect: 'error',
+      referrerPolicy: 'no-referrer',
+    });
+    if (!response.ok) return { ok: false, status: response.status };
+  } catch {
+    return { ok: false, status: 0 };
+  }
+  return request(endpoint, visitDetailSchema, { method: 'POST', headers: jsonHeaders, body: JSON.stringify({ uploadId, expiresAt }) });
 }
 
 export function startVisit(visitId: string, input: VersionedRequest) {
@@ -44,11 +84,11 @@ export function updateChecklist(visitId: string, checklistId: string, input: Ver
 }
 
 export function reportIssue(visitId: string, input: IssueRequest) {
-  return command(visitId, '/issues', 'POST', input);
+  return photoCommand(visitId, '/issues', input);
 }
 
 export function finishVisit(visitId: string, input: VersionedRequest & FinishResult) {
-  return command(visitId, '/finish', 'POST', input);
+  return photoCommand(visitId, '/finish', input);
 }
 
 export function recordFailedAttempt(visitId: string, input: VersionedRequest & { reason: string }) {
