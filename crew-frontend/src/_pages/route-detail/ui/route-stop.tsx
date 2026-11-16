@@ -46,8 +46,13 @@ export function RouteStopCard({ stop, route, next }: { stop: RouteStop; route: C
       <div><dt>{t('workEnd')}</dt><dd>{stop.workEndAt ? time(stop.workEndAt) : t('unknown')}{plan?.workMinutes ? ` · ${t('workDuration', { minutes: plan.workMinutes })}` : ''}</dd></div>
       <div><dt>{t('responsible')}</dt><dd>{stop.responsibleParticipant?.name ?? t('unknown')}</dd></div>
     </dl>
-    {stop.entrance ? <p className="card-detail"><Icon name="pin" size={16} />{t('entrance')} · {stop.entrance.latitude.toFixed(5)}, {stop.entrance.longitude.toFixed(5)}</p>
+    {stop.entrance ? <p className="card-detail"><Icon name="pin" size={16} />{t(stop.geocoding ? 'addressPoint' : 'entrance')} · {stop.entrance.latitude.toFixed(5)}, {stop.entrance.longitude.toFixed(5)}</p>
       : <p className="text-muted">{t('entranceUnknown')}</p>}
+    {stop.entrance && stop.geocoding ? <div className="space-y-1 text-xs text-muted">
+      <p>{t('addressPointHint')}</p>
+      <p><a href="https://www.geoapify.com/" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">Powered by Geoapify</a> · © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">OpenStreetMap</a></p>
+      <p className="[overflow-wrap:anywhere]">{stop.geocoding.attribution}</p>
+    </div> : null}
     {selectedLines.length ? <ul className="detail-list">
       {selectedLines.map((line) => <li key={`${line.appointmentId}:${line.sourceLineId}`}>
         <h4 className="font-semibold">{line.productName}</h4>

@@ -1,5 +1,8 @@
 'use client';
 
+import { Combobox } from './ui/combobox';
+
+
 import { useEffect, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { motion, MotionConfig } from 'motion/react';
@@ -209,10 +212,10 @@ function PublicationForm({ route, dirty, revision, participants, onPublished, on
             </> : <>
               <WorkScopeFields source={detail.delivery.source} lines={detail.lineServices ?? []} drafts={selection.drafts} onChange={(drafts) => change(stop, { drafts })} />
               <div className="mt-3 grid gap-3 md:grid-cols-2">
-                <Field label={t('responsible')}><select value={selection.responsibleParticipantId} onChange={(event) => change(stop, { responsibleParticipantId: event.target.value })}><option value="">{t('selectResponsible')}</option>{selectedPeople.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</select></Field>
+                <Field label={t('responsible')}><Combobox value={selection.responsibleParticipantId} onChange={(event) => change(stop, { responsibleParticipantId: event.target.value })}><option value="">{t('selectResponsible')}</option>{selectedPeople.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}</Combobox></Field>
                 <fieldset className="grid content-start gap-2"><legend className="mb-2 text-sm font-medium">{t('tasks')}</legend>{loaded.templates.filter((template) => template.enabled).map((template) => <label key={template.id} className="flex items-start gap-2 text-sm"><Input type="checkbox" checked={selection.templateIds.includes(template.id)} onChange={(event) => change(stop, { templateIds: event.target.checked ? [...selection.templateIds, template.id] : selection.templateIds.filter((id) => id !== template.id) })} />{template.title}</label>)}{!loaded.templates.some((template) => template.enabled) ? <p className="text-xs text-muted-foreground">{t('noTemplates')}</p> : null}</fieldset>
               </div>
-              {detail.delivery.returnRequests.some((entry) => entry.status === 'requested') ? <Field label={deliveryText('returnRequest')}><select value={selection.returnRequestId} onChange={(event) => change(stop, { returnRequestId: event.target.value })}><option value="">{deliveryText('regularVisit')}</option>{detail.delivery.returnRequests.filter((entry) => entry.status === 'requested').map((entry) => <option key={entry.id} value={entry.id}>{entry.reason} · {entry.remainingWork}</option>)}</select></Field> : null}
+              {detail.delivery.returnRequests.some((entry) => entry.status === 'requested') ? <Field label={deliveryText('returnRequest')}><Combobox value={selection.returnRequestId} onChange={(event) => change(stop, { returnRequestId: event.target.value })}><option value="">{deliveryText('regularVisit')}</option>{detail.delivery.returnRequests.filter((entry) => entry.status === 'requested').map((entry) => <option key={entry.id} value={entry.id}>{entry.reason} · {entry.remainingWork}</option>)}</Combobox></Field> : null}
             </>}
           </section>;
         })}

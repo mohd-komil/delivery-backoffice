@@ -36,6 +36,7 @@ export const RouteCustomerWindowSchema = z.union([
 ]);
 export const RouteWorkDurationSourceSchema = z.enum(['manual', 'remaining_estimate', 'unknown']);
 export const RoutePlanningSchema = z.object({
+  availabilityMode: z.enum(['manual', 'shared_calendar']).optional(),
   participantIds: z.array(IdSchema).max(100).refine((ids) => new Set(ids.map((id) => id.toLowerCase())).size === ids.length, 'Select each participant once'),
   participantAvailability: z.array(z.object({
     participantId: IdSchema,

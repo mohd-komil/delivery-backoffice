@@ -7,6 +7,7 @@ import { prepareRouteCommand } from '../src/_pages/route-detail/model/command';
 import { RouteStopCard } from '../src/_pages/route-detail/ui/route-stop';
 import { RouteActionPanel } from '../src/_pages/route-detail/ui/route-actions';
 import { RouteStatus } from '../src/shared/ui/route-status';
+import { routeMessages } from '../src/shared/i18n/route-messages';
 import { renderLocalized } from './render-localized';
 
 const routeId = '10000000-0000-4000-8000-000000000001';
@@ -90,6 +91,31 @@ void test('stop card shows exact orders, work-end window and saved unloading ent
   assert.match(html, /query=37.5021%2C15.0872/);
   assert.match(html, new RegExp(`/visits/${appointmentId}`));
   assert.match(html, /Record departure/);
+  assert.match(html, /Unloading entrance/);
+  assert.doesNotMatch(html, /Powered by Geoapify/);
+});
+
+void test('geocoded route references retain attribution and never claim a confirmed unloading entrance in any locale', () => {
+  const original = fixture();
+  const geocoding = { provider: 'geoapify', precision: 'building', confidence: 1,
+    attribution: 'Synthetic datasource <img src=x onerror=alert(1)>', acceptance: 'automatic' };
+  const route = crewRouteSchema.parse({ ...original, stops: original.stops.map((stop) => ({ ...stop, geocoding })) });
+  const stop = route.stops[0]; assert.ok(stop);
+  assert.deepEqual(stop.geocoding, geocoding);
+  for (const locale of ['en', 'it', 'ru', 'uz'] as const) {
+    const html = renderLocalized(createElement(RouteStopCard, { stop, route, next: true }), locale);
+    assert.ok(html.includes(routeMessages[locale].addressPoint));
+    assert.ok(html.includes(routeMessages[locale].addressPointHint));
+    assert.ok(!html.includes(`${routeMessages[locale].entrance} ·`));
+    assert.match(html, /href="https:\/\/www\.geoapify\.com\/"/);
+    assert.match(html, /href="https:\/\/www\.openstreetmap\.org\/copyright"/);
+    assert.match(html, /Synthetic datasource &lt;img/);
+    assert.doesNotMatch(html, /<img/);
+    assert.match(html, /query=37.5021%2C15.0872/);
+  }
+  for (const invalid of [{ ...geocoding, confidence: 2 }, { ...geocoding, precision: 'exact_entrance' }, { ...geocoding, attribution: 'x'.repeat(2049) }]) {
+    assert.equal(crewRouteSchema.safeParse({ ...original, stops: original.stops.map((entry) => ({ ...entry, geocoding: invalid })) }).success, false);
+  }
 });
 
 void test('departure is disabled by server capability and return stays distinct from missing reports and warehouse receipt', () => {

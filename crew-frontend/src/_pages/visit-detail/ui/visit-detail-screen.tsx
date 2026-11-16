@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
-import { useCallback, useRef, type ReactNode } from 'react';
+import { useCallback, useId, useRef, useState, type ReactNode } from 'react';
 import { getVisit } from '@/shared/api/client';
 import type { VisitDetail } from '@/shared/api/contracts';
 import { useCrewResource } from '@/shared/api/use-resource';
@@ -211,10 +211,43 @@ function VisitTasks({ visit, actions }: { visit: VisitDetail; actions: VisitActi
   </Section>;
 }
 
+function VisitActionsPanel({ visit, actions }: { visit: VisitDetail; actions: VisitActions }) {
+  const t = useTranslations('crew');
+  const id = useId();
+  const [open, setOpen] = useState<'issue' | 'absent' | null>(null);
+  const issueOpen = open === 'issue';
+  const absentOpen = visit.canFinish && open === 'absent';
+
+  return <section className="panel detail-section visit-actions" aria-labelledby={`${id}-heading`}>
+    <h2 id={`${id}-heading`}><span className="section-icon"><Icon name="list" size={17} /></span>{t('visitActions')}</h2>
+    <div className="visit-action-controls">
+      {visit.canFinish ? <a className="button button-primary visit-result-link" href="#visit-result">
+        <Icon name="check" size={17} />{t('finishHeading')}<span className="ml-auto"><Icon name="chevron" size={17} /></span>
+      </a> : null}
+      <Button variant="secondary" id={`${id}-issue`} aria-expanded={issueOpen} aria-controls={`${id}-issue-panel`}
+        onClick={() => setOpen(issueOpen ? null : 'issue')}>
+        <Icon name="alert" size={17} /><span>{t('reportIssue')}</span><span className="visit-action-chevron"><Icon name="chevron" size={16} /></span>
+      </Button>
+      {visit.canFinish ? <Button variant="secondary" id={`${id}-absent`} aria-expanded={absentOpen} aria-controls={`${id}-absent-panel`}
+        onClick={() => setOpen(absentOpen ? null : 'absent')}>
+        <Icon name="users" size={17} /><span>{t('attemptFailureTitle')}</span><span className="visit-action-chevron"><Icon name="chevron" size={16} /></span>
+      </Button> : null}
+    </div>
+    <div className="visit-action-panel" id={`${id}-issue-panel`} role="region" aria-labelledby={`${id}-issue`} hidden={!issueOpen}>
+      <IssueForm visit={visit} actions={actions} />
+    </div>
+    {visit.canFinish ? <div className="visit-action-panel" id={`${id}-absent-panel`} role="region" aria-labelledby={`${id}-absent`} hidden={!absentOpen}>
+      <AttemptFailureForm visit={visit} actions={actions} />
+    </div> : null}
+  </section>;
+}
+
 function VisitContent({ visit, actions }: { visit: VisitDetail; actions: VisitActions }) {
   const t = useTranslations('crew');
   const routeText = useTranslations('routes');
   const locale = useLocale();
+  const inProgress = visit.status === 'in_progress';
+  const hasRecordedOutcome = visit.status === 'completed' || visit.status === 'failed';
 
   return <>
     <div className="page-intro detail-intro">
@@ -229,18 +262,21 @@ function VisitContent({ visit, actions }: { visit: VisitDetail; actions: VisitAc
     {visit.route && visit.status !== 'booked' ? <Link href={`/routes/${visit.route.id}`} prefetch={false} className="button button-secondary justify-self-start">
       <Icon name="truck" size={17} />{routeText('routeLink', { name: visit.route.name })}<Icon name="arrowRight" size={16} />
     </Link> : null}
-    {visit.status === 'booked' || visit.status === 'in_progress' ? <WorkScopeNotice reason={visit.scopeReviewReason} /> : null}
+    {visit.status === 'booked' || inProgress ? <WorkScopeNotice reason={visit.scopeReviewReason} /> : null}
     <CustomerConfirmation visit={visit} actions={actions} />
+    {inProgress ? <VisitActionsPanel visit={visit} actions={actions} /> : null}
+    {hasRecordedOutcome && (visit.status === 'failed'
+      ? <AttemptFailureResult failure={visit.failedAttempt} />
+      : <VisitFinishResult visit={visit} actions={actions} />)}
     <div className="details-grid">
       <VisitLocation visit={visit} />
       <VisitResources visit={visit} />
     </div>
     <VisitInstructions instructions={visit.instructions} />
+    {inProgress ? <VisitTasks visit={visit} actions={actions} /> : null}
     <VisitItems visit={visit} />
-    <VisitTasks visit={visit} actions={actions} />
-    {visit.status === 'in_progress' ? <IssueForm visit={visit} actions={actions} /> : null}
-    {visit.status === 'in_progress' && visit.canFinish ? <AttemptFailureForm visit={visit} actions={actions} /> : null}
-    {visit.status === 'failed' ? <AttemptFailureResult failure={visit.failedAttempt} /> : <VisitFinishResult visit={visit} actions={actions} />}
+    {!inProgress ? <VisitTasks visit={visit} actions={actions} /> : null}
+    {!hasRecordedOutcome ? <VisitFinishResult visit={visit} actions={actions} /> : null}
   </>;
 }
 
@@ -266,7 +302,7 @@ export function VisitDetailScreen({ visitId }: { visitId: string }) {
     ) : null}
     {resource.state === 'ready' ? <>
       {resource.refreshError !== null ? <ResourceError status={resource.refreshError} /> : null}
-      <VisitContent visit={resource.data} actions={actions} />
+      <VisitContent key={resource.data.id} visit={resource.data} actions={actions} />
     </> : null}
   </div>;
 }

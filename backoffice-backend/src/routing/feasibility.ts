@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { IdSchema, InstantSchema, type Delivery } from '../domain/model';
 import type { Crew, Participant, Vehicle } from '../operations/contracts';
 import { activeTransport } from '../operations/vehicles';
+import type { RouteCalendar } from '../planning/calendar-contracts';
 import { RouteWorkDurationSourceSchema, type RouteDraftInput, type RoutePointContext, type RouteTimeline } from './contracts';
 
 export const RouteFeasibilityFindingSchema = z.object({
@@ -22,6 +23,8 @@ export type RouteBusyInterval = { resource: string; appointmentId: string; picki
 export type RouteResources = {
   participants: Participant[]; crews: Crew[]; vehicles: Vehicle[]; busy: RouteBusyInterval[];
   disabledSkillIds?: string[];
+  locationRevisions?: { id: string; version: number }[];
+  calendar?: RouteCalendar;
 };
 export type RouteWorkAssessment = { deliveryId: string; minutes: number | null; source: z.infer<typeof RouteWorkDurationSourceSchema>; fingerprint: string; blockedReason: string | null };
 type Interval = { startsAt: string; endsAt: string };

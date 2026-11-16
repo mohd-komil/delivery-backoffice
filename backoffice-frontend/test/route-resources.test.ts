@@ -6,6 +6,10 @@ import { participantSchema } from '../src/lib/contracts';
 import type { RoutePlanning, RouteWindow } from '../src/lib/route-drafts';
 import { ApiFixture, domHarness } from './refresh-fixtures';
 
+function driverSelect(scope: ParentNode) {
+  return Array.from(scope.querySelectorAll('select')).find((element) => element.closest('label')?.firstElementChild?.textContent === 'Driver');
+}
+
 void test('removing a selected disabled participant also clears its driver role and only its working intervals',async()=>{
   const first=participantSchema.parse({id:randomUUID(),version:1,name:'Marco Russo',firstName:'Marco',lastName:'Russo',preferredName:null,
     phoneNumber:null,address:null,login:null,external:false,enabled:false,hasPassword:false,skillIds:[]});
@@ -29,7 +33,7 @@ void test('removing a selected disabled participant also clears its driver role 
     assert.deepEqual(planning.participantAvailability,[{participantId:second.id,workingIntervals:[interval],unavailableIntervals:[]}]);
     await render();
     assert.equal(Array.from(page.container.querySelectorAll('label')).some((label)=>label.textContent==='Marco Russo'),false,'A disabled person cannot be selected again.');
-    const driver=page.container.querySelector('select');assert.ok(driver);
+    const driver=driverSelect(page.container);assert.ok(driver);
     assert.equal(driver.value,'unknown');assert.equal(driver.selectedOptions[0]?.textContent,'Not specified');
   }finally{await page.close();}
 });
@@ -67,7 +71,7 @@ void test('resource form does not silently invent a driver, shift, vehicle avail
   try{
     const {RouteResourceFields,emptyRoutePlanning}=await import('../src/components/route-planning-controls');
     await page.render(createElement(RouteResourceFields,{value:emptyRoutePlanning,participants:[],onChange:(next:RoutePlanning)=>{changes.push(next);}}));
-    assert.equal(page.container.querySelector('select')?.value,'unknown');
+    assert.equal(driverSelect(page.container)?.value,'unknown');
     assert.equal(page.container.querySelector('input[type="datetime-local"]'),null);
     const buffer=page.container.querySelector<HTMLInputElement>('input[type="number"]');assert.ok(buffer);assert.equal(buffer.value,'');
     const vehicle=page.container.querySelector<HTMLInputElement>('input[type="checkbox"]');assert.ok(vehicle);assert.equal(vehicle.checked,false);

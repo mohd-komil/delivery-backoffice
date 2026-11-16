@@ -275,7 +275,8 @@ export class RoutePublication {
       }),
       templates: templateSnapshots, pointContexts: calculated.preview.pointContexts });
     const review = PublicationReviewSchema.parse({ routeId: id, draftVersion: draft.version, fingerprint,
-      publicationEnabled: this.capability().enabled, timeline, feasibility, stops: reviewStops });
+      publicationEnabled: this.capability().enabled, timeline, feasibility, locations: calculated.preview.locations,
+      calendar: calculated.preview.calendar, stops: reviewStops });
     return { draft, stops, review };
   }
 
