@@ -3,7 +3,7 @@ import test from 'node:test';
 import { act, createElement } from 'react';
 import { z } from 'zod';
 import { routeDraftInputSchema, routeDraftSchema, routeJobSchema, type RouteJob } from '../src/lib/route-drafts';
-import { ApiFixture, button, click, deliveryId, domHarness, editInput, settle, waitFor } from './refresh-fixtures';
+import { ApiFixture, button, click, deliveryId, detailFixture, domHarness, editInput, settle, user, waitFor } from './refresh-fixtures';
 
 const draftId = '50000000-0000-4000-8000-000000000070';
 const nearId = '50000000-0000-4000-8000-000000000071';
@@ -184,6 +184,7 @@ void test('nearby refresh keeps input and selections mounted but prevents saving
     await waitFor(() => refresh.called, 'refresh fetch');
     await act(async () => { refresh.reply({ message: 'Synthetic refresh failure' }, 503); });
     await waitFor(() => document.body.textContent?.includes('Synthetic refresh failure') === true, 'refresh failure');
+    assert.equal(button(document, 'Retry search').disabled, false);
     assert.equal(choice(document, 'Near'), checkbox);
     assert.equal(checkbox.checked, true);
     assert.equal(createButton(document).disabled, true);
@@ -266,6 +267,50 @@ void test('missing coordinates and an invalid radius block geographic draft crea
     assert.equal(createButton(document).disabled, true);
     await act(async () => { await new Promise<void>((resolve) => setTimeout(resolve, 220)); });
     assert.equal(api.calls.length, calls, 'Invalid radius must not send an API request');
+  } finally { await page.close(); }
+});
+
+void test('Nearby work explains missing line services and searches after the default service is saved', async () => {
+  const api = new ApiFixture();
+  const [line] = api.detail.lineServices ?? [];
+  assert.ok(line);
+  api.detail.lineServices = [{
+    ...line, service: null, serviceOrigin: 'unknown', planningBlockedReason: 'unknown_service',
+    totalDeliveryMilli: 0, remainingDeliveryMilli: 0, availableDeliveryMilli: 0,
+  }];
+  const page = await domHarness(api);
+  try {
+    const { DeliveryPanel } = await import('../src/components/delivery-panel');
+    await page.render(createElement(DeliveryPanel, {
+      id: deliveryId, user, onOpenRouteDraft: () => undefined, onClose: () => undefined, onChanged: () => undefined,
+    }));
+    const document = page.dom.window.document;
+    const prompt = 'Choose a service to find nearby work';
+    await waitFor(() => document.body.textContent?.includes(prompt) === true, 'missing service notice');
+    const nearby = document.querySelector('[aria-label="Nearby work"]');
+    assert.ok(nearby);
+    assert.match(nearby.textContent ?? '', /Edit default service/);
+    assert.match(nearby.textContent ?? '', /Edit line service/);
+    assert.doesNotMatch(nearby.textContent ?? '', /Retry search/);
+    assert.equal(api.calls.some((call) => call.pathname === '/routes' || call.pathname === '/routes/jobs'), false);
+
+    const save = api.defer(`/deliveries/${deliveryId}/services`, 'PATCH');
+    const results = answer(api, '10', [near]);
+    await click(button(document, 'Edit default service'));
+    const select = document.querySelector('select[name="service"]');
+    assert.ok(select instanceof HTMLSelectElement);
+    await act(async () => {
+      select.value = 'delivery_only';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await click(button(document, 'Save service'));
+    await waitFor(() => save.called, 'default service update');
+    const savedDetail = detailFixture(2);
+    savedDetail.delivery.servicePlan = { defaultService: 'delivery_only', overrides: [] };
+    await act(async () => { save.reply(savedDetail); });
+    await waitFor(() => results.called && document.querySelector('input[aria-label="Select DEMO/Near"]') !== null, 'automatic nearby work after saving the service');
+    assert.doesNotMatch(document.body.textContent ?? '', /Choose a service to find nearby work/);
+    assert.equal(createButton(document).disabled, false);
   } finally { await page.close(); }
 });
 

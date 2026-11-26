@@ -82,6 +82,10 @@ export function DeliveryPanel({ id, user, onClose, onChanged, onOpenRouteDraft, 
   }, [hasDetail, originAnchor, tab]);
   // Geocoding updates its own cache without changing delivery.version.
   const locationRevision = `${refreshKey}:${revision}:${detail?.delivery.version ?? 0}`;
+  const lineServices = detail?.lineServices;
+  const needsNearbyService = !!lineServices?.length
+    && lineServices.every(({ planningBlockedReason }) => planningBlockedReason === 'unknown_service')
+    && !detail?.delivery.appointments.some(({ status }) => status === 'booked' || status === 'in_progress');
   useEffect(() => {
     const controller = new AbortController();
     const generation = ++readGeneration.current;
@@ -120,7 +124,7 @@ export function DeliveryPanel({ id, user, onClose, onChanged, onOpenRouteDraft, 
       <nav className="tabbar panel-tabs" aria-label={t('details')}>{([{ id: 'overview', label: t('overview'), icon: 'customer' }, { id: 'visits', label: t('visitsTasks'), icon: 'calendar' }, { id: 'issues', label: t('issuesReturns'), icon: 'alert' }, { id: 'files', label: t('documentsEvidence'), icon: 'file' }, { id: 'history', label: t('history'), icon: 'history' }] as const).map((entry) => <button className={tab === entry.id ? 'active' : ''} aria-pressed={tab === entry.id} key={entry.id} onClick={() => setTab(entry.id)}><DetailIcon name={entry.icon} />{entry.label}</button>)}</nav>
       <div className="panel-body" aria-busy={loading}>{error ? <Notice tone="error">{error} {detail ? t('staleData') : ''}</Notice> : null}{loading && !detail ? <Pending>{t('loadingCurrent')}</Pending> : null}
         {detail ? <>
-          {onOpenRouteDraft ? <div hidden={tab !== 'overview'}><InboxNearbyWork deliveryId={id} revision={locationRevision} onOpenDraft={onOpenRouteDraft} /></div> : null}
+          {onOpenRouteDraft ? <div hidden={tab !== 'overview'}><InboxNearbyWork deliveryId={id} revision={locationRevision} needsService={needsNearbyService} onOpenDraft={onOpenRouteDraft} /></div> : null}
           {detail.delivery.sourceReview ? <Notice tone="error">{t('sourceReview')}</Notice> : null}
           {detail.priorWork?.reviewRequired ? <Notice tone="error">{priorText('stale')}</Notice> : null}
           {pendingRefusal && tab !== 'history' ? <Notice>

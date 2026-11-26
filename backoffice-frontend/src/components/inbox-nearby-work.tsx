@@ -20,8 +20,14 @@ function hasUnreservedWork(job: RouteJob) {
   return job.planningStatus !== 'unavailable' && job.hasAvailableRemaining !== false && job.remaining.length > 0;
 }
 
-export function InboxNearbyWork({ deliveryId, revision, onOpenDraft }: { deliveryId: string; revision: string; onOpenDraft: (id: string) => void }) {
+export function InboxNearbyWork({ deliveryId, revision, needsService = false, onOpenDraft }: {
+  deliveryId: string;
+  revision: string;
+  needsService?: boolean;
+  onOpenDraft: (id: string) => void;
+}) {
   const t = useTranslations('inboxNearby');
+  const deliveryText = useTranslations('delivery');
   const routes = useTranslations('routes');
   const locale = useLocale();
   const radiusHintId = useId();
@@ -35,7 +41,7 @@ export function InboxNearbyWork({ deliveryId, revision, onOpenDraft }: { deliver
   const intent = useRef<SaveIntent | null>(null);
   const saveLock = useRef(false);
   const parsedRadius = nearbyRadiusSchema.safeParse(radius);
-  const query = parsedRadius.success ? new URLSearchParams({ anchorId: deliveryId, radiusKm: String(parsedRadius.data) }).toString() : '';
+  const query = !needsService && parsedRadius.success ? new URLSearchParams({ anchorId: deliveryId, radiusKm: String(parsedRadius.data) }).toString() : '';
 
   useEffect(() => {
     if (!query) return;
@@ -106,14 +112,21 @@ export function InboxNearbyWork({ deliveryId, revision, onOpenDraft }: { deliver
     <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border bg-info p-4">
       <div className="min-w-0 flex-1">
         <h3 className="flex items-center gap-2 text-sm font-semibold"><span className="detail-heading-icon info"><DetailIcon name="location" /></span>{t('title')}</h3>
-        <p className="mt-2 max-w-prose text-xs text-muted-foreground">{t('description')}</p>
+        {!needsService ? <p className="mt-2 max-w-prose text-xs text-muted-foreground">{t('description')}</p> : null}
       </div>
-      <div className="w-28 shrink-0 [&_.field]:my-0"><Field label={routes('radius')}>
-        <Input inputMode="decimal" maxLength={5} value={radius} disabled={saving} aria-describedby={radiusHintId} aria-invalid={!parsedRadius.success || undefined} onChange={(event) => setRadius(event.target.value)} />
-      </Field></div>
-      <p id={radiusHintId} className={`basis-full text-xs ${parsedRadius.success ? 'text-muted-foreground' : 'text-destructive'}`}>{parsedRadius.success ? t('distanceHint') : routes('invalidRadius')}</p>
+      {!needsService ? <>
+        <div className="w-28 shrink-0 [&_.field]:my-0"><Field label={routes('radius')}>
+          <Input inputMode="decimal" maxLength={5} value={radius} disabled={saving} aria-describedby={radiusHintId} aria-invalid={!parsedRadius.success || undefined} onChange={(event) => setRadius(event.target.value)} />
+        </Field></div>
+        <p id={radiusHintId} className={`basis-full text-xs ${parsedRadius.success ? 'text-muted-foreground' : 'text-destructive'}`}>{parsedRadius.success ? t('distanceHint') : routes('invalidRadius')}</p>
+      </> : null}
     </div>
-    <div className="grid gap-3 p-4">
+    {needsService ? <div className="px-4">
+      <Notice>
+        <p className="font-medium text-foreground">{t('serviceRequired')}</p>
+        <p className="mt-1">{t('serviceRequiredHelp', { editDefault: deliveryText('editDefaultService'), editLine: deliveryText('editLineService') })}</p>
+      </Notice>
+    </div> : <div className="grid gap-3 p-4">
       {anchor ? <div className="rounded-md border border-border bg-muted/35 p-3">
         <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-info-foreground"><span aria-hidden="true">✓</span>{t('included')}</p>
         <JobSummary job={anchor} />
@@ -154,7 +167,7 @@ export function InboxNearbyWork({ deliveryId, revision, onOpenDraft }: { deliver
         </div>
         {saved ? <p className="break-words text-xs text-[var(--success-foreground)]">{saved.name}</p> : null}
       </div>
-    </div>
+    </div>}
   </Card>;
 }
 
