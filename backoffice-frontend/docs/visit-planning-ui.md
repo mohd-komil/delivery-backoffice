@@ -66,3 +66,17 @@ The customer-schema build is staged in `.local/odoo-integration/frontend-shadcn-
 Validation: Backoffice typecheck, full typed lint, all 260 tests and production build passed; Crew typecheck, full typed lint, all 44 tests and production build passed. The later search-threshold/focus change additionally passed both typechecks and scoped typed lint, the focused Combobox regression and both final production builds. That regression covers five records plus a placeholder versus six records, keyboard selection, filtered-list shrink on Refresh, and fast switching between popovers without stealing focus. On a memory-constrained machine the full Backoffice test command used was `node --max-old-space-size=1024 --import tsx --test --test-concurrency=2 --test-timeout=60000 test/*.test.ts`.
 
 Final Chrome check: Backoffice Status (three choices) and Crew Problem type (four choices) display no search field. The larger Participant list retains searchable filtering. Opening Participant immediately after Status keeps the new popup focused. No browser console errors or warnings were reported for the verified Crew flow.
+
+## Visits & tasks workspace — 2026-11-25
+
+**Visits & tasks** shows a paginated list of booked visits and a separate list for visits in progress. The list uses the original visit number and exact appointment ID. Calendar opens the selected appointment within the same Delivery Details drawer. Refresh keeps the selection and updates the loaded record in place.
+
+**Book visit**, **Assign crews & task snapshots**, **Visit actions**, and the transport actions open focused dialogs above Delivery Details. Visit actions opens separate forms for rescheduling and cancellation. **Edit visit work** and the responsible participant selector open inline. Confirmed work quantities, crew and checklist details, email confirmation, vehicle reservation details, and delivery completion use compact summaries and accordions. The work editor and confirmed work table expand to the available desktop drawer width.
+
+The original visit commands, server validation, conflict rules, and History records continue to apply. The workspace shows only active vehicle reservations. Customer confirmation requires renewed consent after a material visit work edit. The completion review shows the current blockers and exposes the original closing action when the delivery can be closed.
+
+Run `npm run dev:shared` from Backoffice to use the shared backend on port 3031. Open the [local Calendar](http://127.0.0.1:3030/?section=calendar), select a booked event, and use the selected visit's actions. The [Figma workflow](https://www.figma.com/design/TL8M93cdhteroSXpRlQlV0?node-id=2-30) illustrates the screen and editor states.
+
+### Form updates — 2026-11-26
+
+Visit planning and staffing forms compare the saved values and constraints used by the open form. A change elsewhere on the delivery keeps the form ready to save with the latest delivery version. A change to the form's own data calls for review. **Use latest data** acknowledges the new values while keeping the operator's edits. Untouched values follow the current record and updated limits or availability are checked when saving. A booking retry with exactly the same payload keeps its request ID.

@@ -6,9 +6,9 @@ import { ApiFixture, click, deliveryId, domHarness, settle, waitFor } from './re
 
 function withoutCoordinates(api: ApiFixture) {
   api.defer('/deliveries/map', 'GET', '?view=inbox').reply({
-    total: 1, mappedCount: 0, missingCount: 1, markers: [], area: null,
+    total: 1, mappedCount: 0, missingCount: 1, markers: [], area: null, missingPage: 1, missingPageSize: 10, missingTotal: 1,
     missingCoordinates: [{
-      deliveryId, pickingName: 'TEST/OUT/01', orderNames: ['TEST/SO/01'],
+      deliveryId, pickingName: 'TEST/OUT/01', orderNames: ['TEST/SO/01'], missingReason: 'not_requested',
       customerName: 'Test customer', address: 'Test address',
       geography: { city: 'Messina', province: 'ME', postalCode: '98100', source: 'odoo' },
     }],

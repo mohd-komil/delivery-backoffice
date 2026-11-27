@@ -1,4 +1,5 @@
 export const en = {
+  roadEstimated: 'Travel follows the routing service’s road network. Driving times remain estimates; manual values keep their recorded priority. The comparison does not guarantee an optimal route.',
   title: 'Whole-trip checks', resources: 'Crew & vehicle availability', help: 'Enter the actual people and date-specific availability for this draft. Checks include the return journey. Saving a draft does not reserve resources.',
   participants: 'Actual participants', roster: 'Select this crew’s current members', hours: 'Working intervals', breaks: 'Breaks & absences', add: 'Add interval', remove: 'Remove last interval', start: 'From', end: 'Until', break: 'Break', absence: 'Absence',
   driver: 'Driver', unknown: 'Not specified', vehicleHours: 'Confirmed vehicle availability', buffer: 'Transfer buffer before / after the trip (min)', bufferHelp: 'Used to check neighbouring bookings. Empty means the transfer allowance is unknown.',
@@ -8,10 +9,11 @@ export const en = {
   suggest: 'Suggest stop order', proposing: 'Comparing orders…', comparison: 'Compare stop order', current: 'Current', proposed: 'Proposed', apply: 'Apply proposed order', undo: 'Undo applied order', applied: 'Proposed order applied to the draft', undone: 'Previous order restored',
   objective: 'Goal: reduce total travel time. Same stops, work, constraints and travel estimates. No visits are booked.',
   suggested: 'A shorter valid order was found.', no_improvement_found: 'No better order was found among the checked alternatives.', suggestionStale: 'The draft or its data changed. Compare again before applying.',
-  estimated: 'All travel times here are estimates, not road calculations. This is a suggestion, not a guarantee of the optimal route.',
+  estimated: 'Travel times remain estimates. Review each leg’s recorded source and the entered constraints. An optimal route is not guaranteed.',
   eta: 'ETA', wait: 'Waiting', finish: 'Work ends', return: 'Return', total: 'Total', travel: 'Travel', orders: '{count} orders checked', saved: '{minutes} min less travel',
 };
 export const it = {
+  roadEstimated: 'Il tragitto segue la rete stradale del servizio. I tempi di guida restano stime; i valori manuali mantengono la priorità registrata. Il confronto non garantisce il percorso ottimale.',
   title: 'Verifiche dell’intero giro', resources: 'Disponibilità della squadra e del veicolo', help: 'Indica le persone effettive e la disponibilità per la data della bozza. La verifica include il ritorno. Salvare non prenota risorse.',
   participants: 'Partecipanti effettivi', roster: 'Seleziona i membri attuali della squadra', hours: 'Intervalli di lavoro', breaks: 'Pause e assenze', add: 'Aggiungi intervallo', remove: 'Rimuovi ultimo intervallo', start: 'Dalle', end: 'Alle', break: 'Pausa', absence: 'Assenza',
   driver: 'Autista', unknown: 'Non specificato', vehicleHours: 'Disponibilità confermata del veicolo', buffer: 'Margine di trasferimento prima / dopo il giro (min)', bufferHelp: 'Per verificare prenotazioni vicine. Vuoto significa margine non noto.',
@@ -21,10 +23,11 @@ export const it = {
   suggest: 'Suggerisci ordine tappe', proposing: 'Confronto degli ordini…', comparison: 'Confronta ordine tappe', current: 'Attuale', proposed: 'Proposto', apply: 'Applica ordine proposto', undo: 'Annulla ordine applicato', applied: 'Ordine proposto applicato alla bozza', undone: 'Ordine precedente ripristinato',
   objective: 'Obiettivo: ridurre il tempo totale di viaggio. Stesse tappe, lavori, vincoli e stime. Nessuna visita viene prenotata.',
   suggested: 'Trovato un ordine valido più breve.', no_improvement_found: 'Nessun ordine migliore tra le alternative verificate.', suggestionStale: 'La bozza o i dati sono cambiati. Ripeti il confronto prima di applicare.',
-  estimated: 'I tempi di viaggio sono stime, non calcoli stradali. Il suggerimento non garantisce il percorso ottimale.',
+  estimated: 'I tempi di viaggio restano stime. Verifica la fonte registrata per ogni tratto e i vincoli inseriti. Il percorso ottimale non è garantito.',
   eta: 'Arrivo', wait: 'Attesa', finish: 'Fine lavori', return: 'Ritorno', total: 'Totale', travel: 'Viaggio', orders: '{count} ordini verificati', saved: '{minutes} min di viaggio in meno',
 };
 export const ru = {
+  roadEstimated: 'Путь рассчитан по дорожной сети сервиса. Время вождения остаётся оценкой; ручное время сохраняет свой приоритет. Сравнение не гарантирует оптимальный маршрут.',
   title: 'Проверка всего рейса', resources: 'Доступность бригады и машины', help: 'Укажите фактических сотрудников и доступность на дату этого черновика. Проверка включает обратную дорогу. Сохранение не бронирует ресурсы.',
   participants: 'Фактические участники', roster: 'Выбрать текущий состав бригады', hours: 'Рабочие интервалы', breaks: 'Перерывы и отсутствие', add: 'Добавить интервал', remove: 'Удалить последний интервал', start: 'С', end: 'До', break: 'Перерыв', absence: 'Отсутствие',
   driver: 'Водитель', unknown: 'Не уточнено', vehicleHours: 'Подтверждённая доступность машины', buffer: 'Запас на переезд до / после рейса (мин)', bufferHelp: 'Для проверки соседних назначений. Пустое поле означает неизвестный запас.',
@@ -34,10 +37,11 @@ export const ru = {
   suggest: 'Предложить порядок остановок', proposing: 'Сравниваем порядок…', comparison: 'Сравнение порядка остановок', current: 'Текущий', proposed: 'Предложенный', apply: 'Применить предложенный порядок', undo: 'Вернуть прежний порядок', applied: 'Порядок применён к черновику', undone: 'Прежний порядок восстановлен',
   objective: 'Цель: сократить суммарное время дороги. Те же остановки, работы, ограничения и оценки времени. Визиты не бронируются.',
   suggested: 'Найден более короткий допустимый порядок.', no_improvement_found: 'Среди проверенных вариантов лучший порядок не найден.', suggestionStale: 'Черновик или данные изменились. Повторите сравнение перед применением.',
-  estimated: 'Время дороги приблизительное, без дорожных расчётов. Предложение не гарантирует оптимальный маршрут.',
+  estimated: 'Время дороги остаётся оценкой. Проверьте записанный источник каждого участка и заданные ограничения. Оптимальный маршрут не гарантируется.',
   eta: 'Прибытие', wait: 'Ожидание', finish: 'Конец работ', return: 'Возврат', total: 'Всего', travel: 'Дорога', orders: 'Проверено вариантов: {count}', saved: 'На {minutes} мин меньше дороги',
 };
 export const uz = {
+  roadEstimated: 'Yo‘l xizmatning ko‘cha tarmog‘i bo‘yicha hisoblangan. Haydash vaqti taxminiy; qo‘lda qiymatlar ustuvorligini saqlaydi. Taqqoslash eng yaxshi yo‘lni kafolatlamaydi.',
   title: 'Butun reys tekshiruvi', resources: 'Jamoa va mashinaning bo‘sh vaqti', help: 'Ushbu qoralama sanasi uchun haqiqiy xodimlar va bo‘sh vaqtini kiriting. Qaytish yo‘li ham tekshiriladi. Saqlash resurslarni band qilmaydi.',
   participants: 'Haqiqiy ishtirokchilar', roster: 'Jamoaning joriy a’zolarini tanlash', hours: 'Ish oraliqlari', breaks: 'Tanaffuslar va yo‘qlik', add: 'Oraliq qo‘shish', remove: 'Oxirgi oraliqni olib tashlash', start: 'Boshlanish', end: 'Tugash', break: 'Tanaffus', absence: 'Yo‘qlik',
   driver: 'Haydovchi', unknown: 'Aniqlanmagan', vehicleHours: 'Mashinaning tasdiqlangan bo‘sh vaqti', buffer: 'Reysdan oldin / keyin o‘tish zaxirasi (daq)', bufferHelp: 'Qo‘shni bandliklar tekshiriladi. Bo‘sh qiymat noma’lum zaxirani bildiradi.',
@@ -47,6 +51,6 @@ export const uz = {
   suggest: 'Bekatlar tartibini taklif qilish', proposing: 'Tartiblar taqqoslanmoqda…', comparison: 'Bekatlar tartibini solishtirish', current: 'Joriy', proposed: 'Taklif', apply: 'Taklif tartibini qo‘llash', undo: 'Oldingi tartibni qaytarish', applied: 'Tartib qoralamaga qo‘llandi', undone: 'Oldingi tartib tiklandi',
   objective: 'Maqsad: jami yo‘l vaqtini qisqartirish. Bir xil bekatlar, ishlar, cheklovlar va baholar. Tashriflar band qilinmaydi.',
   suggested: 'Qisqaroq mos tartib topildi.', no_improvement_found: 'Tekshirilgan variantlar orasida yaxshiroq tartib topilmadi.', suggestionStale: 'Qoralama yoki ma’lumot o‘zgardi. Qo‘llashdan oldin qayta taqqoslang.',
-  estimated: 'Yo‘l vaqtlari taxminiy, yo‘llar bo‘yicha hisoblanmagan. Taklif eng yaxshi yo‘lni kafolatlamaydi.',
+  estimated: 'Yo‘l vaqtlari taxminiy. Har bir bo‘lakning qayd etilgan manbasini va kiritilgan cheklovlarni tekshiring. Eng yaxshi yo‘l kafolatlanmaydi.',
   eta: 'Kelish', wait: 'Kutish', finish: 'Ish tugashi', return: 'Qaytish', total: 'Jami', travel: 'Yo‘l', orders: '{count} tartib tekshirildi', saved: 'Yo‘l {minutes} daqiqa qisqaroq',
 };

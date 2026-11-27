@@ -4,6 +4,30 @@ import { proxyCrewRequest } from '../src/_app/crew-api/proxy';
 
 const origin = 'http://127.0.0.1:3002';
 
+void test('Crew participant binding forwards only an exact UUID and rejects malformed headers before any upstream call', async (t) => {
+  const participant = 'a9de96f7-6137-4ab4-8222-38b4a9ec9650';
+  const visit = '08565396-8ab7-42f3-9b5a-cf2348fb0672';
+  const upstream = t.mock.method(globalThis, 'fetch', (_destination: URL, init: RequestInit) => {
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get('x-crew-participant-id'), participant);
+    assert.equal(headers.get('cookie'), 'crew_session=synthetic-crew-session');
+    assert.equal(headers.get('authorization'), null);
+    return Promise.resolve(Response.json({ ok: true }));
+  });
+  const command = (expected: string) => new Request(origin, { method: 'POST', body: '{}', headers: {
+    Origin: origin, 'Content-Type': 'application/json', 'X-Crew-Participant-Id': expected,
+    Cookie: 'crew_session=synthetic-crew-session; backoffice_session=other-session',
+    Authorization: 'Bearer never-forward-this-header',
+  } });
+  assert.equal((await proxyCrewRequest(command(participant), ['visits', visit, 'start'])).status, 200);
+  for (const expected of ['', 'not-a-uuid', `${participant}, ${participant}`, 'x'.repeat(5000)]) {
+    const result = await proxyCrewRequest(command(expected), ['visits', visit, 'start']);
+    assert.equal(result.status, 400);
+    assert.equal(result.headers.get('cache-control'), 'private, no-store');
+  }
+  assert.equal(upstream.mock.callCount(), 1);
+});
+
 void test('customer-development origins work outside test mode and preserve the Crew session boundary', async (t) => {
   const customerDevelopmentOrigin = 'http://127.0.0.1:3032';
   const previousOrigin = process.env.CREW_API_ORIGIN;
@@ -142,6 +166,11 @@ void test('crew proxy forwards a full-size issue photo and supports scoped check
   const forwarded: string[] = [];
   t.mock.method(globalThis, 'fetch', (destination: URL, init: RequestInit) => {
     forwarded.push(`${init.method} ${destination.pathname}`);
+    if (destination.pathname === '/api/crew/auth/me') {
+      assert.equal(init.method, 'GET');
+      assert.equal(init.body, undefined);
+      return Promise.resolve(Response.json({ id: 'mock-participant' }));
+    }
     assert.equal(init.body, init.method === 'PATCH' ? checked : report);
     return Promise.resolve(Response.json({ ok: true }));
   });
@@ -153,7 +182,8 @@ void test('crew proxy forwards a full-size issue photo and supports scoped check
   assert.equal((await proxyCrewRequest(command('POST', report), ['visits', visitId, 'start'])).status, 413);
   assert.equal((await proxyCrewRequest(command('PATCH', checked), ['visits', visitId, 'checklist', checkpointId])).status, 200);
   assert.equal((await proxyCrewRequest(command('PATCH', checked), ['visits', visitId, 'checklist', 'other'])).status, 404);
-  assert.deepEqual(forwarded, [`POST /api/crew/visits/${visitId}/issues`, `PATCH /api/crew/visits/${visitId}/checklist/${checkpointId}`]);
+  assert.deepEqual(forwarded, ['GET /api/crew/auth/me', `POST /api/crew/visits/${visitId}/issues`,
+    `PATCH /api/crew/visits/${visitId}/checklist/${checkpointId}`]);
 });
 
 void test('crew proxy forwards a bounded customer-absent report only to its visit action', async (t) => {
@@ -194,20 +224,70 @@ void test('crew proxy accepts full photo capacity with signatures and item notes
     crewSignature: { strokes: drawing(500) },
   });
   const upstream = t.mock.method(globalThis, 'fetch', (destination: URL, init: RequestInit) => {
+    if (destination.pathname === '/api/crew/auth/me') {
+      assert.equal(init.method, 'GET');
+      assert.equal(init.body, undefined);
+      return Promise.resolve(Response.json({ id: 'mock-participant' }));
+    }
     assert.equal(destination.pathname, `/api/crew/visits/${visitId}/finish`);
     assert.equal(init.method, 'POST');
     assert.equal(init.body, report);
     return Promise.resolve(Response.json({ status: 'completed' }, { status: 201 }));
   });
   const request = (body: string, length = String(Buffer.byteLength(body))) => new Request(origin, {
-    method: 'POST', body, headers: { Origin: origin, 'Content-Type': 'application/json', 'Content-Length': length },
+    method: 'POST', body, headers: {
+      Origin: origin, 'Content-Type': 'application/json', 'Content-Length': length, Cookie: 'crew_session=mock-crew-session',
+    },
   });
 
   assert.equal((await proxyCrewRequest(request(report), ['visits', visitId, 'finish'])).status, 201);
   assert.equal((await proxyCrewRequest(request('{}'), ['visits', visitId, 'finish', 'extra'])).status, 404);
   assert.equal((await proxyCrewRequest(request('{}', String(Buffer.byteLength(report))), ['visits', visitId, 'issues'])).status, 413);
   assert.equal((await proxyCrewRequest(request('{}', String(32 * 1024 * 1024 + 1)), ['visits', visitId, 'finish'])).status, 413);
-  assert.equal(upstream.mock.callCount(), 1);
+  assert.equal(upstream.mock.callCount(), 2);
+});
+
+void test('large Crew uploads leave the body unread when session admission fails', async (t) => {
+  const visitId = '7e478ed3-3d44-41a5-8993-a69c8ed36248';
+  const participant = 'a9de96f7-6137-4ab4-8222-38b4a9ec9650';
+  let status = 401;
+  const upstream = t.mock.method(globalThis, 'fetch', (destination: URL, init: RequestInit) => {
+    assert.equal(destination.pathname, '/api/crew/auth/me');
+    assert.equal(init.method, 'GET');
+    assert.equal(init.body, undefined);
+    assert.equal(init.cache, 'no-store');
+    assert.equal(init.redirect, 'error');
+    const headers = new Headers(init.headers);
+    assert.equal(headers.get('cookie'), 'crew_session=mock-crew-session');
+    assert.equal(headers.get('origin'), origin);
+    assert.equal(headers.get('x-crew-participant-id'), participant);
+    return Promise.resolve(Response.json({ code: status === 403 ? 'CREW_ACCOUNT_CHANGED' : 'CREW_SESSION_EXPIRED' }, { status }));
+  });
+  const request = (headers: Record<string, string>) => new Request(origin, {
+    method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', 'X-Crew-Participant-Id': participant, ...headers },
+  });
+
+  for (const action of ['finish', 'issues']) {
+    const path = ['visits', visitId, action];
+    const missingSession = request({ Origin: origin });
+    assert.equal((await proxyCrewRequest(missingSession, path)).status, 401);
+    assert.equal(missingSession.bodyUsed, false);
+
+    const missingOrigin = request({ Cookie: 'crew_session=mock-crew-session' });
+    assert.equal((await proxyCrewRequest(missingOrigin, path)).status, 403);
+    assert.equal(missingOrigin.bodyUsed, false);
+
+    for (const expected of [401, 403]) {
+      status = expected;
+      const upload = request({ Origin: origin, Cookie: 'backoffice_session=other; crew_session=mock-crew-session' });
+      const result = await proxyCrewRequest(upload, path);
+      assert.equal(result.status, expected);
+      assert.equal(result.headers.get('cache-control'), 'private, no-store');
+      if (expected === 403) assert.deepEqual(await result.json(), { code: 'CREW_ACCOUNT_CHANGED' });
+      assert.equal(upload.bodyUsed, false);
+    }
+  }
+  assert.equal(upstream.mock.callCount(), 4);
 });
 
 void test('crew proxy carries only the crew cookie, forwards Origin, and forbids caching', async (t) => {

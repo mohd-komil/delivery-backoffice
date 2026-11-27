@@ -19,6 +19,7 @@ import { InboxGeographyFilters, inboxGeographyQuery, selectSoleGeographyOptions,
 import { InboxDeliveryMap } from './inbox-delivery-map';
 import { appendInboxMapArea, type InboxMapArea } from '@/lib/inbox-map-area';
 import { DeliveryListTable } from './delivery-list-table';
+import { DeliveryDocumentUploadDialog } from './delivery-document-upload';
 import { DeliveryFilters } from './delivery-view-filters';
 import { deliveryViewFilterQuery, deliveryViewScopeQuery, emptyDeliveryViewFilters, type DeliveryFilterView, type DeliveryViewFilters } from '@/lib/delivery-view-filters';
 import { Button } from './ui/button';
@@ -32,6 +33,7 @@ import { SkillsDirectory } from './skills-directory';
 import { VehiclesDirectory } from './vehicles-directory';
 import { DispatcherQueue } from './dispatcher-queue';
 import { PlanningReferences } from './planning-references';
+import { EmailDelivery } from './email-delivery';
 import { WorkspaceNav, WorkspaceShell } from './workspace-shell';
 import { useWorkspaceSource, workspaceSourceMessages, type WorkspaceSource } from '@/lib/workspace-source';
 
@@ -55,6 +57,7 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
   const [signingOut, setSigningOut] = useState(false);
   const [section, setSection] = useState<Section>(() => participantId ? 'participant-calendar' : initialSection);
   const [decisionsOpened, setDecisionsOpened] = useState(initialSection === 'decisions');
+  const [calendarOpened, setCalendarOpened] = useState(initialSection === 'calendar');
   const [view, setView] = useState<View>(initialView);
   const [page, setPage] = useState(1);
   const [geography, setGeography] = useState<InboxGeography>({});
@@ -69,6 +72,7 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
   const filterQuery = view === 'inbox' ? inboxFilterQuery(geography, area) : deliveryViewFilterQuery(viewFilters);
   const facetScope = view === 'inbox' ? inboxFilterQuery({}, area) : deliveryViewScopeQuery(viewFilters);
   const [selected, setSelected] = useState<string | null>(null);
+  const [documentUpload, setDocumentUpload] = useState<{ id: string; open: boolean } | null>(null);
   const [selectedTab, setSelectedTab] = useState<DeliveryTab>('overview');
   const [selectedFocus, setSelectedFocus] = useState<DeliveryFocus | undefined>(undefined);
   const [routeDraftId, setRouteDraftId] = useState('');
@@ -152,7 +156,7 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
     pendingGeographySelection.current = null;
     setArea(next); setPage(1); setListState({ busy: true, error: null });
   }
-  function chooseSection(next: Section) { if (next === 'decisions') setDecisionsOpened(true); setSection(next); setSelected(null); }
+  function chooseSection(next: Section) { if (next === 'decisions') setDecisionsOpened(true); if (next === 'calendar') setCalendarOpened(true); setSection(next); setSelected(null); }
   function openRouteDraft(id: string) { setRouteDraftId(id); setSelected(null); setSection('routes'); }
   function openDelivery(id: string, tab: DeliveryTab = 'overview', focus?: DeliveryFocus) { setSelectedFocus(focus); setSelectedTab(tab); setSelected(id); }
 
@@ -186,6 +190,7 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
         <WorkspaceNav href={participantId ? '/?section=staffing' : undefined} className={section === 'staffing' ? 'nav-item selected' : 'nav-item'} onClick={() => chooseSection('staffing')} icon="♧" label={t('staffing')} />
         <WorkspaceNav href={participantId ? '/?section=directory&tab=participants' : undefined} className={section === 'directory' ? 'nav-item selected' : 'nav-item'} onClick={() => chooseSection('directory')} icon="♧" label={t('directory')} />
         <WorkspaceNav href={participantId ? '/?section=imports' : undefined} className={section === 'imports' ? 'nav-item selected' : 'nav-item'} onClick={() => chooseSection('imports')} icon="⇄" label={t('imports')} />
+        <WorkspaceNav href={participantId ? '/?section=email' : undefined} className={section === 'email' ? 'nav-item selected' : 'nav-item'} onClick={() => chooseSection('email')} icon="✉" label={t('emailDelivery')} />
       </nav>
       <p className="nav-label spaced">{t('deliveryViewsTitle')}</p>
       <nav className="delivery-view-nav" aria-label={t('deliveryViews')}>{views.map((entry) => <WorkspaceNav href={participantId ? `/?view=${entry.id}` : undefined} key={entry.id} onClick={() => chooseView(entry.id)} className={section === 'deliveries' && view === entry.id ? 'view-nav active' : 'view-nav'} icon={entry.icon} label={t(entry.id)} count={data?.counts[entry.id] ?? '—'} />)}</nav>
@@ -220,16 +225,19 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
           {!viewData && listState.busy ? <Pending>{t('loadingDeliveries')}</Pending> : null}
           {viewData?.items.length === 0 ? <Empty title={hasFilters ? geographyText('empty') : t('emptyView')}>{hasFilters ? view === 'inbox' ? geographyText('emptyHelp') : filterText('emptyHelp') : t('emptyViewHelp')}</Empty> : null}
           {data && data.items.length > 0 ? <div hidden={!viewSnapshot}>
-            <DeliveryListTable items={data.items} selected={selected} onOpen={openDelivery} view={view}
+            <DeliveryListTable items={data.items} selected={selected} onOpen={openDelivery} onUpload={(id) => setDocumentUpload({ id, open: true })} view={view}
               includeHistory={Boolean(viewFilters.crew || viewFilters.dateFrom || viewFilters.dateTo)}
               pagination={{ page: data.page, pageSize: data.pageSize, total: data.total, disabled: listState.busy, onPageChange: (next) => { setListState({ busy: true, error: null }); setPage(next); } }} />
           </div> : null}
           </div>
-        </> : section === 'participant-calendar' && participantId ? <ParticipantCalendar participantId={participantId} refreshKey={refreshKey} onOpen={openDelivery} /> : section === 'calendar' ? <Calendar refreshKey={refreshKey} onOpen={openDelivery} /> : section === 'routes' ? <RouteDrafts initialDraftId={routeDraftId} onOpenDelivery={openDelivery} /> : section === 'planning' ? <PlanningReferences /> : section === 'decisions' ? null : section === 'staffing' ? <Staffing onOpen={openDelivery} /> : section === 'directory' ? <Directory user={auth.user} initialTab={initialDirectoryTab} /> : section === 'skills' ? <SkillsDirectory user={auth.user} /> : section === 'vehicles' ? <VehiclesDirectory user={auth.user} /> : <Imports onChanged={refresh} workspaceSource={workspaceSource} />}
+        </> : section === 'participant-calendar' && participantId ? <ParticipantCalendar participantId={participantId} refreshKey={refreshKey} onOpen={openDelivery} /> : section === 'calendar' ? null : section === 'routes' ? <RouteDrafts initialDraftId={routeDraftId} onOpenDelivery={openDelivery} /> : section === 'planning' ? <PlanningReferences /> : section === 'email' ? <EmailDelivery onOpen={(id) => openDelivery(id, 'visits')} /> : section === 'decisions' ? null : section === 'staffing' ? <Staffing onOpen={openDelivery} /> : section === 'directory' ? <Directory user={auth.user} initialTab={initialDirectoryTab} /> : section === 'skills' ? <SkillsDirectory user={auth.user} /> : section === 'vehicles' ? <VehiclesDirectory user={auth.user} /> : <Imports onChanged={refresh} workspaceSource={workspaceSource} />}
+        {calendarOpened ? <div hidden={section !== 'calendar'}><Calendar key={auth.user.id} userId={auth.user.id} active={section === 'calendar' && selected === null} refreshKey={refreshKey} onOpen={openDelivery} onOpenRoute={openRouteDraft} /></div> : null}
         {decisionsOpened ? <div hidden={section !== 'decisions'}><DispatcherQueue active={section === 'decisions' && selected === null} refreshKey={refreshKey} onOpenDelivery={openDelivery} onOpenRouteDraft={openRouteDraft} /></div> : null}
         <footer className="page-footer">{t('metadataTitle')} <span>{t('footer')}</span></footer>
       </div>
     {selected ? <DeliveryPanel key={`${selected}:${selectedTab}`} id={selected} initialTab={selectedTab} initialFocus={selectedFocus} user={auth.user} refreshKey={refreshKey} onClose={() => setSelected(null)} onChanged={refresh} onOpenRouteDraft={section === 'deliveries' && view === 'inbox' ? openRouteDraft : undefined} /> : null}
+    {documentUpload ? <DeliveryDocumentUploadDialog key={documentUpload.id} id={documentUpload.id} open={documentUpload.open} refreshKey={refreshKey}
+      onClose={() => setDocumentUpload((current) => current ? { ...current, open: false } : null)} onUploaded={refresh} /> : null}
   </WorkspaceShell>;
 }
 
@@ -240,6 +248,7 @@ function AppearanceControls() {
 function Login({ error, onLogin, workspaceSource }: { error: unknown; onLogin: (user: User) => void; workspaceSource: WorkspaceSource }) {
   const t = useTranslations('workspace');
   const locale = useLocale();
+  const [showPassword, setShowPassword] = useState(false);
   return <main className="login-page">
     <section className="login-story">
       <div className="brand light"><span className="brand-mark">m</span><span>MOHD<span className="brand-sub">{t('brandSubtitle')}</span></span></div>
@@ -256,7 +265,18 @@ function Login({ error, onLogin, workspaceSource }: { error: unknown; onLogin: (
         onLogin(user);
       }}>
         <Field label={t('email')}><Input type="email" name="email" required autoComplete="username" placeholder="you@example.test" /></Field>
-        <Field label={t('password')}><Input type="password" name="password" required autoComplete="current-password" /></Field>
+        <div className="relative">
+          <Field label={t('password')}><Input id="backoffice-password" type={showPassword ? 'text' : 'password'} name="password" required autoComplete="current-password" className="pr-12" /></Field>
+          <Button type="button" variant="ghost" size="icon" className="absolute bottom-0.5 right-0.5 h-9 w-9 p-0"
+            aria-label={showPassword ? t('hidePassword') : t('showPassword')} aria-controls="backoffice-password"
+            onClick={() => setShowPassword((visible) => !visible)}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+              <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+              <circle cx="12" cy="12" r="3" />
+              {showPassword ? <path d="m3 3 18 18" /> : null}
+            </svg>
+          </Button>
+        </div>
       </ActionForm>
       <p className="login-help">{t('loginHelp')}</p>
     </div></section>
@@ -271,16 +291,58 @@ function Imports({ onChanged, workspaceSource }: { onChanged: () => void; worksp
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [settledRevision, setSettledRevision] = useState<number | null>(null);
+  const lastCompletedRun = useRef<string | null | undefined>(undefined);
   const refreshing = settledRevision !== revision;
+  const importing = busy || (runs?.some((run) => run.status === 'running') ?? false);
+
   function refreshHistory() { setRevision((value) => value + 1); }
+
   useEffect(() => {
     const controller = new AbortController();
-    void apiRequest('/imports', z.array(importSchema), { signal: controller.signal }).then(
-      (result) => { if (!controller.signal.aborted) { setRuns(result); setError(null); setSettledRevision(revision); } },
-      (failure: unknown) => { if (!controller.signal.aborted) { setError(failure); setSettledRevision(revision); } },
-    );
-    return () => controller.abort();
-  }, [revision]);
+    let timeout: number | undefined;
+    let pending = false;
+
+    async function loadHistory() {
+      window.clearTimeout(timeout);
+      if (pending || document.hidden || controller.signal.aborted) return;
+      pending = true;
+
+      let delay = 10_000;
+      try {
+        const result = await apiRequest('/imports', z.array(importSchema), { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        setRuns(result);
+        setError(null);
+
+        const completedRun = result.find((run) => run.status === 'succeeded' || run.status === 'partial')?.id ?? null;
+        const previousCompletedRun = lastCompletedRun.current;
+        lastCompletedRun.current = completedRun;
+        if (!busy && completedRun && previousCompletedRun !== undefined && previousCompletedRun !== completedRun) {
+          onChanged();
+        }
+        if (busy || result.some((run) => run.status === 'running')) delay = 2_000;
+      } catch (failure) {
+        if (controller.signal.aborted) return;
+        setError(failure);
+      } finally {
+        pending = false;
+        if (!controller.signal.aborted) {
+          setSettledRevision(revision);
+          if (!document.hidden) timeout = window.setTimeout(() => { void loadHistory(); }, delay);
+        }
+      }
+    }
+
+    function onVisibilityChange() { void loadHistory(); }
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    void loadHistory();
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timeout);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [busy, onChanged, revision]);
   async function runImport() {
     setBusy(true);
     try {
@@ -312,7 +374,7 @@ function Imports({ onChanged, workspaceSource }: { onChanged: () => void; worksp
   }
 
   return <>
-    <div className="page-heading"><div><p className="eyebrow">{t('integrationMonitor')}</p><PageHeadingTitle title={t('imports')} topic="imports" /><p className="subtitle">{t('importSubtitle')}</p></div><div className="flex flex-wrap items-center gap-2"><button className="button secondary" disabled={refreshing || busy} onClick={refreshHistory}>{t('refreshHistory')}</button><button className="button" disabled={busy || refreshing} onClick={() => { void runImport(); }}>{t(busy ? 'importing' : 'runImport')}</button></div></div>
+    <div className="page-heading"><div><p className="eyebrow">{t('integrationMonitor')}</p><PageHeadingTitle title={t('imports')} topic="imports" /><p className="subtitle">{t('importSubtitle')}</p></div><div className="flex flex-wrap items-center gap-2"><button className="button secondary" disabled={refreshing || busy} onClick={refreshHistory}>{t('refreshHistory')}</button><button className="button" disabled={importing || refreshing} onClick={() => { void runImport(); }}>{t(importing ? 'importing' : 'runImport')}</button></div></div>
     <Notice>{t(workspaceSourceMessages[workspaceSource].imports)}</Notice>
     <div className="mb-3 flex h-10 items-center gap-3 text-xs" aria-live="polite" role="status">
       {error && !refreshing ? <><span className="max-h-10 flex-1 overflow-y-auto text-destructive">{errorMessage(error, locale)}{runs ? ` ${t('staleHistory')}` : ''}</span><button className="text-button" disabled={busy} onClick={refreshHistory}>{t('retryHistory')}</button></> : <span className="text-muted-foreground">{refreshing && runs ? t('refreshingHistory') : ''}</span>}

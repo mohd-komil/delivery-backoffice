@@ -7,7 +7,7 @@ import { LineWorkTimeStatusSchema, RemainingWorkEstimateSchema } from '../src/do
 import { estimateWorkMinutes } from '../src/domain/rules';
 import { apiDocument } from '../src/openapi';
 import { DeliveryListSchema } from '../src/operations/delivery-list';
-import { DeliveryStore } from '../src/operations/store';
+import { testDeliveryStore } from './support/delivery-store';
 import { RouteJobsSchema, RoutePreviewSchema } from '../src/routing/http-contracts';
 import { RouteOperationsSchema, RouteRevisionSchema } from '../src/routing/lifecycle-contracts';
 import { routeJob } from '../src/routing/service';
@@ -132,7 +132,7 @@ void test('source review and closed delivery prevent allowance changes without l
   try {
     const f = await h.fixture({ count: 1 });
     const first = f.deliveries[0]; assert.ok(first);
-    const store = new DeliveryStore(h.database);
+    const store = testDeliveryStore(h.database);
     const body = { ...fields, version: first.version, requestId: randomUUID(), reason: 'Review this isolated setting' };
     const path = `/deliveries/${first.id}/work-time-adjustments`;
     await store.save(h.database.source.manager, { ...first, sourceReview: true });

@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { Global, Injectable, Module, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import { DataSource, EntitySchema, type EntityManager } from 'typeorm';
+import { DataSource, EntitySchema, type EntityManager, type MigrationInterface } from 'typeorm';
 import { z } from 'zod';
 import { applicationUrl } from '../config';
 import { InitialSchema1793700000000 } from './migration';
@@ -22,12 +22,19 @@ import { PlanningCatalogueCommands1793701500000 } from './planning-catalogue-mig
 import { PlanningLocations1793701600000 } from './planning-locations-migration';
 import { PlanningCalendar1793701700000 } from './planning-calendar-migration';
 import { TimeStandards1793701800000 } from './time-standards-migration';
+import { DestinationEntranceDemo1793701900000 } from './destination-entrance-demo-migration';
+import { VisitConfirmationEmail1793702000000 } from './visit-confirmation-email-migration';
+import { DeliveryReadOrdering1793702200000 } from './delivery-read-order-migration';
+import { DocumentLibrary1793702300000 } from './document-library-migration';
 
 export const DeliveryRecordSchema = new EntitySchema<{id:string;source_instance:string;source_id:number;version:number;data:unknown}>({
   name: 'DeliveryRecord', tableName: 'delivery',
   columns: {id:{type:'uuid',primary:true},source_instance:{type:'text'},source_id:{type:'integer'},version:{type:'integer'},data:{type:'jsonb'}},
 });
-export const applicationMigrations=[InitialSchema1793700000000,RelationalParticipants1793700100000,UniqueDefaultCrew1793700200000,ParticipantSkills1793700300000,VehicleTransport1793700400000,CrewSession1793700500000,FailedAttempt1793700600000,RouteDraft1793700700000,DestinationEntrance1793700800000,DocumentVersions1793700900000,WorkReadiness1793701000000,RoutePublication1793701100000,RouteLifecycle1793701200000,AddressGeocoding1793701300000,DispatcherQueue1793701400000,PlanningCatalogueCommands1793701500000,PlanningLocations1793701600000,PlanningCalendar1793701700000,TimeStandards1793701800000];
+export const applicationMigrations: (new () => MigrationInterface)[]=[InitialSchema1793700000000,RelationalParticipants1793700100000,UniqueDefaultCrew1793700200000,ParticipantSkills1793700300000,VehicleTransport1793700400000,CrewSession1793700500000,FailedAttempt1793700600000,RouteDraft1793700700000,DestinationEntrance1793700800000,DocumentVersions1793700900000,WorkReadiness1793701000000,RoutePublication1793701100000,RouteLifecycle1793701200000,AddressGeocoding1793701300000,DispatcherQueue1793701400000,PlanningCatalogueCommands1793701500000,PlanningLocations1793701600000,PlanningCalendar1793701700000,TimeStandards1793701800000,DestinationEntranceDemo1793701900000];
+applicationMigrations.push(VisitConfirmationEmail1793702000000);
+applicationMigrations.push(DeliveryReadOrdering1793702200000);
+applicationMigrations.push(DocumentLibrary1793702300000);
 export function makeDataSource(test = false) {
   return new DataSource({type:'postgres',url:applicationUrl(test),entities:[DeliveryRecordSchema],migrations:applicationMigrations,synchronize:false,logging:false});
 }

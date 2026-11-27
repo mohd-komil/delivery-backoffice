@@ -20,6 +20,7 @@ import { Operations } from '../src/operations/operations';
 import { Participants } from '../src/operations/participants';
 import { Skills } from '../src/operations/skills';
 import { Vehicles } from '../src/operations/vehicles';
+import { testDeliveryStore, testVisitEmails } from './support/delivery-store';
 import { DeliveryStore } from '../src/operations/store';
 import { DeliveryPoints } from '../src/operations/delivery-points';
 
@@ -103,7 +104,7 @@ class FinalizationBarrierStore extends DeliveryStore {
   readonly entered = barrier();
   readonly continueRead = barrier();
   private reads = 0;
-  constructor(database: Database, private readonly targetId: string) { super(database); }
+  constructor(database: Database, private readonly targetId: string) { super(database,testVisitEmails(database)); }
   override async get(id: string, executor: EntityManager = this.db.source.manager, lock = false) {
     if (id === this.targetId && lock) {
       this.reads += 1;
@@ -131,7 +132,7 @@ void test('private upload on owned PostgreSQL: replay, interruption, close race 
     schemaCreated = true;
     await database.onModuleInit();
     await database.source.runMigrations({ transaction: 'all' });
-    const store = new DeliveryStore(database);
+    const store = testDeliveryStore(database);
     const files = new Files(store);
     const identity = new Identity(database);
     const password = randomBytes(24).toString('base64url');

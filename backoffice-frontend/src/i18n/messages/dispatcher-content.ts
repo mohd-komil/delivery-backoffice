@@ -1,6 +1,8 @@
 import * as signatureRefusal from './signature-refusal';
+import * as address from './dispatcher-address';
 
 export const en = {
+  ...address.en,
   titleRefusal: 'Review customer signature refusal', descriptionRefusal: 'Review the report and evidence in History before closing the delivery.',
   customer_signature_refused: signatureRefusal.en.customerRefused, customer_photo_prohibited: 'Customer prohibited photos',
   signature_refusal_reason: signatureRefusal.en.refusalReason, no_photo_reason: signatureRefusal.en.noPhotoReason,
@@ -15,6 +17,7 @@ export const en = {
   unknownValue: 'Unknown', signedValue: 'Signed', missingValue: 'Missing', refusedValue: 'Refused', unavailableValue: 'Unavailable', warehouseValue: 'Warehouse', vehicleValue: 'Vehicle', receiptValue: 'Awaiting warehouse receipt', customerValue: 'Customer', replacementValue: 'Awaiting replacement', changedSource: 'Source changed',
 };
 export const it = {
+  ...address.it,
   titleRefusal: 'Verifica il rifiuto di firma del cliente', descriptionRefusal: 'Verifica il rapporto e le prove nella cronologia prima di chiudere la consegna.',
   customer_signature_refused: signatureRefusal.it.customerRefused, customer_photo_prohibited: 'Il cliente ha vietato le foto',
   signature_refusal_reason: signatureRefusal.it.refusalReason, no_photo_reason: signatureRefusal.it.noPhotoReason,
@@ -29,6 +32,7 @@ export const it = {
   unknownValue: 'Sconosciuto', signedValue: 'Firmato', missingValue: 'Mancante', refusedValue: 'Rifiutato', unavailableValue: 'Non disponibile', warehouseValue: 'Magazzino', vehicleValue: 'Veicolo', receiptValue: 'In attesa di ricezione', customerValue: 'Cliente', replacementValue: 'In attesa di sostituzione', changedSource: 'Fonte modificata',
 };
 export const ru = {
+  ...address.ru,
   titleRefusal: 'Проверить отказ клиента от подписи', descriptionRefusal: 'Проверьте отчёт и доказательства в истории перед закрытием доставки.',
   customer_signature_refused: signatureRefusal.ru.customerRefused, customer_photo_prohibited: 'Клиент запретил съёмку',
   signature_refusal_reason: signatureRefusal.ru.refusalReason, no_photo_reason: signatureRefusal.ru.noPhotoReason,
@@ -43,6 +47,7 @@ export const ru = {
   unknownValue: 'Неизвестно', signedValue: 'Подписано', missingValue: 'Отсутствует', refusedValue: 'Отказ', unavailableValue: 'Недоступно', warehouseValue: 'Склад', vehicleValue: 'Машина', receiptValue: 'Ожидает приёмки', customerValue: 'Клиент', replacementValue: 'Ожидает замены', changedSource: 'Источник изменился',
 };
 export const uz = {
+  ...address.uz,
   titleRefusal: 'Mijoz imzo qo‘yishni rad etgan holatni tekshirish', descriptionRefusal: 'Yetkazishni yopishdan oldin hisobot va dalillarni tarixda tekshiring.',
   customer_signature_refused: signatureRefusal.uz.customerRefused, customer_photo_prohibited: 'Mijoz suratga olishni taqiqladi',
   signature_refusal_reason: signatureRefusal.uz.refusalReason, no_photo_reason: signatureRefusal.uz.noPhotoReason,

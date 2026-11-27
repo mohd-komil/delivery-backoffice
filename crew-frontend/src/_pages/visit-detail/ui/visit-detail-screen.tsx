@@ -6,8 +6,10 @@ import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 
 import { getVisit } from '@/shared/api/client';
 import type { VisitDetail } from '@/shared/api/contracts';
 import { useCrewResource } from '@/shared/api/use-resource';
+import { visitAwaitingCustomerConfirmation } from '@/shared/api/confirmation-polling';
 import { formatLocale } from '@/shared/i18n/config';
 import { routeBlockerLabel } from '@/shared/lib/route-display';
+import { createRequestId } from '@/shared/lib/request-id';
 import { destinationLabel, formatVisitDate, formatVisitWindow } from '@/shared/lib/visit-display';
 import { Button } from '@/shared/ui/button';
 import { Loading, Notice } from '@/shared/ui/feedback';
@@ -34,7 +36,7 @@ export function VisitActionBar({ visit, actions, onOpenReport }: { visit: VisitD
   const t = useTranslations('crew');
   const routeText = useTranslations('routes');
   const reasonId = useId();
-  const requestId = useRef<string | null>(null);
+  const requestId = useRef<{ version: number; id: string } | null>(null);
   if (visit.status !== 'booked' && visit.status !== 'in_progress') return null;
 
   const booked = visit.status === 'booked';
@@ -51,8 +53,8 @@ export function VisitActionBar({ visit, actions, onOpenReport }: { visit: VisitD
 
   function start() {
     if (blocker || actions.busy) return;
-    const id = requestId.current ?? crypto.randomUUID();
-    requestId.current = id;
+    const id = requestId.current?.version === visit.version ? requestId.current.id : createRequestId();
+    requestId.current = { version: visit.version, id };
     void actions.run('start', () => startVisit(visit.id, { version: visit.version, requestId: id }));
   }
 
@@ -206,15 +208,15 @@ function VisitItems({ visit }: { visit: VisitDetail }) {
 
 function VisitTasks({ visit, actions }: { visit: VisitDetail; actions: VisitActions }) {
   const t = useTranslations('crew');
-  const attempts = useRef(new Map<string, { done: boolean; requestId: string }>());
+  const attempts = useRef(new Map<string, { done: boolean; requestId: string; version: number }>());
   const checklistItems = visit.tasks.flatMap(({ checklist }) => checklist.filter(({ waived }) => !waived));
   const complete = checklistItems.filter(({ done }) => done).length;
 
   async function update(checklistId: string, done: boolean) {
     if (visit.status !== 'in_progress' || actions.busy) return;
     const previous = attempts.current.get(checklistId);
-    const requestId = previous?.done === done ? previous.requestId : crypto.randomUUID();
-    attempts.current.set(checklistId, { done, requestId });
+    const requestId = previous?.done === done && previous.version === visit.version ? previous.requestId : createRequestId();
+    attempts.current.set(checklistId, { done, requestId, version: visit.version });
     const saved = await actions.run('checklist', () => updateChecklist(visit.id, checklistId, { version: visit.version, requestId, done }));
     if (saved) attempts.current.delete(checklistId);
   }
@@ -328,7 +330,7 @@ function revision(visit: VisitDetail) {
 export function VisitDetailScreen({ visitId }: { visitId: string }) {
   const t = useTranslations('crew');
   const load = useCallback((signal: AbortSignal) => getVisit(visitId, signal), [visitId]);
-  const { resource, refreshing, refresh, publish, revalidate } = useCrewResource(load, revision);
+  const { resource, refreshing, refresh, publish, revalidate } = useCrewResource(load, revision, visitAwaitingCustomerConfirmation);
   const actions = useVisitActions(publish, revalidate);
 
   return <div className="screen-stack">
@@ -342,7 +344,7 @@ export function VisitDetailScreen({ visitId }: { visitId: string }) {
         : <ResourceError status={resource.status} retry={refresh} />
     ) : null}
     {resource.state === 'ready' ? <>
-      {resource.refreshError !== null ? <ResourceError status={resource.refreshError} /> : null}
+      {resource.refreshError !== null ? <ResourceError status={resource.refreshError} retained /> : null}
       <VisitContent key={resource.data.id} visit={resource.data} actions={actions} />
     </> : null}
   </div>;

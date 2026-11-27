@@ -2,6 +2,20 @@
 
 Shared participant availability, departure/return locations and work-time standards are implemented after tasks 14, 16 and 17. The customer-schema development stand was upgraded on 2026-11-13. This document records the implemented behavior, checks and startup commands; actual company scheduling data and confirmed standards still need to be entered.
 
+## Catalogue CRUD and safe deletion — 2026-11-23
+
+All three Planning references catalogues expose create, list/detail read, update and explicit `DELETE /api/planning/{calendar|locations|time-standards}/:id` for unused records. Both normal Backoffice roles may perform these commands. Delete requires JSON `{version, requestId, reason}` with the current positive version, a stable UUID request ID and a non-empty explanation. Its response is `{id, version, deleted: true}`. Normal authentication and Origin enforcement remain active.
+
+Deletion removes an unused record from catalogue lists and new selections. Its parent row, immutable revisions and actor-bound receipts remain intact: a `deletedAt` tombstone is written to the existing JSON payload, with a new version and author/reason history. No schema migration is required. `GET` detail remains available for history and returns `canDelete` and `deleteBlockers` (`referenced` or `deleted`). Deleted records are read only and cannot be restored through update, applied as a time standard or selected as a route endpoint. Repeating the identical delete command returns the saved result, while changed input or another actor conflicts.
+
+Current and historical business references block deletion. Checks include delivery state and delivery-linked audit history, route drafts, current published snapshots and older route revisions. Calendar entries also protect overlapping shared-calendar drafts, whose availability is resolved dynamically rather than stored as entry IDs. Archive a referenced calendar entry or disable a referenced location/standard instead. These existing reversible actions preserve normal route review rules and immutable published results.
+
+Lists and active catalogue capacity exclude tombstones before applying their bounds. Legacy records and snapshots do not gain a field or change version merely because the feature is deployed. Historical create/update command receipts remain replayable; their missing deletion capabilities default conservatively until the caller reads fresh detail.
+
+Deployment and rollback: no DDL is needed, but the first successful `DELETE` writes `deletedAt` and deletion-history metadata into stored JSON. An older image with strict record/history parsers may not understand these values. Keeping the old image alone therefore does not guarantee a safe rollback after the new deletion feature has been used. Review parser/data compatibility or an appropriate recovery procedure before reverting; do not strip tombstones or audit history to make the older image start. The pre-activation application backup and private-file archive for this rollout are recorded under `.local/planning-crud-20261123T154033Z`; recovery must account for any legitimate changes made after that snapshot.
+
+Regression scope: `test/planning-crud-http.test.ts`, existing `test/planning-calendar.test.ts`, `test/planning-locations-http.test.ts` and `test/time-standards-http.test.ts`, using isolated PostgreSQL fixtures. Runtime activation and actual verification results are recorded by the implementation task after checks complete.
+
 ## Participant availability (task 22)
 
 Dated entries belong to a person, independently of their regular crew: shift, break or absence, offset-bearing start/end instants, Europe/Rome display, source reference, note, author and immutable change history. Archive/restore preserves history. Normal Backoffice operators may maintain these scheduling facts.

@@ -9,6 +9,7 @@ export type InboxMapPoint = {
   customerName: string;
   latitude: number;
   longitude: number;
+  demoLabel?: string | null;
 };
 
 export type InboxMapCanvasLabels = {
@@ -47,7 +48,7 @@ function groupPoints(points: readonly InboxMapPoint[]): PointGroup[] {
 function markerTitle(points: readonly InboxMapPoint[], labels: InboxMapCanvasLabels): string {
   const first = points[0];
   return points.length > 1 ? labels.groupedDeliveries(points.length)
-    : first ? `${labels.openDelivery(first.pickingName)} · ${first.customerName}` : '';
+    : first ? [labels.openDelivery(first.pickingName), first.customerName, first.demoLabel].filter(Boolean).join(' · ') : '';
 }
 
 function popupContent(points: readonly InboxMapPoint[], labels: InboxMapCanvasLabels, onOpen: (id: string) => void): HTMLElement {
@@ -64,12 +65,15 @@ function popupContent(points: readonly InboxMapPoint[], labels: InboxMapCanvasLa
     button.type = 'button';
     button.className = 'inbox-map-popup-job';
     button.dataset.deliveryId = point.deliveryId;
-    button.setAttribute('aria-label', `${labels.openDelivery(point.pickingName)} · ${point.customerName}`);
+    button.setAttribute('aria-label', [labels.openDelivery(point.pickingName), point.customerName, point.demoLabel].filter(Boolean).join(' · '));
     const picking = document.createElement('strong');
     picking.textContent = point.pickingName;
     const customer = document.createElement('span');
     customer.textContent = point.customerName;
     button.append(picking, customer);
+    if (point.demoLabel) {
+      const demo = document.createElement('span'); demo.textContent = point.demoLabel; button.append(demo);
+    }
     button.addEventListener('click', () => { onOpen(point.deliveryId); });
     item.append(button);
     list.append(item);

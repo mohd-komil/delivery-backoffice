@@ -37,6 +37,7 @@ export function RouteActionPanel({ route, actions }: { route: CrewRoute; actions
     : blocker ? t(blockerLabel === 'responsibleOnly' ? responsibleLabel : blockerLabel) : null;
   const command = published ? 'depart' : 'returning';
   const commandLabel = published ? 'depart' : 'beginReturn';
+  const commandAvailable = returning ? capabilities.canMarkReturned : published ? capabilities.canDepart : capabilities.canReturn;
   const returnTrigger = <Dialog.Trigger asChild>
     <Button variant={returning ? 'primary' : 'secondary'} disabled={busy || !capabilities.canMarkReturned}
       aria-describedby={returning && reason ? reasonId : undefined}>
@@ -54,7 +55,7 @@ export function RouteActionPanel({ route, actions }: { route: CrewRoute; actions
 
   return <Dialog.Root open={returnOpen} onOpenChange={setReturnOpen}>
     {route.status === 'in_progress' && capabilities.canMarkReturned ? <div className="justify-self-start">{returnTrigger}</div> : null}
-    <div className="visit-action-bar" data-route-action-bar>
+    <div className={`visit-action-bar${commandAvailable ? '' : ' route-action-inline'}`} data-route-action-bar data-route-action-inline={!commandAvailable || undefined}>
       {reason ? <p id={reasonId} className="visit-action-bar-blocker"><Icon name="alert" size={17} />{reason}</p> : null}
       <div className="visit-action-bar-controls">
         {returning ? returnTrigger : <Button disabled={busy || !(published ? capabilities.canDepart : capabilities.canReturn)}

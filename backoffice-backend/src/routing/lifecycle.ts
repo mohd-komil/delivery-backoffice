@@ -13,10 +13,10 @@ import { Participants } from '../operations/participants';
 import { Skills } from '../operations/skills';
 import { DeliveryStore } from '../operations/store';
 import { activeTransport, Vehicles } from '../operations/vehicles';
+import { storedDestinationOverride } from '../operations/delivery-points';
 import { routeResourceStartBlocker, routeVisitStartBlocker } from '../operations/route-reservations';
 import { listDispatcherOwners, requireDispatcherOwners } from '../operations/dispatcher-owners';
 import { RouteDraftInputSchema, type RouteDraftInput } from './contracts';
-import { routeDepots } from './demo-estimates';
 import { DestinationEntrances } from './entrances';
 import { PublicationReviewSchema, PublicationSnapshotSchema, PublicationStatusSchema } from './publication-contracts';
 import { RouteActionInputSchema, RouteAmendInputSchema, RouteAmendReviewInputSchema, RouteAmendReviewSchema, RouteCancelInputSchema, RouteCloseInputSchema,
@@ -25,6 +25,10 @@ import { normalizeRouteDraftInput, routeJob, RouteDrafts } from './service';
 import { cargoReceiptBalance, routeLineStatuses } from './line-status';
 import { buildRouteTiming } from './timing';
 import { RouteTimingSchema } from './timing-contracts';
+import { routeResourceLocation } from './map-points';
+import { RoadRouting } from './roads';
+import type { RoutePointContext, RoutePointCoordinates } from './contracts';
+import { publishedRoadReviewBlocker } from './road-review';
 
 const RecordSchema = z.object({ id: IdSchema, version: z.number().int().positive(), status: PublicationStatusSchema, data: PublicationSnapshotSchema, runtime: RouteRuntimeSchema });
 const ProvenanceSchema = z.object({ originalAppointment: AppointmentSchema.nullable(), serviceReservations: z.array(z.object({ resource: z.string() })),
@@ -63,7 +67,8 @@ function requireActionParticipant(state: State, actor: Caller) {
 export class RouteLifecycle {
   constructor(@Inject(DeliveryStore) private readonly store: DeliveryStore, @Inject(RouteDrafts) private readonly drafts: RouteDrafts,
     @Inject(Participants) private readonly people: Participants, @Inject(Skills) private readonly skills: Skills, @Inject(Vehicles) private readonly vehicles: Vehicles,
-    @Inject(DestinationEntrances) private readonly entrances: DestinationEntrances, @Inject(CrewIdentity) private readonly identity: CrewIdentity) {}
+    @Inject(DestinationEntrances) private readonly entrances: DestinationEntrances, @Inject(CrewIdentity) private readonly identity: CrewIdentity,
+    @Inject(RoadRouting) private readonly roads: RoadRouting) {}
 
   private async load(manager: EntityManager, id: string): Promise<State> {
     const [row] = await rows(manager, RecordSchema, 'SELECT id,version,status,data,runtime FROM route_publication WHERE id=$1', [id]);
@@ -185,6 +190,8 @@ export class RouteLifecycle {
   private async departureBlocker(manager: EntityManager, state: State, actor: Caller) {
     if (state.row.status !== 'published') return { code: 'ROUTE_NOT_PUBLISHED', message: 'Only a published route awaiting departure can depart' };
     if (!actionParticipant(state, actor)) return { code: 'ROUTE_RESPONSIBLE_REQUIRED', message: actionParticipantRequirement(state) };
+    const roadBlocker = await publishedRoadReviewBlocker(manager, state.row.id);
+    if (roadBlocker) return roadBlocker;
     const next = nextStop(state);
     if (!next) return { code: 'ROUTE_NO_PENDING_STOP', message: 'The route has no pending stop' };
     if (next.appointment.status !== 'booked') return { code: 'ROUTE_HAS_STARTED_WORK', message: 'Review the already started stop before departure' };
@@ -197,7 +204,7 @@ export class RouteLifecycle {
     if (state.row.data.draft.planning?.availabilityMode === 'shared_calendar') {
       try {
         const current = await this.drafts.preparePublication({ ...this.currentPlan(state), departAt: new Date().toISOString() }, manager,
-          state.stops.map(({ delivery }) => delivery), state.row.id);
+          state.stops.map(({ delivery }) => delivery), state.row.id, state.row.data.review.road);
         if (current.preview.feasibility.status !== 'feasible_estimate') return {
           code: 'ROUTE_DEPARTURE_BLOCKED', message: 'The current departure-to-return schedule conflicts with availability or needs review.',
         };
@@ -225,7 +232,7 @@ export class RouteLifecycle {
       if (blocker) throw new DomainError(blocker.code, blocker.message);
       const now = new Date().toISOString();
       const plan = { ...this.currentPlan(state), departAt: now };
-      const prepared = await this.drafts.preparePublication(plan, manager, state.stops.map(({ delivery }) => delivery), id);
+      const prepared = await this.drafts.preparePublication(plan, manager, state.stops.map(({ delivery }) => delivery), id, state.row.data.review.road);
       if (prepared.preview.feasibility.status !== 'feasible_estimate') throw new DomainError('ROUTE_DEPARTURE_BLOCKED', 'The current departure would conflict with the complete trip or needs review', 409, prepared.preview.feasibility.findings.map(({ code }) => code));
       const returnAt = prepared.preview.timeline.returnAt;
       if (!returnAt) throw new DomainError('ROUTE_DEPARTURE_BLOCKED', 'The estimated return is unknown');
@@ -336,7 +343,7 @@ export class RouteLifecycle {
       dependencies: prepared.preview.feasibility.fingerprint, points: prepared.preview.pointContexts, appointments: ordered.map(({ appointment }) => appointment) });
     const review = PublicationReviewSchema.parse({ routeId: state.row.id, draftVersion: state.row.data.review.draftVersion, fingerprint,
       publicationEnabled: true, timeline: prepared.preview.timeline, feasibility: prepared.preview.feasibility, locations: prepared.preview.locations,
-      calendar: prepared.preview.calendar,
+      calendar: prepared.preview.calendar, road: prepared.preview.road,
       stops: ordered.map((stop) => ({ deliveryId: stop.deliveryId, pickingName: stop.delivery.source.pickingName, mode: stop.source === 'created' ? 'create' : 'attach', appointmentId: stop.appointmentId,
         startsAt: stop.appointment.startsAt, endsAt: stop.appointment.endsAt, workScope: stop.appointment.workScope, assignments: stop.appointment.assignments,
         responsibleParticipant: stop.appointment.responsibleParticipant, customerConfirmationStatus: customerConfirmationStatus(stop.appointment) })) });
@@ -575,19 +582,23 @@ export class RouteLifecycle {
     if (!transport || !assignment) throw new Error('Published route resource snapshots are unavailable');
     const stops = [];
     const effectivePoints = await this.entrances.effectivePointsFor(state.stops.map(({ delivery }) => delivery), manager);
+    const roadBlocker = await publishedRoadReviewBlocker(manager, row.id);
     for (const stop of state.stops) {
       const timeline = row.data.review.timeline.stops.find(({ deliveryId }) => deliveryId === stop.deliveryId);
       const plan = row.data.draft.stops.find(({ deliveryId }) => deliveryId === stop.deliveryId);
       const addressKey = destinationAddressKey(stop.delivery.source.customer);
       const effective = effectivePoints.get(stop.deliveryId);
       const pin = plan?.pin?.addressKey === addressKey ? plan.pin : undefined;
-      const point = effective?.pointSource === 'confirmed_entrance' ? effective.point : pin ?? effective?.point;
+      const override = storedDestinationOverride(effective);
+      const point = override?.point ?? pin ?? effective?.point;
       const rule = appointmentScopeReviewReason(stop.delivery, stop.appointment);
       const routeBlocker = stop.appointment.status === 'booked' ? await routeVisitStartBlocker(manager, stop.appointmentId) : null;
       const canStart = stop.appointment.status === 'booked' && rule === null && !!stop.appointment.customerConfirmation && routeBlocker === null;
       stops.push({ deliveryId: stop.deliveryId, appointmentId: stop.appointmentId, sequence: stop.sequence, source: stop.source,
         pickingName: stop.delivery.source.pickingName, customerName: stop.delivery.source.customer.name, address: stop.delivery.source.customer.address,
         city: stop.delivery.source.customer.city, entrance: point ? { ...point, addressKey } : null, customerWindow: plan?.customerWindow ?? null,
+        pointSource: override?.pointSource ?? (pin ? 'manual_pin' : effective?.pointSource ?? 'missing'),
+        ...(override?.demoLabel ? { demoLabel: override.demoLabel } : {}),
         ...(!pin && effective?.pointSource === 'geocoded' ? { geocoding: effective.geocoding } : {}),
         eta: timeline?.eta ?? null, workStartAt: timeline?.workStartAt ?? null, workEndAt: timeline?.workEndAt ?? null,
         status: stop.appointment.status, confirmationStatus: customerConfirmationStatus(stop.appointment), responsibleParticipant: stop.appointment.responsibleParticipant ?? null,
@@ -600,11 +611,25 @@ export class RouteLifecycle {
       'SELECT version,action,actor_id AS "actorId",actor_name AS "actorName",at,reason,status FROM route_revision WHERE route_id=$1 ORDER BY version DESC LIMIT 1000', [row.id]);
     const canAct = actionParticipant(state, actor);
     const returnBlocker = row.status !== 'in_progress' ? 'The route is not in progress' : state.stops.some(({ appointment }) => !terminal(appointment)) ? 'Some stops still need a report or an explicit dispatcher skip' : null;
+    const start = routeResourceLocation(row.data.draft.startPointId, row.data.review.locations?.start);
+    const end = routeResourceLocation(row.data.draft.endPointId, row.data.review.locations?.end);
+    const chain = [start.id, ...stops.map(({ deliveryId }) => deliveryId), end.id];
+    const coordinates = new Map<string, RoutePointCoordinates>();
+    const contexts = new Map<string, RoutePointContext>();
+    for (const endpoint of [start, end]) if (endpoint.point) coordinates.set(endpoint.id, endpoint.point);
+    for (const stop of stops) if (stop.entrance) {
+      const point = { latitude: stop.entrance.latitude, longitude: stop.entrance.longitude };
+      coordinates.set(stop.deliveryId, point); contexts.set(stop.deliveryId, { point, addressKey: stop.entrance.addressKey });
+    }
+    // New publications retain the reviewed road calculation. Legacy publications gain only a read projection.
+    const savedRoad = row.data.review.road;
+    const road = roadBlocker ? { status: 'unavailable' as const, ...(savedRoad?.provider ? { provider: savedRoad.provider } : {}) }
+      : savedRoad?.status === 'ready' ? savedRoad : this.roads.localEnabled ? await this.roads.calculate(chain, coordinates, contexts) : undefined;
     return RouteOperationsSchema.parse({ id: row.id, version: row.version, status: row.status, name: row.data.draft.name,
+      ...(road ? { road: road.status === 'ready' ? { ...road, routeVersion: row.version } : road } : {}),
       draft: this.currentPlan(state), review: row.data.review, runtime: row.runtime, externalDriverPhone: row.data.command.externalDriverPhone ?? null,
       resources: { crew: { id: assignment.crewId, name: assignment.crewName }, vehicle: transport.vehicle, driver: transport.driver, participants: activePeople(state).map(({ id, name }) => ({ id, name })),
-        start: { id: row.data.draft.startPointId, name: row.data.review.locations?.start.name ?? routeDepots.find(({ id }) => id === row.data.draft.startPointId)?.name ?? row.data.draft.startPointId },
-        end: { id: row.data.draft.endPointId, name: row.data.review.locations?.end.name ?? routeDepots.find(({ id }) => id === row.data.draft.endPointId)?.name ?? row.data.draft.endPointId } },
+        start, end },
       routeResponsible: routeResponsible(state), nextAppointmentId: next?.appointmentId ?? null, stops, lines,
       capabilities: { canDepart: departBlocker === null, canReturn: canAct && returnBlocker === null,
         canMarkReturned: canAct && ['in_progress', 'returning'].includes(row.status), canAmend: actor.role !== 'crew' && row.status === 'published',

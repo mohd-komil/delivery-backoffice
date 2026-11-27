@@ -2,6 +2,8 @@
 
 The mobile Next.js PWA gives crew members access to their assigned routes, visits, and on-site reports. It connects to the shared NestJS API over HTTP.
 
+Documents open privately inside the application. Assembly instructions imported from Odoo show their provenance. Documents are optional: the visit and signed report work without them and require no receipt acknowledgement. Exact report snapshots retain authorized access to earlier versions after replacement or removal. See [document-library.md](../backoffice-backend/docs/document-library.md).
+
 ## Route screen — November 17, 2026
 
 Crew highlights the next stop and lists the other stops in route order with their ETA and status. Expand a stop to see its work, visit window, and directions. The bottom action follows the route status and lets crew members record departure, start the return journey, or confirm actual return.
@@ -22,14 +24,23 @@ Use Backoffice on port **3030**, the API on **3031**, and Crew on **3032**. Set 
 CREW_API_ORIGIN=http://127.0.0.1:3031
 ```
 
-Build and start Crew from its project directory:
+For daily development, run Crew directly from its editable project directory:
 
 ```powershell
-npm run build
-node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3032
+npm run dev:shared
 ```
 
-Open [Crew customer-development](http://127.0.0.1:3032). For development, use `dev` with the same `--hostname` and `--port` flags. The API on port 3031 must be running and allow `CREW_FRONTEND_ORIGIN=http://127.0.0.1:3032`. The standard `npm start` and `npm run dev` scripts use port 3002 with the API on 3001. The Crew origin must match the origin allowed by the selected API.
+Open [Crew customer-development](http://127.0.0.1:3032). Fast Refresh applies ordinary source and style changes without a production rebuild. Keep the process running; environment and dependency changes may require a restart. The API on port 3031 must be running and allow `CREW_FRONTEND_ORIGIN=http://127.0.0.1:3032`. The original `npm start` and `npm run dev` scripts retain port 3002; set the matching API origin explicitly. The Crew origin must match the origin allowed by the selected API. Use `npm run build` followed by `node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3032` separately for production and PWA installation checks. Service worker registration is disabled in development.
+
+For phone and desktop browser checks together, stop the existing Crew dev process first: Next.js allows only one development server for this project. Set `CREW_DEV_LAN_HOST` in `.env.local` to the computer's current Wi-Fi IPv4 address, for example `192.168.0.235`. This adds that exact hostname to the development asset allowlist. Then run:
+
+```powershell
+npx --no-install next dev --hostname 0.0.0.0 --port 3032
+```
+
+Keep the API's primary `CREW_FRONTEND_ORIGIN=http://127.0.0.1:3032` for the computer. In Odoo 18 mode, an optional `CREW_LAN_ORIGIN=http://192.168.0.235:3032` explicitly adds one canonical RFC1918 IPv4 origin for the phone. Both exact origins pass the Crew check; other origins remain rejected and Backoffice retains its own origin. Keep `CREW_API_ORIGIN=http://127.0.0.1:3031`, since the server-side Crew proxy calls the API. If the Wi-Fi address changes, update the LAN origin and development hostname; the loopback URL remains the desktop entry point. This is a browser check; production PWA installation still requires a separate HTTPS setup. The ignored Crew runtime manifest records the active URLs and local backend Compose override.
+
+Chrome on iPhone may add Autofill's `__gcruniqueid` attributes to native form elements before React hydrates. On 23 November, the development log's hydration differences contained only these attributes. Their origin is documented in Chromium's [renderer ID helper](https://chromium.googlesource.com/chromium/src/+/6706d82ed586bd04bd14afcf68dde2a4ef62cef6/components/autofill/ios/form_util/resources/renderer_id.ts) and [Autofill constants](https://chromium.googlesource.com/chromium/src/+/6706d82ed586bd04bd14afcf68dde2a4ef62cef6/components/autofill/ios/form_util/resources/fill_constants.ts). Inspect the actual mismatch before changing application rendering; this finding does not classify unrelated hydration errors.
 
 Sign in with the credentials of a participant from **Participants on this environment**. Sessions, records, assignments, and credentials belong to the selected database.
 

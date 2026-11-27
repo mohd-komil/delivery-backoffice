@@ -42,6 +42,24 @@ Each import starts at most 20 unique address lookups within a 30-second processi
 
 Map display does not require a service type. Nearby work additionally requires defined remaining work. Coordinates alone do not supply missing on-site duration, customer windows, actual warehouse locations or road-based travel times.
 
+## Inbox map: deliveries without coordinates
+
+The **Without coordinates** section uses server-side pages of ten deliveries. Search by Picking, linked sales order, customer or destination text. Search and pagination affect this list only: the geographic filters, mapped points and map viewport remain separate. Refresh keeps the entered search and current page; if records disappear, the page is clamped to the last available page. Opening a row uses the ordinary delivery card and Nearby work.
+
+Each row explains why no usable point exists. Known placeholders are distinguished from incomplete addresses, addresses not yet searched, a search in progress, approximate results requiring review, no match, failed searches, unavailable geocoding configuration and source records requiring review. These are read-only diagnostics from the existing address validation and saved geocoding state. A failed lookup is not described as a queued background job.
+
+Opening the map, changing pages, searching and refreshing never request geocoding. Placeholder addresses such as `Street example`, `Via Dimostrativa` and `DEMO` remain excluded from both automatic imports and manual provider lookups. Correct the source address before trying to locate it; Odoo is not modified by this application. A geographic-area filter excludes unknown locations because the application cannot establish that they lie inside the area; clear the area to review those deliveries.
+
+The map API retains overall map counts and returns separate `missingPage`, `missingPageSize` and `missingTotal` values for the missing-location search. A missing row contains a validated `missingReason` code. Reasons are translated in English, Italian, Russian and Uzbek; arbitrary provider errors and credentials are not included in the response.
+
+### Shared-stand verification — 20 November 2026
+
+The shared Inbox showed one mapped delivery and 783 without coordinates. Chrome verified ten-row pages, the second page, search by the linked order `SO091187`, empty results, clearing the search, retained draft text/page/viewport on Refresh, and opening and closing the ordinary delivery card. The placeholder's **Locate address** control remained disabled. Backend typecheck, typed lint, build and 38 relevant tests passed, including HTTP checks on isolated PostgreSQL and zero-request provider guards. Frontend typecheck, typed lint and all 341 tests passed; its running development server applied the UI changes without a production rebuild.
+
+The deployed backend is the scoped image `delivery-odoo-customerdev-backend:inbox-map-scoped-20261120`. It retains the previous working runtime and updates only the three map/query modules and the map's OpenAPI description. The working database remains at 22 migrations. A separate, unreleased Document Library change already present in the source tree requires its own migration/release review; it is excluded from this map deployment. A plain rebuild of the entire current backend source is therefore not equivalent to the scoped working image. The ignored `.local/inbox-map-missing-20261120/rollout-verification.json` records the image, module scope, rollback image and preservation evidence.
+
+Read-only full-table comparisons found only the extra normal sign-in session used for verification. Delivery snapshots, routes, history, geocoding cache/budget, migration records and all eight evidence files were unchanged. No Odoo writes or provider requests were performed by the browser verification.
+
 ## Live local verification
 
 To run the ordinary importer twice and verify that the existing target appears on the map without a Locate address request:

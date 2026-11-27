@@ -1,0 +1,40 @@
+export const en = {
+  title: 'Confirm your visit', intro: 'Please check the agreed date and time before confirming.',
+  loading: 'Checking your invitation…', pending: 'Awaiting your confirmation', confirmed: 'Your visit is confirmed', confirmedHint: 'Thank you. The delivery team has been notified.',
+  expired: 'This invitation has expired', expiredHint: 'Please contact the delivery office for a new invitation.', invalid: 'This invitation is not valid', invalidHint: 'Open the complete link from your latest invitation email.',
+  unavailable: 'This visit is no longer available', unavailableHint: 'The appointment may have changed or been cancelled. Please contact the delivery office.',
+  failed: 'We could not connect. Try again to check or send your confirmation.', retry: 'Try again', confirm: 'Confirm date and time', confirming: 'Confirming…', date: 'Agreed visit time', zone: 'Local time · Europe/Rome',
+  emailTitle: 'Confirmation email', disabled: 'Email confirmation is not configured', not_assigned: 'Assign a crew to send the invitation', missing_email: 'The customer has no valid email address', queued: 'Invitation queued for sending', sent: 'Invitation sent · awaiting customer', send_failed: 'The invitation could not be sent', emailExpired: 'Invitation expired', emailConfirmed: 'Customer confirmed', emailUnavailable: 'Invitation unavailable',
+  recipient: 'To: {email}', sentAt: 'Sent: {date}', expiresAt: 'Valid until: {date}', nextRetryAt: 'Resend available: {date}', resend: 'Send a new invitation', manualTitle: 'Record confirmation manually', manualHint: 'Use this only when the customer has confirmed directly with the delivery office.', emailRecorded: 'Confirmed by the customer via email · {date}',
+  auditQueued: 'Customer confirmation email queued', auditSent: 'Customer confirmation email sent', auditFailed: 'Customer confirmation email failed', auditRevoked: 'Customer confirmation invitation revoked', auditConfirmed: 'Customer confirmed the visit via email',
+};
+export const it = {
+  title: 'Conferma la visita', intro: 'Controlla la data e l’orario concordati prima di confermare.',
+  loading: 'Verifica dell’invito…', pending: 'In attesa della tua conferma', confirmed: 'La visita è confermata', confirmedHint: 'Grazie. La squadra di consegna è stata informata.',
+  expired: 'Questo invito è scaduto', expiredHint: 'Contatta l’ufficio consegne per un nuovo invito.', invalid: 'Questo invito non è valido', invalidHint: 'Apri il link completo nell’ultima email di invito.',
+  unavailable: 'Questa visita non è più disponibile', unavailableHint: 'L’appuntamento potrebbe essere cambiato o annullato. Contatta l’ufficio consegne.',
+  failed: 'Connessione non riuscita. Riprova per verificare o inviare la conferma.', retry: 'Riprova', confirm: 'Conferma data e orario', confirming: 'Conferma in corso…', date: 'Orario concordato', zone: 'Ora locale · Europe/Rome',
+  emailTitle: 'Email di conferma', disabled: 'La conferma email non è configurata', not_assigned: 'Assegna una squadra per inviare l’invito', missing_email: 'Il cliente non ha un indirizzo email valido', queued: 'Invito in attesa di invio', sent: 'Invito inviato · in attesa del cliente', send_failed: 'Invio dell’invito non riuscito', emailExpired: 'Invito scaduto', emailConfirmed: 'Confermato dal cliente', emailUnavailable: 'Invito non disponibile',
+  recipient: 'A: {email}', sentAt: 'Inviato: {date}', expiresAt: 'Valido fino al: {date}', nextRetryAt: 'Nuovo invio disponibile: {date}', resend: 'Invia un nuovo invito', manualTitle: 'Registra la conferma manualmente', manualHint: 'Usa questa opzione solo se il cliente ha confermato direttamente con l’ufficio consegne.', emailRecorded: 'Confermato dal cliente via email · {date}',
+  auditQueued: 'Email di conferma cliente in coda', auditSent: 'Email di conferma cliente inviata', auditFailed: 'Invio email di conferma cliente fallito', auditRevoked: 'Invito di conferma cliente revocato', auditConfirmed: 'Visita confermata dal cliente via email',
+};
+export const ru = {
+  title: 'Подтвердите визит', intro: 'Проверьте согласованные дату и время перед подтверждением.',
+  loading: 'Проверяем приглашение…', pending: 'Ожидается ваше подтверждение', confirmed: 'Ваш визит подтверждён', confirmedHint: 'Спасибо. Бригада получила подтверждение.',
+  expired: 'Срок действия приглашения истёк', expiredHint: 'Запросите новое приглашение в отделе доставки.', invalid: 'Приглашение недействительно', invalidHint: 'Откройте полную ссылку из последнего письма.',
+  unavailable: 'Этот визит больше недоступен', unavailableHint: 'Время могло измениться или визит отменён. Свяжитесь с отделом доставки.',
+  failed: 'Не удалось подключиться. Повторите попытку, чтобы проверить или отправить подтверждение.', retry: 'Попробовать снова', confirm: 'Подтвердить дату и время', confirming: 'Подтверждаем…', date: 'Согласованное время визита', zone: 'Местное время · Europe/Rome',
+  emailTitle: 'Письмо для подтверждения', disabled: 'Подтверждение по email не настроено', not_assigned: 'Назначьте бригаду для отправки приглашения', missing_email: 'У клиента нет корректного email', queued: 'Приглашение ожидает отправки', sent: 'Приглашение отправлено · ожидаем клиента', send_failed: 'Не удалось отправить приглашение', emailExpired: 'Приглашение истекло', emailConfirmed: 'Клиент подтвердил', emailUnavailable: 'Приглашение недоступно',
+  recipient: 'Кому: {email}', sentAt: 'Отправлено: {date}', expiresAt: 'Действует до: {date}', nextRetryAt: 'Повторная отправка: {date}', resend: 'Отправить новое приглашение', manualTitle: 'Записать подтверждение вручную', manualHint: 'Используйте, если клиент подтвердил визит напрямую отделу доставки.', emailRecorded: 'Клиент подтвердил по email · {date}',
+  auditQueued: 'Письмо для подтверждения поставлено в очередь', auditSent: 'Письмо для подтверждения отправлено', auditFailed: 'Ошибка отправки письма для подтверждения', auditRevoked: 'Приглашение для подтверждения отозвано', auditConfirmed: 'Клиент подтвердил визит по email',
+};
+export const uz = {
+  title: 'Tashrifni tasdiqlang', intro: 'Tasdiqlashdan oldin kelishilgan sana va vaqtni tekshiring.',
+  loading: 'Taklif tekshirilmoqda…', pending: 'Tasdiqlashingiz kutilmoqda', confirmed: 'Tashrifingiz tasdiqlandi', confirmedHint: 'Rahmat. Yetkazib berish jamoasi xabardor qilindi.',
+  expired: 'Taklif muddati tugagan', expiredHint: 'Yangi taklif uchun yetkazib berish bo‘limiga murojaat qiling.', invalid: 'Taklif yaroqsiz', invalidHint: 'Oxirgi taklif xatidagi to‘liq havolani oching.',
+  unavailable: 'Bu tashrif endi mavjud emas', unavailableHint: 'Uchrashuv o‘zgartirilgan yoki bekor qilingan bo‘lishi mumkin. Yetkazib berish bo‘limiga murojaat qiling.',
+  failed: 'Ulanib bo‘lmadi. Tasdiqlashni tekshirish yoki yuborish uchun qayta urinib ko‘ring.', retry: 'Qayta urinish', confirm: 'Sana va vaqtni tasdiqlash', confirming: 'Tasdiqlanmoqda…', date: 'Kelishilgan tashrif vaqti', zone: 'Mahalliy vaqt · Europe/Rome',
+  emailTitle: 'Tasdiqlash xati', disabled: 'Email orqali tasdiqlash sozlanmagan', not_assigned: 'Taklif yuborish uchun jamoa tayinlang', missing_email: 'Mijozning yaroqli email manzili yo‘q', queued: 'Taklif yuborish navbatida', sent: 'Taklif yuborildi · mijoz kutilmoqda', send_failed: 'Taklifni yuborib bo‘lmadi', emailExpired: 'Taklif muddati tugagan', emailConfirmed: 'Mijoz tasdiqladi', emailUnavailable: 'Taklif mavjud emas',
+  recipient: 'Kimga: {email}', sentAt: 'Yuborildi: {date}', expiresAt: 'Amal qilish muddati: {date}', nextRetryAt: 'Qayta yuborish: {date}', resend: 'Yangi taklif yuborish', manualTitle: 'Tasdiqni qo‘lda qayd etish', manualHint: 'Faqat mijoz yetkazib berish bo‘limiga bevosita tasdiq bergan bo‘lsa foydalaning.', emailRecorded: 'Mijoz email orqali tasdiqladi · {date}',
+  auditQueued: 'Mijoz tasdiqlash xati navbatga qo‘yildi', auditSent: 'Mijoz tasdiqlash xati yuborildi', auditFailed: 'Tasdiqlash xatini yuborishda xato', auditRevoked: 'Tasdiqlash taklifi bekor qilindi', auditConfirmed: 'Mijoz tashrifni email orqali tasdiqladi',
+};

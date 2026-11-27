@@ -11,6 +11,7 @@ import { VisitConfirmationBadge } from './visit-confirmation-badge';
 export type CalendarBlock = {
   id: string;
   deliveryId: string;
+  appointmentId: string;
   startsAt: string;
   endsAt: string;
   status: Appointment['status'];
@@ -27,7 +28,7 @@ export function calendarBlockInterval(startsAt: string, endsAt: string, eventTim
   return `${eventTime.format(new Date(startsAt))}–${eventTime.format(new Date(endsAt))}`;
 }
 
-export function CalendarTimeGrid({ days, entries, onOpen }: { days: string[]; entries: CalendarBlock[]; onOpen: (deliveryId: string) => void }) {
+export function CalendarTimeGrid({ days, entries, onOpen, selectedAppointmentId }: { days: string[]; entries: CalendarBlock[]; onOpen: (deliveryId: string, appointmentId: string) => void; selectedAppointmentId?: string | null }) {
   const t = useTranslations('calendar');
   const common = useTranslations('common');
   const locale = useLocale();
@@ -72,9 +73,11 @@ export function CalendarTimeGrid({ days, entries, onOpen }: { days: string[]; en
                 const confirmation = entry.confirmationState ? ` · ${common(entry.confirmationState)}` : '';
                 return <button
                   key={entry.id}
-                  className={`calendar-event ${entry.status}${entry.status === 'cancelled' ? ' opacity-60' : ''}`}
+                  className={`calendar-event ${entry.status}${entry.status === 'cancelled' ? ' opacity-60' : ''}${entry.appointmentId === selectedAppointmentId ? ' ring-2 ring-ring ring-offset-1' : ''}`}
                   style={{ top: layout.start, minHeight: Math.max(38, layout.end - layout.start - 3), width: `calc(${width}% - 5px)`, left: `calc(${width * Math.max(layout.lane, 0)}% + 3px)` }}
-                  onClick={() => onOpen(entry.deliveryId)}
+                  onClick={() => onOpen(entry.deliveryId, entry.appointmentId)}
+                  data-appointment-id={entry.appointmentId}
+                  aria-pressed={selectedAppointmentId === undefined ? undefined : entry.appointmentId === selectedAppointmentId}
                   title={`${entry.title} · ${entry.subtitle} · ${formatDateTime(entry.startsAt, locale)} → ${formatDateTime(entry.endsAt, locale)} · ${t(entry.status)}${confirmation}`}
                 >
                   <small className="calendar-event-time font-mono tabular-nums">{calendarBlockInterval(entry.startsAt, entry.endsAt, eventTime)}</small>

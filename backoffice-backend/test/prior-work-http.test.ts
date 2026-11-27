@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { PriorWorkStatusSchema } from '../src/domain/model';
 import { CrewVisitDetailSchema } from '../src/crew/contracts';
 import { deliveredMilli, priorWorkReviewReasons } from '../src/domain/rules';
-import { DeliveryStore } from '../src/operations/store';
+import { testDeliveryStore } from './support/delivery-store';
 import { DeliveryListSchema } from '../src/operations/delivery-list';
 import { RouteJobsSchema, RoutePreviewSchema } from '../src/routing/http-contracts';
 import { RouteOperationsSchema } from '../src/routing/lifecycle-contracts';
@@ -17,7 +17,7 @@ const Detail = DeliveryDetail.extend({ priorWork: PriorWorkStatusSchema, closure
 
 void test('prior work uses authorized exact-line opening balances throughout planning, Crew and closure', async (context) => {
   const h = await lifecycleFixture();
-  const store = new DeliveryStore(h.database);
+  const store = testDeliveryStore(h.database);
   async function read(id: string) { return Detail.parse(await h.ok(`/deliveries/${id}`)); }
   async function input(id: string, sourceLineId: number, delivered = 0, installed = 0, collected = 0) {
     return { version: (await read(id)).delivery.version, requestId: randomUUID(), sourceLineId, deliveredMilli: delivered,

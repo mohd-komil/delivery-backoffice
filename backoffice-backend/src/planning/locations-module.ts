@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Module, Param, Patch, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Inject, Module, Param, Patch, Post, Req } from '@nestjs/common';
 import { actor } from '../identity/identity';
 import { OperationsModule } from '../operations/module';
 import { PlanningLocationIdSchema } from './location-contracts';
@@ -12,6 +12,9 @@ class PlanningLocationsController {
   @Post() create(@Body() input: unknown, @Req() request: unknown) { return this.locations.create(input, actor(request)); }
   @Patch(':id') update(@Param('id') id: string, @Body() input: unknown, @Req() request: unknown) {
     return this.locations.update(PlanningLocationIdSchema.parse(id), input, actor(request));
+  }
+  @Delete(':id') delete(@Param('id') id: string, @Body() input: unknown, @Req() request: unknown) {
+    return this.locations.delete(PlanningLocationIdSchema.parse(id), input, actor(request));
   }
 }
 

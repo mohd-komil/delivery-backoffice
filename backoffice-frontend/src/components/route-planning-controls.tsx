@@ -87,6 +87,6 @@ export function RouteFeasibility({ preview, stale, pointName }: { preview?: Rout
     {check ? <><p className="text-xs text-muted-foreground">{t('checked', { date: formatDateTime(check.checkedAt, locale) })}</p><ul className="grid gap-2">{check.findings.map((finding, index) => <li key={`${finding.code}-${index}`} className={`rounded-md border p-3 text-xs ${finding.severity === 'conflict' ? 'border-destructive/30 bg-destructive/5' : 'border-warning-foreground/25 bg-warning'}`}>
       {finding.deliveryId ? <strong className="mb-1 block">{pointName(finding.deliveryId)}</strong> : null}<p>{finding.message}</p>{finding.startsAt && finding.endsAt ? <p className="mt-1 font-mono">{formatDateTime(finding.startsAt, locale)} → {formatDateTime(finding.endsAt, locale)}</p> : null}
     </li>)}</ul></> : null}
-    <p className="text-xs text-muted-foreground">{t('estimated')}</p>
+    <p className="text-xs text-muted-foreground">{t(preview?.road?.status === 'ready' ? 'roadEstimated' : 'estimated')}</p>
   </Card>;
 }

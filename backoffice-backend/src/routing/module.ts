@@ -9,6 +9,7 @@ import { EntranceController } from './entrance-controller';
 import { DestinationEntrances } from './entrances';
 import { GoogleGeocoder } from './google-geocoder';
 import { GoogleRoads } from './google-maps';
+import { RoadRouting } from './roads';
 import { RouteDrafts } from './service';
 import { DeliveryMap } from './delivery-map';
 import { RoutePublication } from './publication';
@@ -27,6 +28,11 @@ class RouteController {
   @Get()
   list() {
     return this.routes.list();
+  }
+
+  @Get('catalogue')
+  catalogue(@Query() query: unknown) {
+    return this.routes.catalogue(query);
   }
 
   @Get('jobs')
@@ -71,7 +77,7 @@ class RouteController {
   @HttpCode(200)
   suggest(@Body() input: unknown) {
     const { objective, useGoogleRoads, ...draft } = RouteSuggestInputSchema.parse(input);
-    if (useGoogleRoads) throw new BadRequestException('Stop-order comparison does not call a road provider; use comparable local or manual estimates');
+    if (useGoogleRoads) throw new BadRequestException('Stop-order comparison does not use Google; use the configured local road service or comparable manual estimates');
     return this.routes.suggest(draft, objective);
   }
 
@@ -91,7 +97,7 @@ class RouteController {
 @Module({
   imports: [OperationsModule, PlanningLocationsModule, PlanningCalendarModule],
   controllers: [RouteLifecycleController, CrewRoutesController, RouteController, EntranceController, AddressSuggestionController, GeocodingController],
-  providers: [RouteDrafts, RoutePublication, RouteLifecycle, GoogleRoads, DestinationEntrances, GoogleGeocoder, DeliveryMap, GeoapifyClient, AddressGeocoding],
+  providers: [RouteDrafts, RoutePublication, RouteLifecycle, GoogleRoads, RoadRouting, DestinationEntrances, GoogleGeocoder, DeliveryMap, GeoapifyClient, AddressGeocoding],
   exports: [DeliveryMap, AddressGeocoding],
 })
 export class RoutingModule {}

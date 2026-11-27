@@ -70,7 +70,7 @@ export function VisitsScreen() {
     </div>
     {resource.state === 'loading' ? <Loading>{t('loading')}</Loading> : null}
     {resource.state === 'error' ? <ResourceError status={resource.status} retry={refresh} /> : null}
-    {resource.state === 'ready' && resource.refreshError !== null ? <ResourceError status={resource.refreshError} /> : null}
+    {resource.state === 'ready' && resource.refreshError !== null ? <ResourceError status={resource.refreshError} retained /> : null}
     {resource.state === 'ready' && grouped ? <>
       <p className="schedule-date">
         <Icon name="clock" size={16} />

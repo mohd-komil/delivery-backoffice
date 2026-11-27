@@ -114,6 +114,11 @@ const auditKeys = [
   ["delivery.reopened", 'auditDeliveryReopened'],
   ["file.upload_started", 'auditFileUploadStarted'],
   ["file.uploaded", 'auditFileUploaded'],
+  ["file.removed", 'auditFileRemoved'],
+  ["documentation.readiness_updated", 'auditDocumentationReadiness'],
+  ["file.source_imported", 'auditDocumentSourceImported'],
+  ["file.source_withdrawn", 'auditDocumentSourceWithdrawn'],
+  ["import.documents", 'auditDocumentImport'],
   ["source.imported", 'auditSourceImported'],
   ["source.review_required", 'auditSourceReview'],
   ["source.refreshed", 'auditSourceRefreshed'],
@@ -212,6 +217,7 @@ const paths = {
   clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l3 2',
   truck: 'M1 4h13v13H1V4Z M14 9h4l4 4v4h-8 M8 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M20 18a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
   check: 'm5 12 4 4L19 6',
+  edit: 'm14.5 5.5 4 4 M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20Z',
 } satisfies Record<string, string>;
 
 export type DetailIconName = keyof typeof paths;

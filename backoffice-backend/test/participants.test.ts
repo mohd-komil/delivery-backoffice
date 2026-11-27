@@ -199,11 +199,13 @@ void test('participant directory and visit staffing use real HTTP guards and iso
       await failure('/participants', 400, 'POST', { firstName: 'DEMO', lastName: 'Invalid', role: 'admin' }, operatorCookie);
       await failure('/participants', 400, 'POST', { firstName: 'DEMO', lastName: 'Invalid hash', password_hash: 'not-an-accepted-field' }, operatorCookie);
       await failure('/participants', 400, 'POST', { firstName: 'DEMO', lastName: 'Invalid', login: 'login-without-password' }, adminCookie);
-      await failure('/participants', 400, 'POST', { firstName: 'DEMO', lastName: 'Short password', login: 'short-password', password: randomBytes(20).toString('base64url').slice(0, 14) }, adminCookie);
-      const crewPassword = randomBytes(20).toString('base64url');
+      await failure('/participants', 400, 'POST', { firstName: 'DEMO', lastName: 'Short password', login: 'short-password', password: randomBytes(3).toString('base64url') }, adminCookie);
+      const crewPassword = 'A' + randomBytes(3).toString('base64url');
       const raw = await success('/participants', 'POST', { firstName: 'DEMO', lastName: 'Technician', preferredName: 'DEMO specialist', phoneNumber: '+390000000099',
         address: 'DEMO address', login: 'Technician@example.test', password: crewPassword, external: true }, operatorCookie);
       let person = ParticipantSchema.parse(raw);
+      const crewLogin = await request('/crew/auth/login', 'POST', { login: person.login, password: crewPassword }, undefined, config().CREW_FRONTEND_ORIGIN);
+      assert.equal(crewLogin.status, 201, 'A new participant can sign in to Crew with a five-character password');
       const publicRecord = z.record(z.string(), z.unknown()).parse(raw);
       for (const secret of ['password', 'passwordHash', 'password_hash']) assert.equal(Object.hasOwn(publicRecord, secret), false);
       assert.equal(JSON.stringify(raw).includes(crewPassword), false); assert.equal(person.hasPassword, true);
@@ -229,7 +231,7 @@ void test('participant directory and visit staffing use real HTTP guards and iso
       }
       assert.equal(databaseRejectedDuplicate, true, 'PostgreSQL must enforce case-insensitive login uniqueness independently of HTTP validation');
       await failure('/participants/' + person.id, 409, 'PATCH', { ...updateBody(person), version: oldVersion }, adminCookie);
-      const replacementPassword = randomBytes(20).toString('base64url').slice(0, 15);
+      const replacementPassword = 'B' + randomBytes(3).toString('base64url');
       person = ParticipantSchema.parse(await success('/participants/' + person.id, 'PATCH', updateBody(person, { password: replacementPassword }), operatorCookie));
       const newHash = (await rows(database.source.manager, z.object({ password_hash: z.string() }), 'SELECT password_hash FROM person WHERE id=$1', [person.id]))[0]?.password_hash;
       assert.ok(newHash); assert.ok(newHash !== beforeHash, 'An explicit new password must replace the hash');

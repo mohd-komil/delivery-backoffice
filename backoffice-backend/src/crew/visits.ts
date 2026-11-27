@@ -174,9 +174,14 @@ export class CrewVisits {
 
   async downloadDocument(appointmentId: string, fileId: string, principal: CrewProfile) {
     const row = await this.assignedRow(appointmentId, principal);
+    const id=IdSchema.parse(fileId);
+    // The exact signed visit snapshot grants historical access; current assignments still authorize the visit.
+    if(row.appointment.results.some((result)=>result.documentSnapshot?.some((document)=>document.id===id))) {
+      return this.files.download(row.deliveryId,id);
+    }
     if (row.appointment.status !== 'booked' && row.appointment.status !== 'in_progress') throw new NotFoundException('Document not found');
     const [file] = await this.files.crewDocuments(row.deliveryId, row.appointment.id,
-      row.source.items.map(({ sourceLineId }) => sourceLineId), IdSchema.parse(fileId));
+      row.source.items.map(({ sourceLineId }) => sourceLineId), id);
     if (!file) throw new NotFoundException('Document not found');
     return this.files.readStoredFile(file);
   }

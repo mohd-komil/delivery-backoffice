@@ -22,6 +22,8 @@ import { RouteReconciliation } from './route-reconciliation';
 import { RouteAttestations } from './route-operation-fields';
 import { RouteRevisionFacts } from './route-revision-facts';
 import { RouteTimingComparison } from './route-timing-comparison';
+import { PublishedRouteWorkspace } from './published-route-workspace';
+import { DemoPointLabel } from './demo-point-label';
 
 export type RouteOperationCatalogs = { participants: readonly Participant[]; crews: readonly Crew[]; vehicles: readonly Vehicle[]; points: readonly RoutePoint[] };
 const historyLabels: Readonly<Partial<Record<string, keyof typeof routeMessages>>> = {
@@ -84,6 +86,7 @@ export function RouteOperationsPanel({ routeId, revision, fallbackReview, catalo
     <div className="flex flex-wrap gap-2" role="group" aria-label={t('title')}>{(['current', 'history', 'timing'] as const).map((value) => <Button type="button" key={value} variant={tab === value ? 'default' : 'outline'} aria-pressed={tab === value} onClick={() => setTab(value)}>{t(value)}</Button>)}</div>
     {failure ? <Notice tone="error">{errorMessage(failure, locale)}</Notice> : null}
     <div hidden={tab !== 'current'} className="grid min-w-0 gap-4">
+      <PublishedRouteWorkspace key={data.id} data={data} stale={!ready} onOpenDelivery={onOpenDelivery} />
       <p className="text-sm text-muted-foreground">{t('currentHelp')}</p>
       <LiveRouteSummary data={data} onOpenDelivery={onOpenDelivery} />
       {!data.runtime.departed && data.status === 'published' ? <div className="grid gap-3 lg:grid-cols-2">
@@ -133,6 +136,7 @@ function LiveRouteSummary({ data, onOpenDelivery }: { data: RouteOperations; onO
       <div className="flex flex-wrap items-center gap-2"><h4 className="font-semibold">{stop.sequence}. {stop.pickingName}</h4>{['published', 'in_progress'].includes(data.status) && data.nextAppointmentId === stop.appointmentId ? <span className="badge info">{t('nextStop')}</span> : null}<span className="badge neutral">{calendar(stop.status)}</span>{stop.skipped ? <span className="badge warning">{t('skipped')}</span> : null}</div>
       {data.status === 'cancelled' && stop.source === 'attached' && stop.status === 'booked' ? <p className="mt-2 text-xs text-info-foreground">{t('attachedRetained')}</p> : null}
       <p className="mt-1 text-sm text-muted-foreground">{stop.customerName} · {[stop.address, stop.city].filter(Boolean).join(', ')}</p>
+      <DemoPointLabel label={stop.demoLabel} showHelp />
       <p className="mt-2 font-mono text-xs">{checks('eta')}: {stop.eta ? formatDateTime(stop.eta, locale) : '—'} · {pub('starts')}: {stop.workStartAt ? formatDateTime(stop.workStartAt, locale) : '—'} · {pub('ends')}: {stop.workEndAt ? formatDateTime(stop.workEndAt, locale) : '—'}</p>
       <div className="my-2 flex flex-wrap gap-2">{stop.confirmationStatus ? <span className={`badge ${stop.confirmationStatus === 'customer_confirmed' ? 'success' : 'warning'}`}>{pub(stop.confirmationStatus)}</span> : null}<span className={`badge ${stop.reported ? 'success' : 'neutral'}`}>{t(stop.reported ? 'reported' : 'reportMissing')}</span></div>
       {stop.startBlocker ? <p className="text-xs text-warning-foreground">{isRouteBlockerKey(stop.startBlockerCode) ? t(stop.startBlockerCode) : stop.startBlocker}</p> : null}

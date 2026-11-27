@@ -5,7 +5,7 @@ import { act, createElement } from 'react';
 import { dispatcherCaseSchema, dispatcherDetailSchema, dispatcherListSchema, dispatcherQuery, dispatcherUpdateSchema, type DispatcherCase, type DispatcherDetail } from '../src/lib/dispatcher';
 import type { DeliveryFocus, DeliveryTab } from '../src/lib/contracts';
 import { en, it, ru, uz } from '../src/i18n/messages/dispatcher';
-import { ApiFixture, button, click, deliveryId, domHarness, hasToast, user, waitFor } from './refresh-fixtures';
+import { ApiFixture, button, click, deliveryId, domHarness, editInput, hasToast, user, waitFor } from './refresh-fixtures';
 
 const caseKey = 'a'.repeat(64);
 const endpoint = `/dispatcher/queue/${caseKey}`;
@@ -50,7 +50,9 @@ void test('queue contracts allow new version zero, require a fact fingerprint an
   for (const change of [{ status: 'resolved' }, { note: ' ' }, { nextAction: '' }, { fingerprint: 'bad' }, { version: -1 }, { ownerUserId: 'invalid' }]) {
     assert.equal(dispatcherUpdateSchema.safeParse({ ...body, ...change }).success, false);
   }
-  assert.equal(dispatcherQuery({ status: 'open', kind: 'cargo', owner: 'mine', page: 2 }), 'status=open&kind=cargo&owner=mine&page=2');
+  assert.equal(dispatcherQuery({ status: 'open', kind: 'cargo', owner: 'mine', page: 2 }), 'status=open&kind=cargo&owner=mine&page=2&search=&view=all');
+  assert.equal(dispatcherQuery({ status: 'open', kind: 'all', owner: 'all', page: 1, search: '  SO&42  ', view: 'operational' }), 'status=open&kind=all&owner=all&page=1&search=SO%2642&view=operational');
+  assert.throws(() => dispatcherQuery({ status: 'open', kind: 'all', owner: 'all', page: 1, search: 'x'.repeat(201) }));
   assert.throws(() => dispatcherQuery({ status: 'open', kind: 'all', owner: 'all', page: 0 }));
   assert.equal(issueCase().origin.sourceLineId, 20);
 });
@@ -76,8 +78,42 @@ void test('queue uses server pagination and combined filters, ignores stale resp
     await select(choices[2], 'mine'); await waitFor(() => !button(page.container, en.refresh).disabled, 'owner filter');
     await select(choices[0], 'all'); await waitFor(() => !button(page.container, en.refresh).disabled, 'status filter');
     const last = api.calls.filter((call) => call.pathname === '/dispatcher/queue').at(-1); assert.ok(last);
-    assert.equal(last.search, '?status=all&kind=issue&owner=mine&page=1');
+    assert.equal(last.search, '?status=all&kind=issue&owner=mine&page=1&search=&view=all');
     const calls = api.calls.length; await render(false); assert.equal(api.calls.length, calls);
+  } finally { await page.close(); }
+});
+
+void test('queue search is applied on submit, persists on Refresh, and group views reset pagination with compatible case types', async () => {
+  const api = new ApiFixture(); install(api, issueCase(), 2, 11); const page = await domHarness(api);
+  const opened: Array<{ id: string; focus: DeliveryFocus | undefined }> = [];
+  try {
+    const { DispatcherQueue } = await import('../src/components/dispatcher-queue');
+    await page.render(createElement(DispatcherQueue, { onOpenDelivery: (id, _tab, focus) => { opened.push({ id, focus }); }, onOpenRouteDraft: () => undefined }));
+    await waitFor(() => page.container.querySelector('tbody tr') !== null, 'search queue');
+    assert.equal(page.container.querySelectorAll('thead th').length, 3, 'the queue groups its content into three columns');
+    await click(button(page.container, en.openOriginal));
+    assert.equal(opened[0]?.id, deliveryId); assert.equal(opened[0]?.focus?.sourceLineId, 20); assert.equal(opened[0]?.focus?.issueId, issueCase().origin.issueId);
+    const input = page.container.querySelector('input[type="search"]'); assert.ok(input instanceof HTMLInputElement);
+    const before = api.calls.length; await editInput(input, '  ORDER SECOND  ');
+    assert.equal(api.calls.length, before, 'typing does not request every keystroke');
+    const form = input.closest('form'); assert.ok(form); install(api);
+    await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await waitFor(() => !button(page.container, en.refresh).disabled, 'applied search');
+    let last = api.calls.filter((call) => call.pathname === '/dispatcher/queue').at(-1); assert.ok(last);
+    assert.equal(new URLSearchParams(last.search).get('search'), 'ORDER SECOND'); assert.equal(new URLSearchParams(last.search).get('page'), '1');
+    await editInput(input, 'Not applied yet'); await click(button(page.container, en.refresh));
+    await waitFor(() => !button(page.container, en.refresh).disabled, 'search refresh');
+    assert.equal(input.value, 'Not applied yet', 'refresh keeps unsubmitted search input');
+    last = api.calls.filter((call) => call.pathname === '/dispatcher/queue').at(-1); assert.ok(last);
+    assert.equal(new URLSearchParams(last.search).get('search'), 'ORDER SECOND', 'refresh requests the applied search');
+    await select(page.container.querySelectorAll('select')[1], 'issue'); await waitFor(() => !button(page.container, en.refresh).disabled, 'issue filter');
+    await click(button(page.container, en.data_quality)); await waitFor(() => !button(page.container, en.refresh).disabled, 'data quality group');
+    last = api.calls.filter((call) => call.pathname === '/dispatcher/queue').at(-1); assert.ok(last);
+    const query = new URLSearchParams(last.search); assert.equal(query.get('view'), 'data_quality'); assert.equal(query.get('kind'), 'all'); assert.equal(query.get('page'), '1');
+    const kind = page.container.querySelectorAll('select')[1]; assert.ok(kind); assert.equal(kind.querySelector('option[value="issue"]'), null, 'group excludes incompatible kind choices');
+    await click(button(page.container, en.clearFilters)); await waitFor(() => !button(page.container, en.refresh).disabled, 'cleared search and filters');
+    assert.equal(input.value, ''); assert.equal(button(page.container, en.allCases).getAttribute('aria-pressed'), 'true');
+    last = api.calls.filter((call) => call.pathname === '/dispatcher/queue').at(-1); assert.equal(last?.search, '?status=open&kind=all&owner=all&page=1&search=&view=all');
   } finally { await page.close(); }
 });
 

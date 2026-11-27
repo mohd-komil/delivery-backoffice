@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Inject, Module, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Inject, Module, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { IdSchema } from '../domain/model';
 import { actor } from '../identity/identity';
 import { OperationsModule } from '../operations/module';
@@ -12,6 +12,9 @@ class PlanningCalendarController {
   @Post() create(@Body() body: unknown, @Req() request: unknown) { return this.calendar.save(null, body, actor(request)); }
   @Patch(':id') update(@Param('id') id: string, @Body() body: unknown, @Req() request: unknown) {
     return this.calendar.save(IdSchema.parse(id).toLowerCase(), body, actor(request));
+  }
+  @Delete(':id') delete(@Param('id') id: string, @Body() body: unknown, @Req() request: unknown) {
+    return this.calendar.delete(IdSchema.parse(id).toLowerCase(), body, actor(request));
   }
 }
 

@@ -40,7 +40,7 @@ void test('failed visit shows the crew reason in History and leaves scheduling a
     await click(button(document, 'Visits & tasks'));
     const visits = document.querySelector('.detail-tab-visits');
     assert.match(visits?.textContent ?? '', /No booked visits/);
-    assert.match(visits?.textContent ?? '', /Book a new appointment/);
+    assert.match(visits?.textContent ?? '', /Book visit/);
   } finally {
     await page.close();
   }

@@ -49,6 +49,13 @@ export function finishVisit(visitId: string, input: VersionedRequest & FinishRes
   return command(visitId, '/finish', 'POST', input);
 }
 
+/** Exact saved bytes preserve the idempotency key after an uncertain response; backend validation/authorization remain authoritative. */
+export function retryFinishVisit(visitId: string, body: string) {
+  return request(`/visits/${encodeURIComponent(visitId)}/finish`, visitDetailSchema, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+  });
+}
+
 export function recordFailedAttempt(visitId: string, input: VersionedRequest & { reason: string }) {
   return command(visitId, '/attempt-failure', 'POST', input);
 }

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { IdSchema, InstantSchema } from '../domain/model';
+import { PlanningDeletionStateSchema } from './catalogue-deletion';
 
 const Explanation = z.string().trim().min(1).max(2000);
 export const CalendarKindSchema = z.enum(['shift', 'break', 'absence']);
@@ -22,13 +23,14 @@ const ActorSchema = z.object({ id: IdSchema, name: z.string() }).strict();
 export const CalendarEntrySchema = CalendarFieldsSchema.extend({
   id: IdSchema, version: z.number().int().positive(), personName: z.string(), archived: z.boolean(),
   updatedAt: InstantSchema, updatedBy: ActorSchema,
+  deletedAt: InstantSchema.optional(),
 });
 export type CalendarEntry = z.infer<typeof CalendarEntrySchema>;
 export const CalendarHistorySchema = z.object({
-  version: z.number().int().positive(), action: z.enum(['created', 'updated', 'archived', 'restored']),
+  version: z.number().int().positive(), action: z.enum(['created', 'updated', 'archived', 'restored', 'deleted']),
   reason: Explanation, at: InstantSchema, actor: ActorSchema, entry: CalendarEntrySchema,
 }).strict();
-export const CalendarDetailSchema = z.object({ entry: CalendarEntrySchema, history: z.array(CalendarHistorySchema).max(1000) }).strict();
+export const CalendarDetailSchema = PlanningDeletionStateSchema.extend({ entry: CalendarEntrySchema, history: z.array(CalendarHistorySchema).max(1000) }).strict();
 export const CalendarListSchema = z.object({ entries: z.array(CalendarEntrySchema).max(5000) }).strict();
 export const CalendarQueryFieldsSchema = z.object({
   startsAt: InstantSchema, endsAt: InstantSchema, personId: IdSchema.toLowerCase().optional(),

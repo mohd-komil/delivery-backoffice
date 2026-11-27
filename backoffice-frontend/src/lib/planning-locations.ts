@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { mapCoordinatesSchema } from './map-coordinates';
+import { planningReferenceManagement } from './planning-reference-management';
 
 const actor = z.object({ id: z.uuid(), name: z.string() });
 export const planningLocationFieldsSchema = z.object({
@@ -11,11 +12,12 @@ export const planningLocationFieldsSchema = z.object({
 export const planningLocationSchema = planningLocationFieldsSchema.extend({
   id: z.string().regex(/^[a-z0-9][a-z0-9-]{0,79}$/), version: z.number().int().positive(), updatedAt: z.iso.datetime({ offset: true }),
   updatedBy: actor.nullable(), confirmedAt: z.iso.datetime({ offset: true }).nullable(), confirmedBy: actor.nullable(),
+  deletedAt: z.iso.datetime({ offset: true }).optional(),
 });
 export const planningLocationDetailSchema = z.object({ location: planningLocationSchema, history: z.array(z.object({
-  version: z.number().int().positive(), action: z.enum(['created', 'updated', 'seeded']), reason: z.string(),
+  version: z.number().int().positive(), action: z.enum(['created', 'updated', 'seeded', 'deleted']), reason: z.string(),
   at: z.iso.datetime({ offset: true }), actor: actor.nullable(), snapshot: planningLocationSchema,
-})).max(1000) });
+})).max(1000), ...planningReferenceManagement });
 export const planningLocationsSchema = z.object({ locations: z.array(planningLocationSchema).max(1000) });
 export const routeLocationsSchema = z.object({ start: planningLocationSchema, end: planningLocationSchema });
 export type PlanningLocation = z.infer<typeof planningLocationSchema>;

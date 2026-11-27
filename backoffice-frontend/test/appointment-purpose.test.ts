@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { z } from 'zod';
 import { workLineSchema, appointmentSchema, type Delivery } from '../src/lib/contracts';
-import { ApiFixture, button, click, deliveryId, domHarness, editInput, user, waitFor } from './refresh-fixtures';
+import { ApiFixture, button, click, deliveryId, domHarness, editInput, openVisitBooking, user, waitFor } from './refresh-fixtures';
 
 const originId = '54000000-0000-4000-8000-000000000001';
 const returnId = '54000000-0000-4000-8000-000000000002';
@@ -31,14 +31,18 @@ async function openBooking(api: ApiFixture) {
   const page = await domHarness(api);
   try {
     const { DeliveryPanel } = await import('../src/components/delivery-panel');
-    await page.render(createElement(DeliveryPanel, { id: deliveryId, user, onClose: () => undefined, onChanged: () => undefined }));
-    const panel = page.dom.window.document.querySelector('.delivery-panel');
+    const render = (refreshKey: number) => page.render(createElement(DeliveryPanel, {
+      id: deliveryId, user, refreshKey, onClose: () => undefined, onChanged: () => undefined,
+    }));
+    await render(0);
+    const document = page.dom.window.document;
+    const panel = document.querySelector('.delivery-panel');
     assert.ok(panel);
     await waitFor(() => panel.querySelector('textarea[name="notes"]') !== null, 'loaded delivery');
     await click(button(panel, 'Visits & tasks'));
-    const form = button(panel, 'Book appointment').closest('form');
-    assert.ok(form instanceof HTMLFormElement);
-    return { page, panel, form };
+    const form = await openVisitBooking(document);
+    let refreshKey = 0;
+    return { page, form, refresh: () => render(++refreshKey) };
   } catch (error: unknown) { await page.close(); throw error; }
 }
 
@@ -119,15 +123,15 @@ void test('a single pending return is selected automatically and shows its remai
   } finally { await page.close(); }
 });
 
-void test('multiple returns require an explicit choice and refreshing preserves the draft while blocking a stale booking', { concurrency: false }, async () => {
+void test('return booking follows unrelated changes and keeps the chosen return and schedule when applying relevant changes', { concurrency: false }, async () => {
   const api = setupApi([request(returnId, 'requested', 'Install the delivered chair'), request(otherReturnId, 'requested', 'Collect packaging')]);
-  const { page, panel, form } = await openBooking(api);
+  const { page, form, refresh } = await openBooking(api);
   try {
     await fillTime(form);
     await chooseReturn(form);
     const select = returnSelect(form);
     assert.equal(select.value, '');
-    assert.equal(form.checkValidity(), false);
+    await act(async () => { assert.equal(form.checkValidity(), false); });
     await submit(form);
     assert.equal(api.calls.some((call) => call.method === 'POST'), false);
     assert.match(form.textContent ?? '', /Choose a return request/);
@@ -137,18 +141,82 @@ void test('multiple returns require an explicit choice and refreshing preserves 
     assert.equal(form.checkValidity(), true);
     assert.match(form.querySelector('.booking-return-preview')?.textContent ?? '', /DEMO remaining work for Collect packaging/);
     const start = input(form, 'input[data-booking-field="startsAt"]');
-    const refresh = api.defer(`/deliveries/${deliveryId}`);
-    await click(button(panel, '↻ Refresh'));
-    await act(async () => { refresh.reply({ ...api.detail, delivery: { ...api.detail.delivery, version: 2 } }); });
-    await waitFor(() => form.textContent?.includes('Use latest data') === true, 'new version notice');
+    const detailResponse = api.defer(`/deliveries/${deliveryId}`);
+    await refresh();
+    await act(async () => { detailResponse.reply({ ...api.detail, delivery: { ...api.detail.delivery, version: 2 } }); });
+    assert.doesNotMatch(form.textContent ?? '', /Use latest data/);
+    const booking = api.defer(`/deliveries/${deliveryId}/appointments`, 'POST');
+    await submit(form);
+    assert.equal(booking.called, true);
+    const firstAttempt = bookingBody.parse(api.calls.find((call) => call.method === 'POST')?.body);
+    assert.equal(firstAttempt.version, 2);
+    await act(async () => { booking.reply({ message: 'DEMO temporary failure' }, 503); });
+
+    const relevant = api.defer(`/deliveries/${deliveryId}`);
+    const returnRequests = api.detail.delivery.returnRequests.map((entry) => entry.id === otherReturnId ? { ...entry, notes: 'DEMO updated packing notes' } : entry);
+    await refresh();
+    await act(async () => { relevant.reply({ ...api.detail, delivery: { ...api.detail.delivery, version: 3, returnRequests } }); });
+    await waitFor(() => form.textContent?.includes('Use latest data') === true, 'changed return details');
     assert.equal(returnSelect(form), select, 'Refreshing does not replace the return selector');
     assert.equal(select.value, otherReturnId);
     assert.equal(input(form, 'input[data-booking-field="startsAt"]'), start, 'Refreshing does not replace the date picker');
     assert.equal(start.value, '2026-11-11T10:00');
     await submit(form);
-    assert.equal(api.calls.some((call) => call.method === 'POST'), false, 'The preserved draft cannot overwrite a newer delivery version');
+    assert.equal(api.calls.filter((call) => call.method === 'POST').length, 1, 'The relevant change must be acknowledged before submitting');
     await click(button(form, 'Use latest data'));
-    assert.equal(input(form, 'input[type="radio"][value="regular"]').checked, true);
-    assert.equal(input(form, 'input[data-booking-field="startsAt"]').value, '');
+    assert.equal(input(form, 'input[type="radio"][value="return"]').checked, true);
+    assert.equal(returnSelect(form), select);
+    assert.equal(select.value, otherReturnId);
+    assert.equal(start.value, '2026-11-11T10:00');
+    assert.match(form.querySelector('.booking-return-preview')?.textContent ?? '', /DEMO updated packing notes/);
+    const retry = api.defer(`/deliveries/${deliveryId}/appointments`, 'POST');
+    await submit(form);
+    assert.equal(retry.called, true);
+    const submitted = bookingBody.parse(api.calls.filter((call) => call.method === 'POST').at(-1)?.body);
+    assert.equal(submitted.returnRequestId, otherReturnId);
+    assert.equal(submitted.version, 3);
+    assert.equal(submitted.startsAt, firstAttempt.startsAt);
+    assert.notEqual(submitted.requestId, firstAttempt.requestId);
+    await act(async () => { retry.reply({ message: 'DEMO temporary failure' }, 503); });
+  } finally { await page.close(); }
+});
+
+void test('a booking visible after an uncertain request prevents a duplicate and permits a genuinely different interval', { concurrency: false }, async () => {
+  const api = setupApi([]);
+  const { page, form, refresh } = await openBooking(api);
+  try {
+    await fillTime(form);
+    const path = `/deliveries/${deliveryId}/appointments`;
+    const booking = api.defer(path, 'POST');
+    await submit(form);
+    assert.equal(booking.called, true);
+    const sent = bookingBody.parse(api.calls.find((call) => call.method === 'POST')?.body);
+    await act(async () => { booking.reply({ message: 'DEMO response lost', code: 'UNAVAILABLE' }, 503); });
+    const lines = sent.workLines.map((line) => {
+      const sourceItem = api.detail.delivery.source.items.find((item) => item.sourceLineId === line.sourceLineId);
+      const service = api.detail.lineServices?.find((item) => item.sourceLineId === line.sourceLineId)?.service;
+      assert.ok(sourceItem && service);
+      return { ...line, sourceItem, service };
+    });
+    const recorded = appointmentSchema.parse({ id: plannedReturnId, startsAt: sent.startsAt, endsAt: sent.endsAt, status: 'booked',
+      cancellationReason: null, returnRequestId: null, assignments: [], results: [], workScope: {
+        revision: 1, sourceFingerprint: 'a'.repeat(64), confirmedAt: sent.startsAt, confirmedBy: { id: user.id, name: user.name }, lines,
+      } });
+    const refreshRead = api.defer(`/deliveries/${deliveryId}`);
+    await refresh();
+    await act(async () => { refreshRead.reply({ ...api.detail, delivery: { ...api.detail.delivery, version: 2, appointments: [...api.detail.delivery.appointments, recorded] } }); });
+    await submit(form);
+    assert.equal(api.calls.filter((entry) => entry.method === 'POST').length, 1);
+    await waitFor(() => form.textContent?.includes('A visit matching the previous attempt is already listed.') === true, 'matching booking notice');
+    await editInput(input(form, 'input[data-booking-field="startsAt"]'), '2026-11-12T10:00');
+    await editInput(input(form, 'input[data-booking-field="endsAt"]'), '2026-11-12T11:00');
+    const different = api.defer(path, 'POST');
+    await submit(form);
+    assert.equal(different.called, true);
+    const submitted = bookingBody.parse(api.calls.filter((entry) => entry.method === 'POST').at(-1)?.body);
+    assert.notEqual(submitted.startsAt, sent.startsAt);
+    assert.notEqual(submitted.requestId, sent.requestId);
+    assert.equal(submitted.version, 2);
+    await act(async () => { different.reply({ message: 'DEMO temporary failure' }, 503); });
   } finally { await page.close(); }
 });

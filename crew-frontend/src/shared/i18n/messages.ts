@@ -1,5 +1,9 @@
 import type { Locale } from './config';
 import { routeMessages } from './route-messages';
+import { reportDraftMessages } from './report-draft-messages';
+import { documentMessages } from './document-messages';
+import { offlineMessages, offlineActionMessages } from './offline-messages';
+import { resourceFeedbackMessages } from './resource-feedback-messages';
 
 const en = {
   brand: 'MOHD Crew',
@@ -64,7 +68,7 @@ const en = {
   attemptFailureBackofficeReview: 'The dispatcher can review this reason in History and plan another visit.',
   attemptFailureRecordedBy: 'Recorded by',
   attemptFailureRecordedAt: 'Recorded at',
-  awaitingDescription: 'Wait for your dispatcher to record the customer’s agreement before starting this visit.',
+  awaitingDescription: 'Waiting for the customer to confirm the appointment. Your dispatcher can also record their agreement.',
   confirmedDescription: 'Your dispatcher recorded that the customer agreed to this visit time.',
   startVisit: 'Start visit',
   startingVisit: 'Starting visit…',
@@ -330,7 +334,7 @@ const it: Messages = {
   attemptFailureBackofficeReview: 'L’operatore può consultare il motivo nello storico e pianificare un’altra visita.',
   attemptFailureRecordedBy: 'Registrato da',
   attemptFailureRecordedAt: 'Registrato il',
-  awaitingDescription: 'Attendi che l’operatore registri la conferma del cliente prima di iniziare la visita.',
+  awaitingDescription: 'In attesa che il cliente confermi l’appuntamento. Anche l’operatore può registrarne la conferma.',
   confirmedDescription: 'L’operatore ha registrato che il cliente ha accettato l’orario della visita.',
   startVisit: 'Inizia la visita',
   startingVisit: 'Avvio della visita…',
@@ -594,7 +598,7 @@ const ru: Messages = {
   attemptFailureBackofficeReview: 'Диспетчер увидит причину в истории и сможет запланировать новый визит.',
   attemptFailureRecordedBy: 'Кто записал',
   attemptFailureRecordedAt: 'Когда записано',
-  awaitingDescription: 'Прежде чем начать визит, дождитесь, пока диспетчер запишет согласие клиента.',
+  awaitingDescription: 'Ожидаем подтверждения визита клиентом. Диспетчер также может записать его согласие.',
   confirmedDescription: 'Диспетчер записал, что клиент согласовал это время визита.',
   startVisit: 'Начать визит',
   startingVisit: 'Начинаем визит…',
@@ -858,7 +862,7 @@ const uz: Messages = {
   attemptFailureBackofficeReview: 'Dispetcher sababni tarixda ko‘rib, boshqa tashrifni rejalashtirishi mumkin.',
   attemptFailureRecordedBy: 'Qayd etgan xodim',
   attemptFailureRecordedAt: 'Qayd etilgan vaqt',
-  awaitingDescription: 'Tashrifni boshlashdan oldin dispetcher mijoz roziligini qayd etishini kuting.',
+  awaitingDescription: 'Mijoz tashrifni tasdiqlashi kutilmoqda. Dispetcher ham uning roziligini qayd etishi mumkin.',
   confirmedDescription: 'Dispetcher mijoz tashrif vaqtiga rozilik berganini qayd etdi.',
   startVisit: 'Tashrifni boshlash',
   startingVisit: 'Tashrif boshlanmoqda…',
@@ -1062,5 +1066,5 @@ const uz: Messages = {
 const translations: Record<Locale, Messages> = { en, it, ru, uz };
 
 export function messagesForLocale(locale: Locale) {
-  return { crew: translations[locale], routes: routeMessages[locale] };
+  return { crew: { ...translations[locale], ...offlineActionMessages[locale] }, routes: routeMessages[locale], reportDraft: reportDraftMessages[locale], documents: documentMessages[locale], offline: offlineMessages[locale], resourceFeedback: resourceFeedbackMessages[locale] };
 }

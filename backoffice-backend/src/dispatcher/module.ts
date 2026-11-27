@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Inject, Module, Param, Patch, Query, Req } from '@nestjs/common';
 import { actor } from '../identity/identity';
 import { OperationsModule } from '../operations/module';
+import { RoutingModule } from '../routing/module';
 import { DispatcherKeySchema } from './contracts';
 import { DispatcherQueue } from './service';
 
@@ -15,5 +16,5 @@ class DispatcherController {
   }
 }
 
-@Module({ imports: [OperationsModule], controllers: [DispatcherController], providers: [DispatcherQueue] })
+@Module({ imports: [OperationsModule, RoutingModule], controllers: [DispatcherController], providers: [DispatcherQueue] })
 export class DispatcherModule {}

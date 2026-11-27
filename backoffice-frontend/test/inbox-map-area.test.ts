@@ -41,7 +41,7 @@ void test('area query applies equally to Map and List and clearing preserves oth
 });
 
 void test('map response validates area bounds and excluded coordinates independently of returned counts', () => {
-  const data = { total: 0, mappedCount: 0, missingCount: 0, markers: [], missingCoordinates: [] };
+  const data = { total: 0, mappedCount: 0, missingCount: 0, markers: [], missingCoordinates: [], missingPage: 1, missingPageSize: 10, missingTotal: 0 };
   const response = inboxMapSchema.parse({ ...data, area: { bounds: catania, excludedMissingCoordinates: 3 } });
   assert.equal(response.area?.excludedMissingCoordinates, 3);
   assert.equal(response.total, 0);

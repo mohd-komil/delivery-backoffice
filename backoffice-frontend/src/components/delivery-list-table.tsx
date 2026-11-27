@@ -8,6 +8,8 @@ import { formatDateTime } from '@/lib/time';
 import { deliveryServiceLabel, deliveryServicePlanSummary, deliveryStatusLabel, ProgressBadge } from './delivery-detail-presentation';
 import { DataTable, type DataTablePagination } from './ui/data-table';
 import { WorkEstimateProvenance } from './delivery-work-time';
+import { Button } from './ui/button';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip';
 
 type ListItem = DeliveryList['items'][number];
 type Planning = NonNullable<ListItem['planning']>;
@@ -23,21 +25,23 @@ function historicalVisits(delivery: ListItem, completedOnly = false): DisplayVis
     }));
 }
 
-export function DeliveryListTable({ items, selected, onOpen, pagination, view = 'inbox', includeHistory = false }: {
+export function DeliveryListTable({ items, selected, onOpen, onUpload, pagination, view = 'inbox', includeHistory = false }: {
   items: DeliveryList['items']; selected: string | null; onOpen: (id: string) => void; pagination?: DataTablePagination;
+  onUpload?: (id: string) => void;
   view?: View; includeHistory?: boolean;
 }) {
   const t = useTranslations('workspace');
   const labels = useTranslations('deliveryList');
   const deliveryText = useTranslations('delivery');
   const common = useTranslations('common');
+  const uploads = useTranslations('documentUpload');
   const locale = useLocale();
   const estimateHintId = useId();
   const inbox = view === 'inbox';
   const completed = view === 'completed';
   const supportsHistory = view === 'partially_completed' || view === 'return_required' || view === 'issues';
 
-  return <div className="min-w-0 space-y-2">
+  return <TooltipProvider delayDuration={250}><div className="min-w-0 space-y-2">
     <DataTable className="delivery-table min-w-[1000px]" containerClassName="relative" caption={labels('caption')} pagination={pagination}
         header={<tr>
           <th scope="col">{t('deliverySalesOrders')}</th><th scope="col">{t('customerDestination')}</th>
@@ -66,7 +70,7 @@ export function DeliveryListTable({ items, selected, onOpen, pagination, view = 
               </div>
             </td>
             <td className="min-w-44 max-w-56">
-              {planning ? <ProgressBadge progress={planning.status} /> : <span className="muted">{labels('unavailable')}</span>}
+              {planning ? <PlanningStatus planning={planning} pickingName={source.pickingName} /> : <span className="muted">{labels('unavailable')}</span>}
               <div className="mt-3 space-y-1.5">
                 <span className="block text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{labels(completed || showHistory && visits.length > 0 ? 'visitTeams' : 'teams')}</span>
                 {crews.length ? <ul className="space-y-1 font-medium">{crews.map((crew) => <li key={crew.id} className="break-words">{crew.name}</li>)}</ul> : <span className="muted">{labels(planning ? 'unassigned' : 'unavailable')}</span>}
@@ -77,11 +81,36 @@ export function DeliveryListTable({ items, selected, onOpen, pagination, view = 
               : <ScheduledVisits visits={visits} hasPlanning={Boolean(planning)} showHistory={showHistory} />}</td>
             <td className="min-w-44 max-w-52"><RemainingWork planning={planning} /></td>
             <td className="min-w-28"><span className={delivery.sourceReview || delivery.sourceChanged ? 'badge warning' : 'badge success'}>{t(delivery.sourceReview ? 'reviewSource' : delivery.sourceChanged ? 'sourceChanged' : 'imported')}</span><span className="cell-sub">Odoo · {sourceStateLabel(source.sourceState, locale)}</span></td>
-            <td><button className="icon-button" aria-label={t('openDelivery', { name: source.pickingName })} onClick={() => onOpen(delivery.id)}>↗</button></td>
+            <td><div className="flex flex-col items-start gap-2"><button className="icon-button" aria-label={t('openDelivery', { name: source.pickingName })} onClick={() => onOpen(delivery.id)}>↗</button>
+              {onUpload && !delivery.completedAt ? <Button size="sm" variant="outline" className="whitespace-nowrap" aria-label={uploads('action', { name: source.pickingName })} onClick={() => onUpload(delivery.id)}>{uploads('title')}</Button> : null}
+            </div></td>
           </tr>;
         })} />
     <p id={estimateHintId} className="max-w-4xl text-xs text-muted-foreground">{labels('estimateHint')}</p>
-  </div>;
+  </div></TooltipProvider>;
+}
+
+function PlanningStatus({ planning, pickingName }: { planning: Planning; pickingName: string }) {
+  const t = useTranslations('deliveryList');
+  const deliveryText = useTranslations('delivery');
+  const locale = useLocale();
+  if (planning.status !== 'assigned') return <ProgressBadge progress={planning.status} />;
+  const assignedVisits = planning.activeVisits.filter((visit) => visit.status === 'booked' && visit.crews.length > 0);
+  return <Tooltip>
+    <TooltipTrigger asChild><button type="button"
+      className="inline-flex rounded-md text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+      aria-label={`${deliveryStatusLabel(deliveryText, planning.status)} · ${t('assignedVisitTime')} · ${pickingName}`}>
+      <ProgressBadge progress={planning.status} />
+    </button></TooltipTrigger>
+    <TooltipContent side="top" align="start">
+      <p className="mb-2 font-semibold">{t('assignedVisitTime')}</p>
+      {assignedVisits.length ? <ul className="space-y-3">{assignedVisits.map((visit) => <li key={visit.id}>
+        <p className="tabular-nums"><time dateTime={visit.startsAt}>{formatDateTime(visit.startsAt, locale)}</time></p>
+        <p className="tabular-nums">→ <time dateTime={visit.endsAt}>{formatDateTime(visit.endsAt, locale)}</time></p>
+        <p className="mt-1 text-muted-foreground">{visit.crews.map((crew) => crew.name).join(', ')}</p>
+      </li>)}</ul> : <p>{t('unavailable')}</p>}
+    </TooltipContent>
+  </Tooltip>;
 }
 
 function ScheduledVisits({ visits, hasPlanning, showHistory }: { visits: DisplayVisit[]; hasPlanning: boolean; showHistory: boolean }) {

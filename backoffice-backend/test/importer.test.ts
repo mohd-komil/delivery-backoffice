@@ -14,7 +14,7 @@ import { ImportGeocoding } from '../src/integration/import-geocoding';
 import { AddressGeocoding } from '../src/routing/geocoding';
 import { GeoapifyClient } from '../src/routing/geoapify-client';
 import { OdooSource } from '../src/integration/source';
-import { DeliveryStore } from '../src/operations/store';
+import { testDeliveryStore } from './support/delivery-store';
 import { DeliveryPoints } from '../src/operations/delivery-points';
 import { DestinationEntrances } from '../src/routing/entrances';
 import { destinationAddressKey } from '../src/domain/destination-address';
@@ -92,7 +92,7 @@ void test('real PostgreSQL importer: isolated source, idempotency, related chang
     process.env['ODOO_DATABASE_URL'] = readerUrl.toString();
     await database.onModuleInit();
     await database.source.runMigrations({ transaction: 'all' });
-    const store = new DeliveryStore(database);
+    const store = testDeliveryStore(database);
     const importer = new Importer(database, store, new ImportGeocoding(store, new DeliveryPoints(store),
       new AddressGeocoding(store, new GeoapifyClient({ settings: null }))));
     const actor: OperatorActor = { id: randomUUID(), name: 'DEMO importer test operator', role: 'operator' };
@@ -641,6 +641,35 @@ void test('real PostgreSQL importer: isolated source, idempotency, related chang
       assert.equal((await store.all()).length, 20);
       process.env['ODOO_DATABASE_URL'] = readerUrl.toString();
       assert.equal((await importer.run(actor)).status, 'succeeded');
+    });
+
+    await context.test('API startup recovers only orphaned imports and retains their saved progress', async () => {
+      const id = randomUUID();
+      const details = ['An earlier source diagnostic'];
+      await database.source.query('INSERT INTO import_run(id,status,processed,details) VALUES($1,$2,$3,$4::jsonb)',
+        [id, 'running', 107, JSON.stringify(details)]);
+      const before = await importer.list();
+      const lock = database.source.createQueryRunner();
+      await lock.connect();
+      try {
+        await lock.query('SELECT pg_advisory_lock(7041002)');
+        await importer.recoverInterruptedRuns();
+        assert.deepEqual(await importer.list(), before);
+      } finally {
+        await lock.query('SELECT pg_advisory_unlock(7041002)');
+        await lock.release();
+      }
+      await importer.recoverInterruptedRuns();
+      const after = await importer.list();
+      const recovered = after.find((run) => run.id === id);
+      assert.ok(recovered?.finishedAt);
+      assert.equal(recovered.status, 'interrupted');
+      assert.equal(recovered.processed, 107);
+      assert.equal(recovered.error, 'Importer stopped before completion');
+      assert.deepEqual(recovered.details, details);
+      assert.deepEqual(after.filter((run) => run.id !== id), before.filter((run) => run.id !== id));
+      await importer.recoverInterruptedRuns();
+      assert.deepEqual(await importer.list(), after);
     });
 
     await context.test('single active importer lock and stale interrupted-run recovery are real database behavior', async () => {

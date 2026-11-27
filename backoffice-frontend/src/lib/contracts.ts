@@ -23,6 +23,7 @@ const milli = z.number().int().nonnegative();
 export const lineServiceSchema = z.object({
   sourceLineId: z.number().int().positive(), service: serviceTypeSchema.nullable(), inherited: z.boolean(), locked: z.boolean(),
   serviceOrigin: z.enum(['source', 'local', 'unknown']).optional(),
+  canEditService: z.boolean().optional(),
   requiredQuantitiesCustomized: z.boolean().optional(),
   canEditRequiredQuantities: z.boolean().optional(),
   deliveredMilli: milli, installedMilli: milli, collectedMilli: milli,
@@ -122,9 +123,14 @@ const signatureSchema = z.union([
   z.object({ status: z.literal('refused'), signerName: z.string(), reason: z.string(), at: instant }).strict(),
   z.object({ status: z.literal('unavailable'), reason: z.string(), at: instant }).strict(),
 ]);
+export const documentProvenanceSchema = z.object({
+  sourceInstance: z.string().min(1).max(120), productId: z.number().int().positive(), configurationId: z.number().int().positive(),
+  attachmentId: z.number().int().positive(), sourceLineId: z.number().int().positive(), applicability: z.enum(['sale_configuration', 'product_configuration']),
+  name: z.string().min(1).max(500), key: z.string().min(1).max(2048).optional(), fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+});
 export const documentSnapshotSchema=z.object({id,name:z.string(),mime:z.string(),itemId:z.number().int().positive().nullable(),createdAt:z.string(),
   documentPurpose:z.enum(['general','instruction','drawing']).nullable(),documentVersion:z.number().int().positive().nullable(),
-  documentSource:z.literal('local_upload').nullable(),supersedesFileId:id.nullable(),uploadedBy:z.object({id,name:z.string()}).nullable(),
+  documentSource:z.enum(['local_upload', 'odoo_import']).nullable(),documentProvenance:documentProvenanceSchema.nullable().optional(),supersedesFileId:id.nullable(),uploadedBy:z.object({id,name:z.string()}).nullable(),
 });
 const quantityResultSchema = z.object({
   sourceLineId: z.number(), deliveredMilli: milli, installedMilli: milli.optional(), collectedMilli: milli.optional(),
@@ -165,10 +171,13 @@ const resultSchema = z.object({
   workScopeSnapshot: workScopeSchema.optional(),
   documentSnapshot:z.array(documentSnapshotSchema).max(200).optional(),
 });
-const customerConfirmationSchema = z.object({
+const customerConfirmationSchema = z.union([z.object({
   confirmedAt: instant,
   confirmedBy: z.object({ id, name: z.string() }),
-});
+}), z.object({
+  confirmedAt: instant, source: z.literal('email_link'), invitationId: id,
+  confirmedBy: z.object({ email: z.email(), name: z.string() }),
+})]);
 export const appointmentSchema = z.object({ id, startsAt: instant, endsAt: instant,
   status: z.enum(['booked', 'in_progress', 'completed', 'cancelled', 'failed']), cancellationReason: nullableText,
   returnRequestId: id.nullable(), assignments: z.array(assignmentSchema), results: z.array(resultSchema),
@@ -178,6 +187,7 @@ export const appointmentSchema = z.object({ id, startsAt: instant, endsAt: insta
   signatureRefusalReview: signatureRefusalReviewSchema.optional(),
   transportAllocations: z.array(transportAllocationSchema).max(200).optional(),
   workScope: workScopeSchema.optional(),
+  lineWorkReviewRequired: z.literal(true).optional(),
 });
 export type Appointment = z.infer<typeof appointmentSchema>;
 const issueSchema = z.object({ id, type: issueTypeSchema, description: z.string(), itemIds: z.array(z.number()), photoIds: z.array(id), notes: nullableText,
@@ -188,6 +198,7 @@ export const deliverySchema = z.object({
   sourceWarnings: z.array(z.string()), instructions: instructionsSchema, appointments: z.array(appointmentSchema),
   servicePlan: servicePlanSchema.optional(),
   workTimeAdjustments: workTimeAdjustmentsSchema.optional(),
+  documentationReadiness: z.object({ status: z.enum(['to_upload', 'ready']), revision: z.number().int().positive(), updatedAt: instant, updatedBy: z.object({ id, name: z.string() }) }).optional(),
   priorWorkRevisions: z.array(priorWorkRevisionSchema).optional(),
   issues: z.array(issueSchema), returnRequests: z.array(returnSchema),
   workHolds: z.array(z.object({ id, sourceLineId: z.number().int().positive(), reason: z.literal('damage'), appointmentId: id.optional(), resultId: id.optional(), issueId: id.optional(),
@@ -226,7 +237,7 @@ export const participantCalendarSchema = z.object({
   })),
 });
 export type ParticipantCalendarData = z.infer<typeof participantCalendarSchema>;
-export const workspaceSections = ['deliveries', 'routes', 'decisions', 'calendar', 'staffing', 'directory', 'imports', 'skills', 'vehicles', 'planning'] as const;
+export const workspaceSections = ['deliveries', 'routes', 'decisions', 'calendar', 'staffing', 'directory', 'imports', 'skills', 'vehicles', 'planning', 'email'] as const;
 export type WorkspaceSection = typeof workspaceSections[number];
 export type DeliveryTab = 'overview' | 'visits' | 'issues' | 'files' | 'history';
 export type DeliveryFocus = { issueId: string | null; appointmentId: string | null; sourceLineId: number | null; resultId?: string | null };
@@ -287,7 +298,9 @@ export const calendarFilterCatalogSchema = z.object({
 export type CalendarFilterCatalog = z.infer<typeof calendarFilterCatalogSchema>;
 
 const databaseTime = z.string().refine((value) => Number.isFinite(new Date(value).getTime()), 'Invalid timestamp');
-export const fileSchema = documentSnapshotSchema.extend({ deliveryId: id, size: z.number(), kind: z.enum(['document', 'photo', 'evidence']), appointmentId: id.nullable(), issueId: id.nullable(), status: z.enum(['pending', 'ready', 'failed']), createdAt: databaseTime });
+export const fileSchema = documentSnapshotSchema.extend({ deliveryId: id, size: z.number(), kind: z.enum(['document', 'photo', 'evidence']), appointmentId: id.nullable(), issueId: id.nullable(), status: z.enum(['pending', 'ready', 'failed']), createdAt: databaseTime,
+  removedAt: instant.nullable().optional(), removedBy: z.object({ id, name: z.string() }).nullable().optional(), removalReason: z.string().nullable().optional(), sourceWithdrawn: z.boolean().optional(),
+});
 export const auditSchema = z.object({ id, actorId: id, at: databaseTime, actorName: z.string(), action: z.string(), details: z.unknown() });
 export const appointmentPlanningSchema = z.object({ appointmentId: id, reviewReason: z.enum(['missing_scope', 'source_review', 'source_changed', 'work_changed', 'stock_pending', 'damage_hold']).nullable(), canEdit: z.boolean() });
 export type AppointmentPlanning = z.infer<typeof appointmentPlanningSchema>;

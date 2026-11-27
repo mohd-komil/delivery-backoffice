@@ -9,6 +9,7 @@ import type { VisitDetail } from '@/shared/api/contracts';
 import { formatLocale } from '@/shared/i18n/config';
 import { incompleteReasonMessages, incompleteWorkFieldName, incompleteWorkNoteMaxLength, incompleteWorkReasons, type IncompleteWorkError } from '../model/incomplete-work';
 import { enteredQuantityMilli, quantityFieldName, type quantityFields, type QuantityError } from '../model/quantity';
+import { useReportField } from '../model/report-fields';
 
 export function FinishOperation({ item, field, headingId, hintId, error, clearError }: {
   item: VisitDetail['items'][number]; field: ReturnType<typeof quantityFields>[number];
@@ -16,11 +17,14 @@ export function FinishOperation({ item, field, headingId, hintId, error, clearEr
 }) {
   const t = useTranslations('crew');
   const locale = useLocale();
-  const [quantity, setQuantity] = useState('');
-  const [reason, setReason] = useState('');
-  const [note, setNote] = useState('');
   const { operation, remaining, planned, limit } = field;
   const name = quantityFieldName(item.sourceLineId, operation);
+  const initialQuantity = useReportField(name);
+  const initialReason = useReportField(incompleteWorkFieldName(item.sourceLineId, operation, 'reason'));
+  const initialNote = useReportField(incompleteWorkFieldName(item.sourceLineId, operation, 'note'));
+  const [quantity, setQuantity] = useState(initialQuantity);
+  const [reason, setReason] = useState(initialReason);
+  const [note, setNote] = useState(initialNote);
   const id = `${headingId}-${operation}`;
   const format = new Intl.NumberFormat(formatLocale(locale), { maximumFractionDigits: 3 });
   const amount = (value: number) => format.format(value / 1000);

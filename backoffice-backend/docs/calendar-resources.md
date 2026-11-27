@@ -1,0 +1,26 @@
+# Resource occupancy calendar
+
+`GET /api/calendar/resources` is a read-only Backoffice endpoint. It uses the normal administrator/operator session; a Crew session does not grant access. Responses have `Cache-Control: private, no-store`. It reads the application database and never contacts or writes Odoo.
+
+## Query and paging
+
+Required `from` and `to` are explicit ISO instants. The interval must be positive and no longer than 43 elapsed days, allowing the normal 42-cell Europe/Rome month grid to cross the autumn daylight-saving transition. Optional parameters are `kind=person|vehicle`, `page=1`, `pageSize=10` (maximum 50), `search` (maximum 200 characters), and `busyOnly=true|false`. Search matches names, vehicle plates and current regular crew names. “With bookings” includes historical visits in the requested period; it is not a claim that a resource is physically busy now.
+
+The directory is paginated in PostgreSQL with deterministic name/UUID ordering. `total` and the clamped response `page` refer to that complete filtered directory. Disabled records remain visible with their status, preserving access to historical work. Matching availability-only rows are not removed unless the bookings filter is explicitly selected. Page metadata and events are read inside one repeatable-read, read-only transaction. More than 10,000 events on a page raises a visible conflict asking for a narrower query; results are never silently truncated.
+
+## Sources and meanings
+
+- **Visit:** exact appointment and delivery UUIDs, Picking/customer labels, saved matching assignment team names, scheduled interval and customer confirmation. Person links come from saved appointment assignments, independently of current regular team membership. Active transport snapshots provide vehicle and legacy driver links. Duplicate links for the same resource/appointment merge once. Cancelled visits are excluded.
+- **Standalone occupation:** `occupiesResource` is true only for booked/in-progress work outside a published route. `busyFrom`/`busyUntil` include the actual transport allocation window when this is wider than the appointment, so loading and the standalone return interval remain visible. The visit's `startsAt`/`endsAt` still identify its booked on-site interval.
+- **Route:** one envelope per reserved person/vehicle, independently of whether its stops are already completed or skipped. Route visit events remain visible but do not add another occupation interval. `startsAt` includes the before-trip transfer buffer. Before departure, `endsAt` is the estimated return plus buffer. After departure, without recorded physical return, `endsAt` is null and `occupiesUntilActualReturn` is true: the reservation continues through later calendar days. `returnOverdue` compares the current reservation estimate with the response `asOf`. A recorded actual return makes `endsAt` equal to actual return plus the buffer. After return, the retained published review supplies the historical planned-return label; it does not substitute for actual return. Cancelled routes are excluded. `draftId` navigates to the existing route workflow.
+- **Availability:** only active, non-deleted dated shifts, breaks and absences from Planning references. The projection excludes personal notes, source explanations, actor details and credentials. No shift record means unknown working hours, not unrestricted availability. Vehicle `operationalStatus` comes from the existing catalogue and is separate from timed bookings.
+
+All intervals are half-open: an interval ending exactly at the requested `from` does not overlap. The endpoint changes no scheduling or resource-release rules; publication, departure, return and amendment remain owned by Routes.
+
+## Verification
+
+`test/resource-calendar.test.ts` exercises the normal Nest application and real guards against a dedicated PostgreSQL test database with test-owned schemas. Coverage includes a six-week autumn month, request bounds, Backoffice/Crew authorization separation, private availability projection, immutable visit team identity after a regular roster change, standalone vehicle loading/return occupation, cancelled-visit release, route-child deduplication, overdue open-ended holds, and actual return plus the exact buffer boundary.
+
+Run the backend's existing `npm run typecheck`, `npm run lint`, relevant isolated PostgreSQL tests and `npm run build`. Do not run integration tests against `delivery_backoffice`; the fixture requires the named `delivery_backoffice_test` target and creates/removes only its own schema.
+
+Local verification on 2026-11-25 passed: strict `npm run typecheck`, full typed `npm run lint`, `npm run build`, and 15 tests across `test/resource-calendar.test.ts`, `test/participant-calendar.test.ts`, and `test/planning-calendar.test.ts`. These ran on PostgreSQL 18.6 in the isolated `delivery-query-tests-20261120` container, using the named test database and uniquely owned fixture schemas. The shared application database was not used for test writes. With the same isolated test environment configured, the bounded command is `node --import tsx --test --test-concurrency=1 test/resource-calendar.test.ts test/participant-calendar.test.ts test/planning-calendar.test.ts`.

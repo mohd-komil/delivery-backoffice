@@ -65,7 +65,7 @@ void test('resolving the last issue updates the open drawer and lets the operato
     assert.match(issueCard.textContent ?? '', /resolved.*Site access checked and cleared\./su);
     assert.equal(notesEditor.open, true);
     assert.equal(notesDraft.value, 'Separate unsaved issue note.');
-    assert.match(notesEditor.textContent ?? '', /The record has newer data/u);
+    assert.doesNotMatch(notesEditor.textContent ?? '', /The record has newer data|Use latest data/u);
 
     const completePath = `/deliveries/${deliveryId}/complete`;
     const pendingCompletion = api.defer(completePath, 'POST');
@@ -76,5 +76,61 @@ void test('resolving the last issue updates the open drawer and lets the operato
     committed.progress = 'completed';
     await act(async () => { pendingCompletion.reply(committed); });
     await waitFor(() => completion.textContent?.includes('Delivery completed') === true, 'completed delivery');
+  } finally { await page.close(); }
+});
+
+void test('issue registration keeps selected products and text through refresh until the operator reconciles the draft', async () => {
+  const api = new ApiFixture();
+  const page = await domHarness(api);
+  try {
+    const { DeliveryPanel } = await import('../src/components/delivery-panel');
+    await page.render(createElement(DeliveryPanel, { id: deliveryId, user, initialTab: 'issues', onClose: () => undefined, onChanged: () => undefined }));
+    const document = page.dom.window.document;
+    await waitFor(() => document.querySelector('input[name="itemIds"]') !== null, 'issue product choice');
+    const product = document.querySelector('input[name="itemIds"]');
+    assert.ok(product instanceof page.dom.window.HTMLInputElement);
+    const form = product.closest('form');
+    const description = form?.querySelector('textarea[name="description"]');
+    assert.ok(form && description instanceof HTMLTextAreaElement);
+    await act(async () => { product.click(); });
+    await editInput(description, 'Check the tabletop finish.');
+
+    const detailPath = `/deliveries/${deliveryId}`;
+    const unrelatedRefresh = api.defer(detailPath);
+    await click(button(document, '↻ Refresh'));
+    const unrelated = detailFixture(2, 'Updated customer display name');
+    await act(async () => { unrelatedRefresh.reply(unrelated); });
+    await waitFor(() => document.querySelector('.panel-meta .mono')?.textContent === 'v2', 'unrelated revision');
+    assert.doesNotMatch(form.textContent ?? '', /Use latest data/u);
+    assert.equal(product.checked, true);
+    assert.equal(description.value, 'Check the tabletop finish.');
+
+    const nextRefresh = api.defer(detailPath);
+    await click(button(document, '↻ Refresh'));
+    const changed = detailFixture(3);
+    changed.delivery.source.items = [];
+    changed.lineServices = [];
+    await act(async () => { nextRefresh.reply(changed); });
+    await waitFor(() => form.textContent?.includes('Use latest data') === true, 'removed source line');
+    const unavailable = form.querySelector('input[type="checkbox"]');
+    assert.ok(unavailable instanceof page.dom.window.HTMLInputElement && unavailable.checked);
+    await click(button(form, 'Use latest data'));
+    assert.equal(description.value, 'Check the tabletop finish.');
+    assert.equal(unavailable.checked, true);
+    assert.equal(button(form, 'Create issue').disabled, true);
+
+    await act(async () => { unavailable.click(); });
+    const issuePath = `${detailPath}/issues`;
+    const pending = api.defer(issuePath, 'POST');
+    await click(button(form, 'Create issue'));
+    assert.deepEqual(api.calls.find(({ pathname, method }) => pathname === issuePath && method === 'POST')?.body, {
+      version: 3, type: 'damage', description: 'Check the tabletop finish.', notes: null, itemIds: [],
+    });
+    changed.delivery.version = 4;
+    await act(async () => { pending.reply(changed); });
+    await waitFor(() => form.querySelector('textarea[name="description"]') !== description, 'registration draft cleared after save');
+    const nextDescription = form.querySelector('textarea[name="description"]');
+    assert.ok(nextDescription instanceof HTMLTextAreaElement);
+    assert.equal(nextDescription.value, '');
   } finally { await page.close(); }
 });

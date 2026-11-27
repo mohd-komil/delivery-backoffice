@@ -67,7 +67,7 @@ export function signatureRefusalStatus(appointment: Pick<Appointment, 'results' 
 type LineWorkScope = Pick<Delivery, 'source' | 'servicePlan' | 'workHolds' | 'priorWorkRevisions' | 'sourceImport'> & {
   completedAt?: Delivery['completedAt'];
   sourceReview?: boolean;
-  appointments: readonly { id?: string; status?: Appointment['status']; workScope?: Appointment['workScope']; results: readonly ResultQuantities[];
+  appointments: readonly { id?: string; status?: Appointment['status']; workScope?: Appointment['workScope']; lineWorkReviewRequired?: true; results: readonly ResultQuantities[];
     signatureRefusalReview?: Appointment['signatureRefusalReview'] }[];
 };
 type WorkAmounts = { deliveredMilli: number; installedMilli: number; collectedMilli: number };
@@ -148,6 +148,8 @@ function lineWork(delivery: LineWorkScope) {
   const overrides = new Map(delivery.servicePlan?.overrides.map((entry) => [entry.sourceLineId, entry]));
   const requiredQuantities = new Map(delivery.servicePlan?.requiredQuantities?.map((entry) => [entry.sourceLineId, entry.quantities]));
   const prior = latestPriorWork(delivery);
+  const servicePlanInUse = delivery.appointments.some((appointment) => appointment.status === 'in_progress'
+    || (appointment.status === 'booked' && !appointment.workScope));
   return delivery.source.items.map((item) => {
     const override = overrides.get(item.sourceLineId);
     const service = override?.service ?? (delivery.servicePlan ? delivery.servicePlan.defaultService : sourceService(delivery));
@@ -155,9 +157,11 @@ function lineWork(delivery: LineWorkScope) {
       : delivery.servicePlan ? delivery.servicePlan.defaultOrigin ?? 'unknown' as const : 'source' as const;
     const quantities = requiredQuantities.get(item.sourceLineId);
     const defaultWork = requiredWork(service, quantityToMilli(item.quantity));
+    const recordedWork = hasWorkAmounts(prior.get(item.sourceLineId) ?? emptyWork) || hasWorkAmounts(recorded.get(item.sourceLineId) ?? emptyWork);
     return {
       item, service, serviceOrigin, inherited: override === undefined, customized: quantities !== undefined, defaultWork,
-      locked: hasWorkAmounts(prior.get(item.sourceLineId) ?? emptyWork) || hasWorkAmounts(recorded.get(item.sourceLineId) ?? emptyWork) || delivery.appointments.some((appointment) =>
+      serviceLocked: service !== null && (recordedWork || servicePlanInUse),
+      locked: recordedWork || delivery.appointments.some((appointment) =>
         activeWork(appointment) && appointment.workScope?.lines.some((line) => line.sourceLineId === item.sourceLineId)),
       actual: totals.get(item.sourceLineId) ?? emptyWork,
       expected: quantities === undefined ? defaultWork : workAmountsFromOperations(quantities),
@@ -245,8 +249,8 @@ export function lineServiceStatuses(delivery: LineWorkScope, excludeAppointmentI
   }
   const legacy = active.some((appointment) => !appointment.workScope);
   const fingerprint = workSourceFingerprint(delivery);
-  const stale = active.some((appointment) => appointment.workScope && appointment.workScope.sourceFingerprint !== fingerprint);
-  return lineWork(delivery).map(({ item, service, serviceOrigin, inherited, locked, customized, actual, expected }) => {
+  const stale = active.some((appointment) => appointment.lineWorkReviewRequired || (appointment.workScope && appointment.workScope.sourceFingerprint !== fingerprint));
+  return lineWork(delivery).map(({ item, service, serviceOrigin, inherited, locked, serviceLocked, customized, actual, expected }) => {
     const booked = reserved.get(item.sourceLineId) ?? emptyWork;
     const remainingDeliveryMilli = Math.max(0, expected.deliveredMilli - actual.deliveredMilli);
     const remainingInstallationMilli = Math.max(0, expected.installedMilli - actual.installedMilli);
@@ -257,6 +261,7 @@ export function lineServiceStatuses(delivery: LineWorkScope, excludeAppointmentI
       : held ? 'damage_hold' as const : legacy ? 'legacy_scope_review' as const : stale ? 'scope_outdated' as const : overReserved ? 'over_reserved' as const : null;
     return {
       sourceLineId: item.sourceLineId, service, serviceOrigin, inherited, locked, ...actual,
+      canEditService: delivery.completedAt == null && !serviceLocked && !customized,
       requiredQuantitiesCustomized: customized,
       canEditRequiredQuantities: delivery.completedAt == null && !legacy && service !== null && item.quantity > 0,
       remainingDeliveryMilli, remainingInstallationMilli, remainingCollectionMilli,
@@ -428,7 +433,7 @@ export function changeServicePlan(delivery: Delivery, change: { defaultService: 
   } else {
     const line = lines.find(({ item }) => item.sourceLineId === change.sourceLineId);
     if (!line) throw new DomainError('UNKNOWN_SOURCE_LINE', 'Product line not found', 404);
-    if (line.locked && line.service !== null) throw new DomainError('LINE_WORK_RECORDED', 'This product already has recorded or planned work');
+    if (line.serviceLocked) throw new DomainError('LINE_WORK_RECORDED', 'This service is protected by recorded work, a started visit or a legacy visit that needs review');
     if (line.customized && (change.service ?? defaultService) !== line.service) {
       throw new DomainError('RESET_REQUIRED_WORK_FIRST', 'Restore full quantities before changing the service for this product');
     }
@@ -463,10 +468,15 @@ export function changeRequiredWork(delivery: Delivery, change: RequiredWorkInput
   if (status.service === 'delivery_installation' && required.installedMilli > required.deliveredMilli) {
     throw new DomainError('INSTALLATION_REQUIRES_DELIVERY', 'Required installation cannot exceed required delivery', 400);
   }
-  if (required.deliveredMilli < status.deliveredMilli + status.reservedDeliveryMilli
+  if (required.deliveredMilli < status.deliveredMilli || required.installedMilli < status.installedMilli || required.collectedMilli < status.collectedMilli) {
+    throw new DomainError('REQUIRED_WORK_BELOW_COMMITTED', 'Required quantities must cover completed work');
+  }
+  const belowReserved = required.deliveredMilli < status.deliveredMilli + status.reservedDeliveryMilli
       || required.installedMilli < status.installedMilli + status.reservedInstallationMilli
-      || required.collectedMilli < status.collectedMilli + status.reservedCollectionMilli) {
-    throw new DomainError('REQUIRED_WORK_BELOW_COMMITTED', 'Required quantities must cover completed and booked work. Adjust affected visits first.');
+      || required.collectedMilli < status.collectedMilli + status.reservedCollectionMilli;
+  if (belowReserved && delivery.appointments.some((visit) => visit.status === 'in_progress'
+    && visit.workScope?.lines.some(({ sourceLineId }) => sourceLineId === input.sourceLineId))) {
+    throw new DomainError('REQUIRED_WORK_BELOW_COMMITTED', 'Required quantities must cover this product’s work while a visit is in progress');
   }
   const plan = delivery.servicePlan ?? { defaultService: sourceService(delivery), defaultOrigin: 'source' as const, overrides: [] };
   const entries = (plan.requiredQuantities ?? []).filter(({ sourceLineId }) => sourceLineId !== input.sourceLineId);
@@ -515,6 +525,7 @@ export function appointmentScopeReviewReason(delivery: LineWorkScope, appointmen
   if (appointment.status !== 'in_progress' && sourcePlanningBlocked(delivery)) return 'source_review';
   if (priorWorkReviewReasons(delivery).length > 0) return 'source_review';
   if (scope.sourceFingerprint !== workSourceFingerprint(delivery)) return 'source_changed';
+  if (appointment.lineWorkReviewRequired) return 'work_changed';
   const statuses = new Map(lineServiceStatuses(delivery, appointment.id).map((line) => [line.sourceLineId, line]));
   for (const line of scope.lines) {
     const status = statuses.get(line.sourceLineId);
@@ -673,16 +684,21 @@ export function instantiateTask(template: TaskTemplate, taskId: string = randomU
 }
 
 export function confirmCustomerVisit(delivery: Delivery, appointmentId: string, actor: OperatorActor, confirmedAt: string): Delivery {
+  return applyCustomerConfirmation(delivery, appointmentId, CustomerConfirmationSchema.parse({
+    confirmedAt, confirmedBy: { id: actor.id, name: actor.name },
+  }));
+}
+
+/** Manual dispatch confirmation and explicit customer consent share the same visit rules. */
+export function applyCustomerConfirmation(delivery: Delivery, appointmentId: string, input: unknown): Delivery {
   assertOpen(delivery);
   const appointment = requireVisit(delivery, appointmentId);
   if (appointment.status !== 'booked') throw new DomainError('VISIT_NOT_BOOKED', 'Only a booked visit can be confirmed');
+  if (appointment.lineWorkReviewRequired) throw new DomainError('VISIT_WORK_SCOPE_REVIEW_REQUIRED', 'Review the updated visit work before confirming it with the customer');
   if (appointment.assignments.length === 0) throw new DomainError('VISIT_UNASSIGNED', 'Assign a crew before recording customer confirmation');
   if (appointment.customerConfirmation) throw new DomainError('CUSTOMER_CONFIRMATION_EXISTS', 'Customer confirmation is already recorded for this visit');
 
-  const confirmation = CustomerConfirmationSchema.parse({
-    confirmedAt,
-    confirmedBy: { id: actor.id, name: actor.name },
-  });
+  const confirmation = CustomerConfirmationSchema.parse(input);
   const next = structuredClone(delivery);
   requireVisit(next, appointmentId).customerConfirmation = confirmation;
   return next;

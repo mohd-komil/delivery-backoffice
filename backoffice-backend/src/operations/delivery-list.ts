@@ -31,13 +31,15 @@ function validateGeographyFilterPairs(query: DeliveryFilterQuery, context: z.Ref
 
 export const DeliveryListQuerySchema = DeliveryFilterQuerySchema.extend({
   ...deliveryActivityQueryShape,
-  page: z.coerce.number().int().min(1).max(500).default(1),
+  page: z.coerce.number().int().min(1).max(Math.floor(Number.MAX_SAFE_INTEGER / 10)).default(1),
 }).superRefine((query, context) => {
   validateGeographyFilterPairs(query, context);
   validateDeliveryActivityQuery(query, context);
 });
 export const DeliveryMapQuerySchema = DeliveryFilterQuerySchema.extend({
   view: z.literal('inbox').default('inbox'),
+  missingSearch: z.string().trim().max(100).optional(),
+  missingPage: z.coerce.number().int().min(1).max(Math.floor(Number.MAX_SAFE_INTEGER / 10)).default(1),
 }).superRefine(validateGeographyFilterPairs);
 export type DeliveryListQuery = z.infer<typeof DeliveryListQuerySchema>;
 

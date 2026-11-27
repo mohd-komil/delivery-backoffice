@@ -3,7 +3,7 @@ import test from 'node:test';
 import { act, createElement } from 'react';
 import { z } from 'zod';
 import { workLineSchema, appointmentSchema, calendarSchema, crewSchema, importSchema, templateSchema, userSchema } from '../src/lib/contracts';
-import { ApiFixture, button, click, deliveryId, detailFixture, domHarness, editInput, hasToast, listFixture, settle, user, waitFor } from './refresh-fixtures';
+import { ApiFixture, button, click, deliveryId, detailFixture, dialogWithTitle, domHarness, editInput, hasToast, listFixture, openVisitBooking, settle, user, waitFor } from './refresh-fixtures';
 
 void test('dashboard refresh retains its table during pending/failure and the newest view response wins', { concurrency: false }, async () => {
   const api = new ApiFixture();
@@ -48,6 +48,35 @@ void test('dashboard refresh retains its table during pending/failure and the ne
   } finally { await page.close(); }
 });
 
+void test('delivery header replaces loading labels even when a browser translator has replaced their text nodes', async () => {
+  const api = new ApiFixture();
+  const pending = api.defer(`/deliveries/${deliveryId}`);
+  const page = await domHarness(api);
+  try {
+    const { DeliveryPanel } = await import('../src/components/delivery-panel');
+    await page.render(createElement(DeliveryPanel, { id: deliveryId, user, onClose: () => undefined, onChanged: () => undefined }));
+    const panel = page.dom.window.document.querySelector('.delivery-panel');
+    assert.ok(panel);
+    const title = panel.querySelector('header h2');
+    const orders = panel.querySelector('.panel-identity .muted');
+    assert.equal(title?.textContent, 'Loading delivery');
+    assert.equal(orders?.textContent, 'Source picking');
+    for (const label of [title?.querySelector('span') ?? title, orders]) {
+      const text = label?.firstChild;
+      assert.ok(text instanceof page.dom.window.Text);
+      const translated = page.dom.window.document.createElement('font');
+      translated.textContent = text.textContent;
+      text.replaceWith(translated);
+    }
+
+    await act(async () => { pending.reply(api.detail); });
+    await waitFor(() => title?.textContent === 'DEMO/OUT/REFRESH', 'loaded Picking title');
+    assert.equal(panel.querySelector('header h2'), title, 'The dialog name and focus target stay mounted');
+    assert.equal(panel.querySelector('.panel-identity .muted')?.textContent, 'DEMO/SO/REFRESH');
+    assert.equal(panel.getAttribute('translate'), 'no', 'The portaled drawer has its own translation boundary');
+  } finally { await page.close(); }
+});
+
 void test('delivery refresh preserves DOM, draft text, scroll, selected tab and expanded sections across revisions', { concurrency: false }, async () => {
   const api = new ApiFixture();
   const page = await domHarness(api);
@@ -64,7 +93,7 @@ void test('delivery refresh preserves DOM, draft text, scroll, selected tab and 
     assert.ok(notes instanceof page.dom.window.HTMLTextAreaElement);
     const form = notes.closest('form');
     assert.ok(form);
-    await act(async () => { notes.value = 'Unsaved operator draft'; notes.dispatchEvent(new page.dom.window.Event('input', { bubbles: true })); });
+    await editInput(notes, 'Unsaved operator draft');
     body.scrollTop = 410;
     const sameRevision = api.defer(`/deliveries/${deliveryId}`);
     await click(button(panel, '↻ Refresh'));
@@ -72,16 +101,18 @@ void test('delivery refresh preserves DOM, draft text, scroll, selected tab and 
     assert.equal(document.querySelector('textarea[name="notes"]'), notes);
     assert.equal(notes.value, 'Unsaved operator draft');
     assert.equal(body.scrollTop, 410);
-    await act(async () => { sameRevision.reply(detailFixture(1, 'DEMO refreshed customer')); });
-    await waitFor(() => panel.textContent?.includes('DEMO refreshed customer') === true, 'same-revision refresh');
+    await act(async () => { sameRevision.reply(detailFixture(2, 'DEMO refreshed customer')); });
+    await waitFor(() => panel.textContent?.includes('DEMO refreshed customer') === true, 'refresh with an unrelated update');
     assert.equal(document.querySelector('textarea[name="notes"]'), notes);
     assert.equal(notes.value, 'Unsaved operator draft');
     assert.equal(body.scrollTop, 410);
+    assert.doesNotMatch(form.textContent ?? '', /Use latest data/);
 
     const newRevision = api.defer(`/deliveries/${deliveryId}`);
     await click(button(panel, '↻ Refresh'));
-    const changed = detailFixture(2, 'DEMO newer customer');
+    const changed = detailFixture(3, 'DEMO newer customer');
     changed.delivery.instructions.notes = 'Newer saved instructions';
+    changed.delivery.instructions.parking = 'Use the loading bay';
     await act(async () => { newRevision.reply(changed); });
     await waitFor(() => panel.textContent?.includes('DEMO newer customer') === true, 'new server revision');
     assert.equal(document.querySelector('.panel-body'), body);
@@ -96,8 +127,19 @@ void test('delivery refresh preserves DOM, draft text, scroll, selected tab and 
     assert.match(form.textContent ?? '', /record changed while this form was open/);
     await click(button(form, 'Use latest data'));
     const latestNotes = document.querySelector('textarea[name="notes"]');
-    assert.ok(latestNotes instanceof page.dom.window.HTMLTextAreaElement);
-    assert.equal(latestNotes.value, 'Newer saved instructions');
+    assert.equal(latestNotes, notes);
+    assert.equal(notes.value, 'Unsaved operator draft');
+    assert.equal(form.querySelector('input[name="parking"]')?.getAttribute('value'), 'Use the loading bay');
+    assert.doesNotMatch(form.textContent ?? '', /Use latest data/);
+    const save = api.defer(`/deliveries/${deliveryId}/instructions`, 'PATCH');
+    await act(async () => { form.dispatchEvent(new page.dom.window.Event('submit', { bubbles: true, cancelable: true })); });
+    assert.equal(save.called, true);
+    const call = api.calls.find((entry) => entry.pathname.endsWith('/instructions') && entry.method === 'PATCH');
+    assert.deepEqual(z.object({ version: z.number(), notes: z.string(), parking: z.string() }).parse(call?.body), { version: 3, notes: 'Unsaved operator draft', parking: 'Use the loading bay' });
+    changed.delivery.version = 4;
+    changed.delivery.instructions.notes = 'Unsaved operator draft';
+    await act(async () => { save.reply(changed); });
+    await waitFor(() => hasToast(document, 'Saved'), 'rebased instructions saved');
 
     await click(button(panel, 'Issues & returns'));
     const registration = Array.from(panel.querySelectorAll('details')).find((entry) => entry.querySelector('summary')?.textContent === 'Register an issue as operator');
@@ -111,8 +153,8 @@ void test('delivery refresh preserves DOM, draft text, scroll, selected tab and 
     await click(button(panel, '↻ Refresh'));
     assert.equal(registration.open, true);
     assert.equal(description.isConnected, true);
-    await act(async () => { issueRefresh.reply(detailFixture(3)); });
-    await waitFor(() => panel.querySelector('.panel-meta')?.textContent?.includes('v3') === true, 'issue-tab refresh');
+    await act(async () => { issueRefresh.reply(detailFixture(5)); });
+    await waitFor(() => panel.querySelector('.panel-meta')?.textContent?.includes('v5') === true, 'issue-tab refresh');
     assert.equal(registration.isConnected, true);
     assert.equal(registration.open, true);
     assert.equal(description.value, 'Unsaved issue description');
@@ -146,7 +188,7 @@ void test('a late refresh cannot overwrite a committed delivery mutation or rese
     assert.ok(notes instanceof page.dom.window.HTMLTextAreaElement);
     const form = notes.closest('form');
     assert.ok(form);
-    await act(async () => { notes.value = 'Mutation draft'; notes.dispatchEvent(new page.dom.window.Event('input', { bubbles: true })); });
+    await editInput(notes, 'Mutation draft');
     const mutation = api.defer(`/deliveries/${deliveryId}/instructions`, 'PATCH');
     await act(async () => { form.dispatchEvent(new page.dom.window.Event('submit', { bubbles: true, cancelable: true })); });
     assert.equal(mutation.called, true);
@@ -310,6 +352,79 @@ void test('source-sync refresh retains expanded diagnostics and loaded rows duri
   } finally { await page.close(); }
 });
 
+void test('source-sync polls import progress and updates an expanded row in place', { concurrency: false }, async (context) => {
+  const api = new ApiFixture();
+  const running = importSchema.parse({
+    id: '50000000-0000-4000-8000-000000000032', status: 'running', startedAt: '2026-11-03T08:00:00Z',
+    finishedAt: null, processed: 107, error: null, details: ['Initial import trace'],
+  });
+  api.imports = [running];
+  const page = await domHarness(api);
+  try {
+    const { Backoffice } = await import('../src/components/backoffice');
+    await page.render(createElement(Backoffice));
+    const { window } = page.dom;
+    const { document } = window;
+    await waitFor(() => document.querySelector('.delivery-table') !== null, 'workspace');
+    const nav = document.querySelector('nav[aria-label="Backoffice sections"]');
+    assert.ok(nav);
+    const sourceSync = Array.from(nav.querySelectorAll('button')).find((entry) => entry.textContent?.includes('Source sync'));
+    assert.ok(sourceSync);
+
+    // Control only the page's polling timers so UI and React timers keep their normal lifecycle.
+    const schedule = window.setTimeout.bind(window);
+    const cancel = window.clearTimeout.bind(window);
+    const timers = new Map<number, { delay: number; callback: () => void }>();
+    let nextTimerId = -1;
+    context.mock.method(window, 'setTimeout', (callback: () => void, delay?: number, ...args: unknown[]) => {
+      if (delay !== 2_000 && delay !== 10_000) return schedule(callback, delay, ...args);
+      const id = nextTimerId--;
+      timers.set(id, { delay, callback });
+      return id;
+    });
+    context.mock.method(window, 'clearTimeout', (id?: number) => {
+      if (id === undefined || !timers.delete(id)) cancel(id);
+    });
+    async function firePoll(delay: number) {
+      const [next] = timers;
+      assert.ok(next);
+      assert.equal(timers.size, 1);
+      const [id, timer] = next;
+      assert.equal(timer.delay, delay);
+      timers.delete(id);
+      await act(async () => { timer.callback(); });
+    }
+
+    await click(sourceSync);
+    const diagnostics = document.querySelector('details');
+    const row = diagnostics?.closest('tr');
+    assert.ok(diagnostics);
+    assert.ok(row);
+    diagnostics.open = true;
+    assert.equal(row.cells[2]?.textContent, 'running');
+    assert.equal(row.cells[3]?.textContent, '107');
+
+    const pending = api.defer('/imports');
+    await firePoll(2_000);
+    assert.equal(pending.called, true);
+    assert.equal(timers.size, 0, 'The next poll waits for the current request');
+    assert.equal(diagnostics.open, true);
+    assert.equal(row.cells[3]?.textContent, '107');
+
+    await act(async () => { pending.reply([{ ...running, processed: 315, details: ['Import still running'] }]); });
+    assert.equal(row.cells[3]?.textContent, '315');
+    assert.match(diagnostics.textContent ?? '', /Import still running/);
+    api.imports = [{ ...running, status: 'succeeded', finishedAt: '2026-11-03T08:00:15Z', processed: 784, details: ['Import finished'] }];
+    await firePoll(2_000);
+    assert.equal(row.cells[2]?.textContent, 'succeeded');
+    assert.equal(row.cells[3]?.textContent, '784');
+    assert.equal(document.querySelector('details'), diagnostics);
+    assert.equal(diagnostics.open, true);
+    assert.match(diagnostics.textContent ?? '', /Import finished/);
+    assert.deepEqual(Array.from(timers.values(), (timer) => timer.delay), [10_000]);
+  } finally { await page.close(); }
+});
+
 void test('source sync reports the import outcome even when the command returns HTTP success', { concurrency: false }, async () => {
   const api = new ApiFixture();
   const page = await domHarness(api);
@@ -335,32 +450,33 @@ void test('source sync reports the import outcome even when the command returns 
   } finally { await page.close(); }
 });
 
-void test('uncertain booking retries retain their receipt but an explicitly reset fresh draft gets a new receipt and version', { concurrency: false }, async () => {
+void test('uncertain booking retries retain their receipt and latest data keeps the booked-time draft', { concurrency: false }, async () => {
   const api = new ApiFixture();
   const page = await domHarness(api);
   const bookingBody = z.object({ version: z.number().int().positive(), requestId: z.uuid(), startsAt: z.iso.datetime({ offset: true }),
     endsAt: z.iso.datetime({ offset: true }), returnRequestId: z.uuid().optional(), workLines: z.array(workLineSchema).min(1) }).strict();
   try {
     const { DeliveryPanel } = await import('../src/components/delivery-panel');
-    await page.render(createElement(DeliveryPanel, { id: deliveryId, user, onClose: () => undefined, onChanged: () => undefined }));
+    const render = (refreshKey: number) => page.render(createElement(DeliveryPanel, { id: deliveryId, user, refreshKey, onClose: () => undefined, onChanged: () => undefined }));
+    await render(0);
     const document = page.dom.window.document;
     await waitFor(() => document.querySelector('textarea[name="notes"]') !== null, 'loaded delivery');
     const panel = document.querySelector('.delivery-panel');
     assert.ok(panel);
     await click(button(panel, 'Visits & tasks'));
-    const start = panel.querySelector('input[data-booking-field="startsAt"]');
+    const bookingForm = await openVisitBooking(document);
+    const bookingDialog = dialogWithTitle(document, 'Book a new appointment');
+    const start = bookingForm.querySelector('input[data-booking-field="startsAt"]');
     assert.ok(start instanceof page.dom.window.HTMLInputElement);
-    const bookingForm = start.closest('form');
-    assert.ok(bookingForm);
     async function fillAndSubmit(day: string) {
-      const startsAt = bookingForm?.querySelector('input[data-booking-field="startsAt"]');
-      const endsAt = bookingForm?.querySelector('input[data-booking-field="endsAt"]');
+      const startsAt = bookingForm.querySelector('input[data-booking-field="startsAt"]');
+      const endsAt = bookingForm.querySelector('input[data-booking-field="endsAt"]');
       assert.ok(startsAt instanceof page.dom.window.HTMLInputElement);
       assert.ok(endsAt instanceof page.dom.window.HTMLInputElement);
       await editInput(startsAt, `${day}T09:00`);
       await editInput(endsAt, `${day}T10:00`);
       await act(async () => {
-        bookingForm?.dispatchEvent(new page.dom.window.Event('submit', { bubbles: true, cancelable: true }));
+        bookingForm.dispatchEvent(new page.dom.window.Event('submit', { bubbles: true, cancelable: true }));
       });
     }
     const firstResponse = api.defer(`/deliveries/${deliveryId}/appointments`, 'POST');
@@ -385,17 +501,18 @@ void test('uncertain booking retries retain their receipt but an explicitly rese
     const earlierBooking = appointmentSchema.parse({ id: '50000000-0000-4000-8000-000000000040', startsAt: first.startsAt, endsAt: first.endsAt,
       status: 'booked', cancellationReason: null, returnRequestId: null, assignments: [], results: [] });
     refreshed.delivery.appointments = [earlierBooking];
+    refreshed.lineServices = refreshed.lineServices?.map((line) => ({ ...line, reservedDeliveryMilli: 250, availableDeliveryMilli: 750 }));
     refreshed.progress = 'planned'; refreshed.views = ['planned']; refreshed.coverage = { assigned: 0, total: 1 };
     const refreshResponse = api.defer(`/deliveries/${deliveryId}`);
-    await click(button(panel, '↻ Refresh'));
+    await render(1);
     await act(async () => { refreshResponse.reply(refreshed); });
     await waitFor(() => bookingForm.textContent?.includes('Use latest data') === true, 'new server revision and preserved old draft');
     assert.equal(start.isConnected, true);
     assert.equal(start.value, '2026-11-05T09:00');
     await click(button(bookingForm, 'Use latest data'));
     const resetStart = bookingForm.querySelector('input[data-booking-field="startsAt"]');
-    assert.ok(resetStart instanceof page.dom.window.HTMLInputElement);
-    assert.equal(resetStart.value, '');
+    assert.equal(resetStart, start);
+    assert.equal(start.value, '2026-11-05T09:00');
     const newResponse = api.defer(`/deliveries/${deliveryId}/appointments`, 'POST');
     await fillAndSubmit('2026-11-06');
     assert.equal(newResponse.called, true);
@@ -406,8 +523,9 @@ void test('uncertain booking retries retain their receipt but an explicitly rese
     assert.notEqual(latest.requestId, first.requestId, 'Explicitly accepting a fresh server version must start a new booking intent');
     assert.equal(latest.startsAt, '2026-11-06T08:00:00.000Z');
     const duringSave = api.defer(`/deliveries/${deliveryId}`);
-    await click(button(panel, '↻ Refresh'));
-    const concurrentRevision = { ...refreshed, delivery: { ...refreshed.delivery, version: 3 } };
+    await render(2);
+    const concurrentRevision = { ...refreshed, delivery: { ...refreshed.delivery, version: 3 },
+      lineServices: refreshed.lineServices?.map((line) => ({ ...line, reservedDeliveryMilli: 500, availableDeliveryMilli: 500 })) };
     await act(async () => { duringSave.reply(concurrentRevision); });
     await waitFor(() => bookingForm.textContent?.includes('Use latest data') === true, 'new revision while booking response is pending');
     const guardedReset = button(bookingForm, 'Use latest data');
@@ -431,6 +549,8 @@ void test('uncertain booking retries retain their receipt but an explicitly rese
     saved.progress = 'planned'; saved.views = ['planned']; saved.coverage = { assigned: 0, total: 2 };
     await act(async () => { finalResponse.reply(saved); });
     await waitFor(() => hasToast(document, 'Saved'), 'new booking confirmation');
+    assert.equal(bookingDialog.isConnected, false, 'Successful booking closes only its dialog');
+    assert.equal(panel.isConnected, true);
   } finally { await page.close(); }
 });
 

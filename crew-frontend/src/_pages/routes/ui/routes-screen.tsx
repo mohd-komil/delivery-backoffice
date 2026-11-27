@@ -45,7 +45,7 @@ export function RoutesScreen() {
     </div>
     {resource.state === 'loading' ? <Loading>{common('loading')}</Loading> : null}
     {resource.state === 'error' ? <ResourceError status={resource.status} retry={refresh} /> : null}
-    {resource.state === 'ready' && resource.refreshError !== null ? <ResourceError status={resource.refreshError} /> : null}
+    {resource.state === 'ready' && resource.refreshError !== null ? <ResourceError status={resource.refreshError} retained /> : null}
     {grouped ? <Tabs.Root defaultValue="active" className="visit-tabs">
       <Tabs.List aria-label={t('myRoutes')} className="grid grid-cols-3 gap-1 rounded-xl border border-border bg-[var(--muted-surface)] p-1">
         {sections.map((section) => <Tabs.Trigger key={section} value={section} className="visit-tab-trigger route-tab-trigger">{t(section)}<span className="count-pill">{grouped[section].length}</span></Tabs.Trigger>)}

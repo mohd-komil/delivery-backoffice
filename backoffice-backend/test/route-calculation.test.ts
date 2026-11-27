@@ -184,3 +184,65 @@ void test('nearby ranking can use straight-line distance without treating it as 
   assert.equal(distanceKm(origin, origin), 0);
   assert.ok(Math.abs(distanceKm(origin, { latitude: 0, longitude: 1 }) - 111.195) < 0.001);
 });
+
+void test('waiting at two customer windows carries through later stops and the return, with exact end boundaries', () => {
+  const input: RouteTimelineInput = { ...route, stops: [
+    { ...first, windowKind: 'arrival', windowStart: '2026-11-06T08:45:00Z', windowEnd: '2026-11-06T08:46:00Z' },
+    { ...second, windowKind: 'work_end', windowStart: '2026-11-06T10:00:00Z', windowEnd: '2026-11-06T10:35:00Z' },
+  ] };
+  const timeline = calculateRouteTimeline(input);
+  assert.deepEqual(timeline.stops.map(({ eta, workStartAt, workEndAt, waitMinutes, late }) => ({ eta, workStartAt, workEndAt, waitMinutes, late })), [
+    { eta: '2026-11-06T08:30:00.000Z', workStartAt: '2026-11-06T08:45:00.000Z', workEndAt: '2026-11-06T09:25:00.000Z', waitMinutes: 15, late: false },
+    { eta: '2026-11-06T09:45:00.000Z', workStartAt: '2026-11-06T10:00:00.000Z', workEndAt: '2026-11-06T10:35:00.000Z', waitMinutes: 15, late: false },
+  ]);
+  assert.equal(timeline.waitingMinutes, 30);
+  assert.equal(timeline.returnDepartAt, '2026-11-06T10:35:00.000Z');
+  assert.equal(timeline.returnAt, '2026-11-06T11:00:00.000Z');
+  assert.equal(timeline.totalMinutes, 180);
+
+  const late = calculateRouteTimeline({ ...input, stops: input.stops.map((stop, index) => index === 1
+    ? { ...stop, windowEnd: '2026-11-06T10:34:59.999Z' } : stop) });
+  assert.equal(late.stops[1]?.late, true);
+  const arrival = calculateRouteTimeline({ ...input, stops: input.stops.map((stop, index) => index === 1
+    ? { ...stop, windowKind: 'arrival', windowEnd: '2026-11-06T10:00:01Z' } : stop) });
+  assert.equal(arrival.stops[1]?.late, false, 'An arrival window does not require finishing all work before its end');
+});
+
+void test('a different return base uses the final directed leg for the selected stop order', () => {
+  const returnBase = 'return-depot';
+  const input: RouteTimelineInput = { ...route, endPointId: returnBase, travelEstimates: [
+    ...route.travelEstimates,
+    demoEstimate(second.pointId, returnBase, 12), demoEstimate(returnBase, second.pointId, 1),
+    demoEstimate(first.pointId, returnBase, 33), demoEstimate(returnBase, first.pointId, 2),
+  ] };
+  const original = calculateRouteTimeline(input);
+  assert.equal(original.startPointId, depot);
+  assert.equal(original.endPointId, returnBase);
+  assert.equal(original.returnAt, '2026-11-06T10:17:00.000Z');
+  assert.equal(original.returnTravelMinutes, 12);
+  assert.equal(original.travelMinutes, 62);
+  assert.equal(original.totalMinutes, 137);
+  const reordered = calculateRouteTimeline({ ...input, stops: [second, first] });
+  assert.deepEqual(reordered.stops.map(({ deliveryId }) => deliveryId), [second.deliveryId, first.deliveryId]);
+  assert.equal(reordered.returnTravelMinutes, 33);
+  assert.equal(reordered.returnAt, '2026-11-06T10:48:00.000Z');
+  assert.equal(reordered.totalMinutes, 168);
+});
+
+void test('manual and missing return legs retain their meaning without changing completed stop times', () => {
+  const manual = calculateRouteTimeline({ ...route, travelEstimates: [
+    ...route.travelEstimates, { fromPointId: second.pointId, toPointId: depot, minutes: 4, source: 'manual' },
+  ] });
+  assert.equal(manual.stops[1]?.workEndAt, '2026-11-06T10:05:00.000Z');
+  assert.equal(manual.returnTravelSource, 'manual');
+  assert.equal(manual.returnTravelMinutes, 4);
+  assert.equal(manual.returnAt, '2026-11-06T10:09:00.000Z');
+  assert.equal(manual.totalMinutes, 129);
+  const missing = calculateRouteTimeline({ ...route, travelEstimates: route.travelEstimates.filter(({ fromPointId, toPointId }) =>
+    fromPointId !== second.pointId || toPointId !== depot) });
+  assert.equal(missing.stops[1]?.workEndAt, '2026-11-06T10:05:00.000Z');
+  assert.equal(missing.returnDepartAt, '2026-11-06T10:05:00.000Z');
+  assert.equal(missing.returnTravelMinutes, null);
+  assert.equal(missing.returnAt, null);
+  assert.equal(missing.totalMinutes, null);
+});

@@ -3,14 +3,16 @@ param(
     [Parameter(Mandatory)][string]$ComposeFile,
     [Parameter(Mandatory)][string]$BackupDirectory,
     [int]$ApiPort = 3021,
-    [string]$CredentialsFile = (Join-Path $PSScriptRoot '../.local/demo-accounts.json')
+    [string]$CredentialsFile
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'docker-recovery-context.ps1')
 if ($ProjectName -notmatch '^delivery-restore-[a-z0-9-]+$' -or $ApiPort -lt 3020 -or $ApiPort -gt 65535) {
     throw 'Only a separate delivery-restore project and API port >= 3020 are supported.'
 }
 $composePath = (Resolve-Path -LiteralPath $ComposeFile).Path
+$disabledGoogleSettings = Join-Path (Split-Path -Parent $composePath) 'google-maps-disabled.json'
 $backupPath = (Resolve-Path -LiteralPath $BackupDirectory).Path
 $composeArguments = @('--project-name', $ProjectName, '--file', $composePath)
 $reportPath = Join-Path (Split-Path -Parent $composePath) 'api-verification.json'
@@ -36,7 +38,16 @@ $api = (Invoke-RestoreDocker @('inspect', $apiId) | ConvertFrom-Json)[0]
 foreach ($container in @($db, $api)) {
     if ($container.Config.Labels.'com.docker.compose.project' -cne $ProjectName) { throw 'Container project mismatch.' }
     foreach ($mount in $container.Mounts) {
-        if (($mount.Type -eq 'bind' -and $mount.RW) -or $mount.Destination.StartsWith('/var/lib/postgresql/', [StringComparison]::Ordinal) -or $mount.Destination.StartsWith('/app/.local/', [StringComparison]::Ordinal)) {
+        $disabledGoogleMount = $container.Id -ceq $api.Id -and $mount.Type -ceq 'bind' -and -not $mount.RW -and
+            $mount.Destination -ceq '/app/.local/google-maps.json' -and
+            [string]::Equals((Resolve-RecoveryHostPath $mount.Source), (Resolve-RecoveryHostPath $disabledGoogleSettings), [StringComparison]::OrdinalIgnoreCase)
+        if ($disabledGoogleMount) {
+            $item = Get-Item -LiteralPath $disabledGoogleSettings -Force
+            if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                (Get-Content -LiteralPath $disabledGoogleSettings -Raw) -cne 'null') { throw 'The Google fallback must be an ordinary read-only disabled configuration.' }
+        }
+        if (($mount.Type -eq 'bind' -and $mount.RW) -or $mount.Destination.StartsWith('/var/lib/postgresql/', [StringComparison]::Ordinal) -or
+            ($mount.Destination.StartsWith('/app/.local/', [StringComparison]::Ordinal) -and -not $disabledGoogleMount)) {
             throw 'Restore verification refuses writable binds or nested data mounts.'
         }
         if ($mount.Type -eq 'volume' -and -not $mount.Name.StartsWith($ProjectName + '_', [StringComparison]::Ordinal)) {
@@ -78,9 +89,20 @@ if ($originSetting.Count -ne 1 -or $originSetting[0] -cne 'FRONTEND_ORIGIN=http:
     throw 'Expected the ordinary Backoffice origin in the restored main application.'
 }
 $origin = 'http://127.0.0.1:3000'
+if (@($api.Config.Env | Where-Object { $_ -match '^(VISIT_EMAIL_SETTINGS_FILE|GOOGLE_MAPS_SETTINGS_FILE|ROAD_ROUTING_SETTINGS_FILE|OSRM_SETTINGS_FILE|OSRM_BASE_URL|ODOO_SOURCE_ALLOWED_ENDPOINT)=.+' }).Count -ne 0 -or
+    @($api.Config.Env | Where-Object { $_.StartsWith('GEOAPIFY_SETTINGS_FILE=', [StringComparison]::Ordinal) -and $_ -cne 'GEOAPIFY_SETTINGS_FILE=/run/recovery-disabled/geoapify.json' }).Count -ne 0 -or
+    @($api.Config.Env | Where-Object { $_.StartsWith('ROAD_ROUTING_PROVIDER=', [StringComparison]::Ordinal) -and $_ -cne 'ROAD_ROUTING_PROVIDER=none' }).Count -ne 0) {
+    throw 'Recovery verification refuses an API with external provider configuration.'
+}
+if (@($api.Config.Env | Where-Object { $_ -ceq 'ODOO_SOURCE_MODE=odoo18' }).Count -ne 0) { throw 'Recovery verification must not activate an external Odoo connection.' }
+if (@($api.Config.Env | Where-Object { $_ -ceq 'ROAD_ROUTING_PROVIDER=none' }).Count -ne 1 -or
+    @($api.Config.Env | Where-Object { $_ -ceq 'GEOAPIFY_SETTINGS_FILE=/run/recovery-disabled/geoapify.json' }).Count -ne 1 -or
+    @($api.Mounts | Where-Object { $_.Destination -ceq '/app/.local/google-maps.json' -and $_.Type -ceq 'bind' -and -not $_.RW }).Count -ne 1) {
+    throw 'Use a freshly generated recovery configuration with every external maps provider explicitly disabled.'
+}
 $baseUri = [Uri]::new("http://127.0.0.1:$ApiPort/api/")
 $manifest = Get-Content -LiteralPath (Join-Path $backupPath 'docker-backup-manifest.json') -Raw | ConvertFrom-Json -AsHashtable
-if ($manifest.formatVersion -ne 1 -or $manifest.project -cne 'delivery-backoffice' -or -not $manifest.writersStopped) { throw 'Unexpected backup manifest.' }
+Assert-RecoveryManifest $manifest
 $inventory = @{}
 foreach ($file in $manifest.appData.files) { $inventory[$file.name] = $file }
 
@@ -95,6 +117,13 @@ SELECT json_build_object(
 $raw = Invoke-RestoreDocker (@('compose') + $composeArguments + @('exec', '-T', 'db', 'psql', '-X', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1', '-U', 'backoffice_local_admin', '-d', 'delivery_backoffice', '-c', $sql))
 $expected = ($raw -join "`n") | ConvertFrom-Json -AsHashtable
 if ($expected.deliveries.Count -eq 0 -or $expected.files.Count -eq 0) { throw 'The restored demo must contain deliveries and private attachments.' }
+if (-not $CredentialsFile) {
+    $backendRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+    $CredentialsFile = if ($manifest.project -ceq 'delivery-backoffice') { Join-Path $backendRoot '.local/demo-accounts.json' }
+        else { Join-Path $backendRoot ('.local/odoo-integration/' + $manifest.project + '/demo-accounts.json') }
+}
+$credentialsItem = Get-Item -LiteralPath $CredentialsFile -Force
+if ($credentialsItem.PSIsContainer -or ($credentialsItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Use an ordinary private operator credentials file.' }
 $credentials = Get-Content -LiteralPath $CredentialsFile -Raw | ConvertFrom-Json -AsHashtable
 if ($credentials.operator.email -isnot [string] -or $credentials.operator.password -isnot [string] -or $credentials.operator.password.Length -eq 0) { throw 'Operator credentials are missing.' }
 

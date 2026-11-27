@@ -82,7 +82,7 @@ void test('the visit action respects confirmation and finishing permissions', ()
   const awaiting: VisitDetail = { ...visit, status: 'booked', canFinish: false, confirmationStatus: 'awaiting_customer_confirmation' };
   const pending = render(awaiting);
   assert.match(pending, /<button\b[^>]*\sdisabled=""[^>]*>/);
-  assert.match(pending, /Wait for your dispatcher to record/);
+  assert.match(pending, /Waiting for the customer to confirm the appointment/);
   const available = render({ ...awaiting, canStart: true, confirmationStatus: 'customer_confirmed' });
   assert.match(available, /Start visit/);
   assert.doesNotMatch(available, /<button\b[^>]*\sdisabled=""[^>]*>/);

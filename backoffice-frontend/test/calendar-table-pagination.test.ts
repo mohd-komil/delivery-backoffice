@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { act, createElement } from 'react';
-import { appointmentSchema, type CalendarEntry } from '../src/lib/contracts';
-import { ApiFixture, button, click, domHarness, editInput, waitFor } from './refresh-fixtures';
+import { appointmentSchema, type CalendarEntry, type DeliveryFocus, type DeliveryTab } from '../src/lib/contracts';
+import { ApiFixture, button, click, deliveryId, domHarness, editInput, waitFor } from './refresh-fixtures';
 
 type Page = Awaited<ReturnType<typeof domHarness>>;
 
@@ -30,8 +30,10 @@ function input(page: Page, selector: string) {
   return node;
 }
 
-function nextPage(page: Page) {
-  const node = page.dom.window.document.querySelector('button[aria-label="Next page"]');
+function nextPage(page: Page, caption?: string) {
+  const scope = caption ? Array.from(page.dom.window.document.querySelectorAll('nav')).find((node) => node.getAttribute('aria-label') === `${caption} pagination`) : page.dom.window.document;
+  assert.ok(scope);
+  const node = scope.querySelector('button[aria-label="Next page"]');
   assert.ok(node instanceof page.dom.window.HTMLButtonElement);
   return node;
 }
@@ -43,11 +45,13 @@ function rows(page: Page, selector: string) {
 void test('Calendar paginates its appointments list while retaining all calendar visits and the current page on Refresh', { concurrency: false }, async () => {
   const api = new ApiFixture();
   api.calendar = [...Array.from({ length: 21 }, (_, index) => entry(index + 1)), entry(22, 1, 'cancelled')];
+  const target = api.calendar[10]; assert.ok(target);
+  target.deliveryId = deliveryId;
   const page = await domHarness(api);
   try {
     const { Calendar } = await import('../src/components/calendar');
-    const opened: string[] = [];
-    await page.render(createElement(Calendar, { refreshKey: 0, onOpen: (id) => { opened.push(id); } }));
+    const opened: Array<{ id: string; tab: DeliveryTab | undefined; focus: DeliveryFocus | undefined }> = [];
+    await page.render(createElement(Calendar, { refreshKey: 0, onOpen: (id, tab, focus) => { opened.push({ id, tab, focus }); } }));
     const document = page.dom.window.document;
     await waitFor(() => !button(document, '↻ Refresh').disabled, 'initial calendar load');
     await editInput(input(page, '#calendar-month'), '2026-11');
@@ -61,7 +65,7 @@ void test('Calendar paginates its appointments list while retaining all calendar
     assert.match(monthCell.textContent ?? '', /\+18 more/);
     assert.doesNotMatch(document.querySelector('.section-gap')?.textContent ?? '', /DEMO\/PAGE\/22/);
 
-    await click(nextPage(page));
+    await click(nextPage(page, 'Appointments in this view'));
     const pageTwoRows = rows(page, tableSelector);
     assert.equal(pageTwoRows.length, 10);
     assert.match(pageTwoRows[0]?.textContent ?? '', /DEMO\/PAGE\/11/);
@@ -69,7 +73,9 @@ void test('Calendar paginates its appointments list while retaining all calendar
     const firstButton = pageTwoRows[0]?.querySelector('button');
     assert.ok(firstButton instanceof page.dom.window.HTMLButtonElement);
     await click(firstButton);
-    assert.deepEqual(opened, [identifier(11)]);
+    assert.deepEqual(opened, [{ id: deliveryId, tab: 'visits', focus: { appointmentId: target.appointment.id, issueId: null, sourceLineId: null } }]);
+    assert.equal(firstButton.getAttribute('aria-pressed'), 'true');
+    assert.equal(document.querySelector('[aria-label="Visit preview"]'), null);
 
     const table = document.querySelector(tableSelector);
     const scroll = table?.parentElement;
@@ -85,10 +91,10 @@ void test('Calendar paginates its appointments list while retaining all calendar
     assert.equal(rows(page, tableSelector)[0], pageTwoRows[0]);
     assert.equal(scroll.scrollLeft, 190);
 
-    await click(nextPage(page));
+    await click(nextPage(page, 'Appointments in this view'));
     assert.equal(rows(page, tableSelector).length, 1);
     assert.match(rows(page, tableSelector)[0]?.textContent ?? '', /DEMO\/PAGE\/21/);
-    assert.equal(nextPage(page).disabled, true);
+    assert.equal(nextPage(page, 'Appointments in this view').disabled, true);
     await click(button(document, 'Day'));
     await editInput(input(page, '#calendar-date'), '2026-11-10');
     await waitFor(() => !button(document, '↻ Refresh').disabled, 'day calendar load');

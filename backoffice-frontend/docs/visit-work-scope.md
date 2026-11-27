@@ -38,6 +38,12 @@ Installation may be booked before an earlier delivery takes place. Crew can star
 
 ## Review or change visit work
 
+Francesca can use **Overview → Product lines → Edit line service** for a line booked on an unstarted standalone visit. Changing the service keeps the booked visit and prompts her to review its work and duration. **Edit required quantities** can reduce the line total below an unstarted reservation if the new total covers completed work. The affected visits remain reserved while they await review.
+
+Open **Visits & tasks → Review and confirm work** on each affected visit. The editor starts with the old quantities within the new limits. Select quantities for new operations explicitly, check the visit duration and record a reason. The previous scope and customer confirmation stay in History. After saving the revised work, the customer needs a fresh confirmation. Old confirmation links are no longer valid.
+
+Started work and recorded quantities remain protected. The published route workflow controls changes to visits included in a published route.
+
 For a booked visit, use **Edit visit work**, change the operations or quantities, enter a reason, and confirm. Editing can reuse that visit's own reservation, but cannot take quantities reserved by another visit.
 
 Saving a booked visit's work list clears its customer confirmation. Check the duration, tasks, participant skills, assigned crews, transport and route plan against the changed work before recording customer agreement again. The scope editor does not automatically resize the appointment, replace resources or cancel existing assignments.

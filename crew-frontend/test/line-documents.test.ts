@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createElement } from 'react';
 import test from 'node:test';
-import type { VisitDetail } from '../src/shared/api/contracts';
+import { visitDetailSchema, type VisitDetail } from '../src/shared/api/contracts';
 import { readItemChecks } from '../src/_pages/visit-detail/model/item-check';
 import { DocumentLinks } from '../src/_pages/visit-detail/ui/document-links';
 import { FinishPhotos } from '../src/_pages/visit-detail/ui/finish-photos';
@@ -67,5 +67,21 @@ void test('document links show recorded version/source and preserve explicit leg
     assert.match(html,/Assembly manual.pdf/);assert.match(html,/Francesca/);
     assert.doesNotMatch(html,/MISSING_MESSAGE|undefined/);
     if(locale==='en'){assert.match(html,/Version 2/);assert.match(html,/Version not recorded/);assert.match(html,/Source not recorded/);}
+  }
+});
+
+void test('Odoo document provenance stays readable in every locale without exposing a source CDN key',()=>{
+  const documents=visitDetailSchema.shape.documents.unwrap().parse([{
+    id:randomUUID(),name:'Assembly manual.pdf',mime:'application/pdf',itemId:31,createdAt:'2026-11-20T10:00:00Z',
+    documentPurpose:'instruction',documentVersion:1,documentSource:'odoo_import',supersedesFileId:null,uploadedBy:null,
+    documentProvenance:{sourceInstance:'test-odoo',productId:1,configurationId:17,attachmentId:29,sourceLineId:31,
+      applicability:'product_configuration',name:'Manufacturer manual',key:'/uploads/attachments/product/private.pdf',fingerprint:'a'.repeat(64)},
+  }]);
+  assert.equal(Object.hasOwn(documents[0]?.documentProvenance??{},'key'),false);
+  for(const locale of ['en','it','ru','uz'] as const){
+    const html=renderLocalized(createElement(DocumentLinks,{visitId:randomUUID(),documents}),locale);
+    assert.match(html,/Manufacturer manual/);assert.match(html,/17/);
+    assert.doesNotMatch(html,/uploads\/attachments|MISSING_MESSAGE|undefined/);
+    if(locale==='en')assert.match(html,/Odoo assembly instructions/);
   }
 });

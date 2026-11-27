@@ -8,6 +8,10 @@ Open **Catalog → Planning references** (or `/?section=planning`) with a normal
 
 Lists use the shared table with ten rows per page. Refresh updates data while preserving filters, pagination and open input drafts. Changed record versions require explicit latest-data review before saving. Identical uncertain command retries retain the same request ID.
 
+All three tabs expose **View**, **Edit**, an availability action, and **Delete** on each row. View opens the latest details and immutable History without editable fields. Availability actions are **Archive / Restore entry** for participant entries and **Disable / Enable** for locations and time standards; each requires a reason and a reviewed record version.
+
+Delete first loads the current record and the server's deletion decision. Only unused records can be removed from the catalogue and new selections. The record and its audit History are retained; any later detail read is read-only. Used records explain why deletion is blocked and offer the availability action instead. The confirmation requires a reason, retains it during Refresh and retries an uncertain outcome with the original request ID. A newer version requires explicit review before confirmation. Existing assignments, applied time standards and recorded route versions are preserved.
+
 In **Delivery details → product line → Edit work time → Use a work-time standard**, select the desired version and provide a reason. The catalogue loads only when the first selector opens and is shared by all product lines in that panel. The copied standard version and source appear on the line and in readable delivery History. Later catalogue edits do not rewrite these estimates or historical reports.
 
 Delivery-level work-time adjustments add a reviewed factor and fixed allowances to the selected remaining work. Enter the source and assumptions for the allowances, then explicitly save them. A factor of 100% and zero fixed minutes are neutral starting inputs. Blank numeric fields mean unknown. These inputs can be changed as company norms are agreed.

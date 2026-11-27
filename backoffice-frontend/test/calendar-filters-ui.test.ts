@@ -140,8 +140,11 @@ void test('Calendar preserves filters, drafts and scroll on Refresh/failure and 
     await act(async () => { failed.reply({ message: 'Calendar unavailable in test' }, 503); }); await ready(page); assertRetained();
     await click(button(page.container, 'Retry')); await ready(page); assertRetained();
 
-    const day = page.container.querySelector('button[aria-label="View 2026-11-03 in Day mode"]'); assert.ok(day instanceof HTMLButtonElement);
-    await click(day); await ready(page); assert.equal(button(page.container, 'Day').getAttribute('aria-pressed'), 'true');
+    const day = page.container.querySelector('.calendar-month td[data-date="2026-11-03"] > button'); assert.ok(day instanceof HTMLButtonElement);
+    await click(day); await ready(page);
+    assert.equal(button(page.container, 'Day').getAttribute('aria-pressed'), 'true');
+    assert.equal(picker(page, 'date').value, '2026-11-03');
+    assert.equal(page.container.querySelector('aside[aria-label^="Visits on "]'), null);
     assert.equal(customer(page).value, 'Rossi'); assert.deepEqual(rowNames(page), ['FILTER/OUT/3']); assert.deepEqual(gridNames(page), ['FILTER/OUT/3']);
     await click(button(page.container, 'Week')); await ready(page); assert.equal(select(page, 'Team').value, JSON.stringify(teamB));
     assert.deepEqual(rowNames(page), ['FILTER/OUT/3']); assert.deepEqual(gridNames(page), ['FILTER/OUT/3']);

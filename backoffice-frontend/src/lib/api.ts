@@ -4,6 +4,7 @@ import { defaultLocale, resolveLocale } from '@/i18n/config';
 import { workPlanErrorMessage } from '@/i18n/work-plan';
 import { sourceReviewErrorMessage } from '@/i18n/source-review';
 import * as signatureRefusal from '@/i18n/messages/signature-refusal';
+import * as planningMessages from '@/i18n/messages/planning';
 
 const rawApiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:3001/api';
 const parsedApiUrl = z.url().parse(rawApiUrl);
@@ -74,6 +75,8 @@ export function errorMessage(error: unknown, language: string = defaultLocale): 
   const locale = resolveLocale(language);
   const t = commonTranslations(locale);
   if (!(error instanceof Error)) return t('actionFailed');
+  if (error instanceof ApiError && error.code === 'PLANNING_REFERENCE_IN_USE') return planningMessages[locale].deleteReferenced;
+  if (error instanceof ApiError && error.code === 'PLANNING_REFERENCE_DELETED') return planningMessages[locale].alreadyDeleted;
   if (locale === defaultLocale) return error.message;
   if (error instanceof z.ZodError) return t('invalidInput');
   if (error instanceof TypeError && /fetch|network|load failed/i.test(error.message)) return t('network');

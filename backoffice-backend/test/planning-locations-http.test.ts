@@ -117,10 +117,21 @@ void test('shared planning locations preserve history, normal authorization and 
       await h.confirm(stop.deliveryId, stop.appointmentId);
       const originalRevision = await h.ok(`/routes/${route.id}/revisions/1`);
       const original = await live(route.id); assert.equal(original.capabilities.canDepart, true);
+      assert.deepEqual(original.resources.start.point, { latitude: 37.515, longitude: 15.083 });
+      assert.equal(original.resources.start.pointSource, 'manual');
+      assert.equal(original.resources.start.verification, 'operator_confirmed');
+      assert.deepEqual(original.resources.end, original.resources.start);
       const edited = await change(location.location, { name: 'Revised endpoint', point: { latitude: 37.516, longitude: 15.083 } });
       const stale = await live(route.id);
       assert.equal(stale.capabilities.canDepart, false);
       assert.equal(stale.resources.start.name, 'Frozen endpoint');
+      assert.deepEqual(stale.resources.start.point, original.resources.start.point);
+      const crewState = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie }));
+      assert.deepEqual(crewState.resources, stale.resources);
+      assert.equal(crewState.stops[0]?.pointSource, 'reference');
+      const crewList = z.object({ routes: z.array(RouteOperationsSchema) }).parse(await h.ok('/crew/routes', { cookie: f.cookie }));
+      assert.deepEqual(crewList.routes.find(({ id }) => id === route.id)?.resources.start, original.resources.start);
+      assert.deepEqual(await h.ok(`/routes/${route.id}/revisions/1`), originalRevision, 'Map reads preserve the published revision');
       assert.equal((await h.request(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: f.cookie, body: { version: stale.version, requestId: randomUUID() } })).status, 409);
       const command = { version: stale.version, reason: 'Review the updated start and return point', confirmNotDeparted: true, confirmNotLoaded: true,
         plan: stale.draft, responsibleParticipants: [{ appointmentId: stop.appointmentId, participantId: f.participant.id }] };
@@ -129,6 +140,8 @@ void test('shared planning locations preserve history, normal authorization and 
       const amended = RouteOperationsSchema.parse(await h.ok(`/routes/${route.id}/amend`, { method: 'POST', body: { ...command,
         requestId: randomUUID(), fingerprint: review.fingerprint, acknowledgeEstimates: true } }));
       assert.equal(amended.resources.start.name, 'Revised endpoint');
+      assert.deepEqual(amended.resources.start.point, { latitude: 37.516, longitude: 15.083 });
+      assert.deepEqual(RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie })).resources.start, amended.resources.start);
       await h.confirm(stop.deliveryId, stop.appointmentId);
       let state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: f.cookie,
         body: { version: amended.version, requestId: randomUUID() } }));

@@ -60,6 +60,15 @@ export function useVisitActions(publish: (data: VisitDetail) => void, revalidate
         return true;
       }
 
+      if (result.code === 'OFFLINE_QUEUED' || result.code === 'OFFLINE_PENDING') {
+        toast.info(t(result.code === 'OFFLINE_QUEUED' ? 'offlineQueued' : 'offlinePending'), notification);
+        return false;
+      }
+      if (result.code === 'OFFLINE_STORAGE_FAILED') {
+        toast.error(t('offlineStorageFailed'), notification);
+        return false;
+      }
+
       if (result.status === 401) window.location.replace('/login');
       else toast.error(t(failureMessage(result, action)), notification);
       if ([401, 403, 404, 409].includes(result.status)) await revalidate();

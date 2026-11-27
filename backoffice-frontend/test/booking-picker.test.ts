@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { z } from 'zod';
 import { appointmentSchema, workLineSchema } from '../src/lib/contracts';
-import { ApiFixture, button, click, deliveryId, detailFixture, domHarness, editInput, hasToast, user, waitFor } from './refresh-fixtures';
+import { ApiFixture, button, click, deliveryId, detailFixture, dialogWithTitle, domHarness, editInput, hasToast, openVisitBooking, user, waitFor } from './refresh-fixtures';
 
 const bookingBody = z.object({ version: z.number().int().positive(), requestId: z.uuid(), startsAt: z.iso.datetime({ offset: true }),
   endsAt: z.iso.datetime({ offset: true }), returnRequestId: z.uuid().optional(), workLines: z.array(workLineSchema).min(1) }).strict();
@@ -33,7 +33,7 @@ async function chooseOccurrence(select: HTMLSelectElement, value: string): Promi
   await act(async () => { setter.call(select, value); select.dispatchEvent(new Event('change', { bubbles: true })); });
 }
 
-async function openBooking(api: ApiFixture) {
+async function openDeliveryVisits(api: ApiFixture) {
   const page = await domHarness(api);
   try {
     const { DeliveryPanel } = await import('../src/components/delivery-panel');
@@ -43,15 +43,31 @@ async function openBooking(api: ApiFixture) {
     const panel = document.querySelector('.delivery-panel');
     assert.ok(panel);
     await click(button(panel, 'Visits & tasks'));
-    const form = pickerForm(panel, 'Book appointment');
-    return { page, panel, form };
+    return { page, panel, document };
   } catch (error: unknown) { await page.close(); throw error; }
+}
+
+async function openBooking(api: ApiFixture) {
+  const { page, document } = await openDeliveryVisits(api);
+  try { return { page, form: await openVisitBooking(document) }; }
+  catch (error: unknown) { await page.close(); throw error; }
 }
 
 function pickerForm(scope: ParentNode, submitLabel: string): HTMLFormElement {
   const form = button(scope, submitLabel).closest('form');
   assert.ok(form instanceof HTMLFormElement);
   return form;
+}
+
+async function openReschedule(panel: Element, document: Document): Promise<HTMLFormElement> {
+  const visitActions = panel.querySelector('button[aria-haspopup="menu"]');
+  assert.ok(visitActions instanceof HTMLButtonElement);
+  assert.match(visitActions.textContent ?? '', /^Visit actions/);
+  await act(async () => { visitActions.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })); });
+  const reschedule = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((item) => item.textContent?.trim() === 'Reschedule this visit');
+  assert.ok(reschedule);
+  await act(async () => { reschedule.click(); });
+  return pickerForm(dialogWithTitle(document, 'Reschedule this visit'), 'Save new time');
 }
 
 function savedAppointment(startsAt: string, endsAt: string) {
@@ -159,16 +175,9 @@ void test('rescheduling prefills the stored repeated-hour occurrence and retains
   const appointment = savedAppointment('2026-10-25T01:30:45.123Z', '2026-10-25T02:15:37.456Z');
   api.detail.delivery.appointments = [appointment];
   api.detail.progress = 'planned'; api.detail.views = ['planned']; api.detail.coverage = { assigned: 0, total: 1 };
-  const { page, panel } = await openBooking(api);
+  const { page, panel, document } = await openDeliveryVisits(api);
   try {
-    await click(button(panel, 'Manage assignment, reschedule or cancel ↓'));
-    const scheduling = panel.ownerDocument.querySelector('.visit-scheduling-dialog');
-    assert.ok(scheduling instanceof page.dom.window.HTMLElement);
-    assert.equal(scheduling.getAttribute('role'), 'dialog');
-    const form = pickerForm(scheduling, 'Save new time');
-    const details = form.closest('details');
-    assert.ok(details);
-    await act(async () => { details.open = true; });
+    const form = await openReschedule(panel, document);
     const start = picker(form, 'startsAt');
     const end = picker(form, 'endsAt');
     assert.equal(start.value, '2026-10-25T02:30:45.123');
@@ -193,5 +202,46 @@ void test('rescheduling prefills the stored repeated-hour occurrence and retains
     saved.delivery.appointments = [appointment];
     await act(async () => { response.reply(saved); });
     await waitFor(() => hasToast(form.ownerDocument, 'Saved'), 'confirmed unchanged reschedule');
+  } finally { await page.close(); }
+});
+
+void test('rescheduling skips unrelated delivery changes and uses the latest untouched end time without clearing an edited start', { concurrency: false }, async () => {
+  const api = new ApiFixture();
+  const appointment = savedAppointment('2026-11-26T08:00:00.000Z', '2026-11-26T10:00:00.000Z');
+  api.detail.delivery.appointments = [appointment];
+  const { page, panel, document } = await openDeliveryVisits(api);
+  try {
+    const form = await openReschedule(panel, document);
+    const start = picker(form, 'startsAt');
+    const end = picker(form, 'endsAt');
+    await editInput(start, '2026-11-26T09:30');
+    const refresh = button(panel, '↻ Refresh');
+    const unrelated = api.defer(`/deliveries/${deliveryId}`);
+    await click(refresh);
+    assert.equal(unrelated.called, true);
+    await act(async () => unrelated.reply({ ...api.detail, delivery: { ...api.detail.delivery, version: 2, instructions: { ...api.detail.delivery.instructions, notes: 'DEMO parking notes' } } }));
+    await waitFor(() => !refresh.disabled, 'unrelated delivery refresh');
+    assert.doesNotMatch(form.textContent ?? '', /Use latest data/);
+    assert.equal(start.value, '2026-11-26T09:30');
+
+    const latest = savedAppointment('2026-11-26T08:00:00.000Z', '2026-11-26T11:00:00.000Z');
+    const changed = api.defer(`/deliveries/${deliveryId}`);
+    await click(refresh);
+    await act(async () => changed.reply({ ...api.detail, delivery: { ...api.detail.delivery, version: 3, appointments: [latest] } }));
+    await waitFor(() => form.textContent?.includes('Use latest data') === true, 'reschedule conflict');
+    await submit(form);
+    assert.equal(api.calls.some(({ method }) => method === 'PATCH'), false);
+    await click(button(form, 'Use latest data'));
+    assert.equal(picker(form, 'startsAt'), start);
+    assert.equal(picker(form, 'endsAt'), end);
+    assert.equal(start.value, '2026-11-26T09:30');
+    assert.equal(end.value, '2026-11-26T12:00');
+    assert.doesNotMatch(form.textContent ?? '', /Use latest data/);
+
+    const response = api.defer(`/deliveries/${deliveryId}/appointments/${appointmentId}`, 'PATCH');
+    await submit(form);
+    assert.equal(response.called, true);
+    assert.deepEqual(api.calls.find(({ method }) => method === 'PATCH')?.body, { version: 3, startsAt: '2026-11-26T08:30:00.000Z', endsAt: latest.endsAt });
+    await act(async () => response.reply({ ...api.detail, delivery: { ...api.detail.delivery, version: 4, appointments: [latest] } }));
   } finally { await page.close(); }
 });

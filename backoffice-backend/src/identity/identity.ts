@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { Body, CanActivate, Controller, ExecutionContext, ForbiddenException, Get, Global, Inject, Injectable, Module, Post, Req, Res, SetMetadata, UnauthorizedException } from '@nestjs/common';
+import { Body, CanActivate, Controller, ExecutionContext, ForbiddenException, Get, Global, HttpException, HttpStatus, Inject, Injectable, Module, Post, Req, Res, SetMetadata, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Response } from 'express';
 import { z } from 'zod';
@@ -39,21 +39,30 @@ export class Identity {
     return principal;
   }
   private readonly attempts = new LoginAttempts();
+  private activeLogins = 0;
+
   async login(input: unknown) {
     const value = z.object({email:z.string().email().max(254),password:z.string().min(1).max(256)}).strict().parse(input);
     const email = value.email.toLowerCase();
     this.attempts.assertAllowed(email);
-    const users = await rows(this.db.source.manager,UserSchema,'SELECT id,name,role,password_hash FROM app_user WHERE email=$1',[email]);
-    const user = users[0];
-    const valid = await verifyLoginPassword(value.password, user?.password_hash);
-    if (!user || !valid) {
-      this.attempts.failed(email);
-      throw new UnauthorizedException('Invalid email or password');
+    // Bound pending logins before the lookup and scrypt verification.
+    if (this.activeLogins >= 2) throw new HttpException('Too many simultaneous attempts; try again later', HttpStatus.TOO_MANY_REQUESTS);
+    this.activeLogins++;
+    try {
+      const users = await rows(this.db.source.manager,UserSchema,'SELECT id,name,role,password_hash FROM app_user WHERE email=$1',[email]);
+      const user = users[0];
+      const valid = await verifyLoginPassword(value.password, user?.password_hash);
+      if (!user || !valid) {
+        this.attempts.failed(email);
+        throw new UnauthorizedException('Invalid email or password');
+      }
+      this.attempts.succeeded(email);
+      const token=randomBytes(32).toString('hex');
+      await this.db.source.query('INSERT INTO app_session(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval \'8 hours\')',[sessionDigest(token),user.id]);
+      return {token,user:ActorSchema.parse(user)};
+    } finally {
+      this.activeLogins--;
     }
-    this.attempts.succeeded(email);
-    const token=randomBytes(32).toString('hex');
-    await this.db.source.query('INSERT INTO app_session(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval \'8 hours\')',[sessionDigest(token),user.id]);
-    return {token,user:ActorSchema.parse(user)};
   }
   async logout(request:unknown) {
     const token=sessionToken(request, BACKOFFICE_SESSION_COOKIE);
@@ -70,24 +79,44 @@ export class AccessGuard implements CanActivate {
   async canActivate(context:ExecutionContext) {
     const request:unknown=context.switchToHttp().getRequest<unknown>();
     const endpoints=[context.getHandler(),context.getClass()];
-    const crew=this.reflector.getAllAndOverride<boolean>('crew',endpoints);
+    const crew=this.reflector.getAllAndOverride<boolean>('crew',endpoints) === true;
+    this.assertRequestPolicy(request, crew);
+    if(this.reflector.getAllAndOverride<boolean>('public',endpoints)) return true;
+    if(crew) {
+      await this.authenticateCrew(request);
+      return true;
+    }
+    const principal=await this.identity.authenticate(request);
+    if(this.reflector.getAllAndOverride<boolean>('admin',endpoints) && principal.role!=='admin') throw new ForbiddenException('Administrator permission required');
+    return true;
+  }
+
+  async authorizeUpload(request: unknown, scope: 'crew' | 'backoffice'): Promise<void> {
+    this.assertRequestPolicy(request, scope === 'crew');
+    if (scope === 'crew') await this.authenticateCrew(request);
+    else await this.identity.authenticate(request);
+  }
+
+  private assertRequestPolicy(request: unknown, crew: boolean): void {
     const method = typeof request==='object' && request!==null && 'method' in request ? request.method : undefined;
     const safeMethod=method==='GET'||method==='HEAD'||method==='OPTIONS';
     const origin=header(request,'origin');
     if(!safeMethod || (crew && origin!==undefined)) {
       const environment=config();
       const allowedOrigin=crew?environment.CREW_FRONTEND_ORIGIN:environment.FRONTEND_ORIGIN;
-      if(origin!==allowedOrigin) throw new ForbiddenException('Request origin is not allowed');
+      const allowed=origin!==undefined && (origin===allowedOrigin || (crew && origin===environment.CREW_LAN_ORIGIN));
+      if(!allowed) throw new ForbiddenException('Request origin is not allowed');
     }
     if(!safeMethod && !(header(request,'content-type')??'').startsWith('application/json')) throw new ForbiddenException('JSON requests required');
-    if(this.reflector.getAllAndOverride<boolean>('public',endpoints)) return true;
-    if(crew) {
-      await this.crewIdentity.authenticate(request);
-      return true;
+  }
+
+  private async authenticateCrew(request: unknown): Promise<void> {
+    const principal = await this.crewIdentity.authenticate(request);
+    const expectedParticipant = header(request, 'x-crew-participant-id');
+    // A queued command belongs to the account that created it, even if another tab changes the cookie.
+    if (expectedParticipant !== undefined && expectedParticipant !== principal.id) {
+      throw new ForbiddenException({ code: 'CREW_ACCOUNT_CHANGED', message: 'Sign in to the account that saved this action.' });
     }
-    const principal=await this.identity.authenticate(request);
-    if(this.reflector.getAllAndOverride<boolean>('admin',endpoints) && principal.role!=='admin') throw new ForbiddenException('Administrator permission required');
-    return true;
   }
 }
 @Controller('auth')

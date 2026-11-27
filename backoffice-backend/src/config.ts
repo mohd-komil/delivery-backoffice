@@ -14,6 +14,12 @@ function parseUrl(value: string) {
   try { return new URL(value); } catch { return undefined; }
 }
 
+function isCrewLanOrigin(value: string) {
+  const origin = parseUrl(value);
+  return origin !== undefined && origin.origin === value && origin.protocol === 'http:' && origin.port === '3032'
+    && isIP(origin.hostname) === 4 && isInternalLanHost(origin.hostname);
+}
+
 const Environment = z.object({
   BACKOFFICE_RUNTIME: z.enum(['host', 'docker']).default('host'),
   BACKOFFICE_TEST: z.enum(['0', '1']).default('0'),
@@ -38,7 +44,8 @@ const Environment = z.object({
     'https://127.0.0.1:3002', 'https://localhost:3002',
     'http://127.0.0.1:3012', 'http://localhost:3012',
     'http://127.0.0.1:3032', 'http://localhost:3032',
-  ]).default('http://127.0.0.1:3002'),
+  ]).or(z.string().refine(isCrewLanOrigin, 'Use an exact approved loopback origin or http://RFC1918-IPv4:3032')).default('http://127.0.0.1:3002'),
+  CREW_LAN_ORIGIN: z.string().refine(isCrewLanOrigin, 'Use an exact http://RFC1918-IPv4:3032 origin').optional(),
 }).superRefine((environment, context) => {
   if (environment.FRONTEND_ORIGIN.endsWith(':3010') && environment.BACKOFFICE_TEST !== '1') {
     context.addIssue({ code: 'custom', path: ['FRONTEND_ORIGIN'], message: 'The publication browser-demo origin requires the isolated test runtime' });
@@ -50,6 +57,9 @@ const Environment = z.object({
     if (environment[key].endsWith(port) && environment.ODOO_SOURCE_MODE !== 'odoo18') {
       context.addIssue({ code: 'custom', path: [key], message: 'The source integration browser origin requires explicit Odoo 18 mode' });
     }
+  }
+  if (environment.CREW_LAN_ORIGIN !== undefined && environment.ODOO_SOURCE_MODE !== 'odoo18') {
+    context.addIssue({ code: 'custom', path: ['CREW_LAN_ORIGIN'], message: 'The Crew LAN origin requires explicit Odoo 18 mode' });
   }
   const targets = [
     ['DATABASE_URL', environment.DATABASE_URL, '/delivery_backoffice'],

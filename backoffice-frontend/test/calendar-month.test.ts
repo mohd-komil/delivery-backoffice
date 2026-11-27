@@ -80,7 +80,9 @@ for (const kind of ['main', 'participant'] as const) {
       assert.match(event.textContent ?? '', /Saved Catania crew/);
       assert.match(event.textContent ?? '', /Saved assembly task/);
       assert.match(event.title, /09:00.*UTC\+01:00.*11:30.*UTC\+01:00/);
-      await click(event); assert.deepEqual(opened, [deliveryId]);
+      await click(event);
+      assert.deepEqual(opened, [deliveryId], 'Selecting a calendar event opens Delivery Details in one click');
+      assert.equal(document.querySelector('[aria-label="Visit preview"]'), null);
       assert.match(cell(page, '2026-11-02').textContent ?? '', /MIDNIGHT-END/);
       assert.doesNotMatch(cell(page, '2026-11-03').textContent ?? '', /MIDNIGHT-END/, 'An exclusive midnight end must not occupy the next day');
       assert.match(cell(page, '2026-11-04').textContent ?? '', /CROSSES-MIDNIGHT/);

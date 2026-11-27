@@ -6,7 +6,7 @@ import { seedDemoGeography } from '../scripts/demo-geography';
 import { Database, makeDataSource, rows } from '../src/database/database';
 import { destinationAddressKey } from '../src/domain/destination-address';
 import { createDelivery, DeliverySchema, type Delivery, type OperatorActor } from '../src/domain/model';
-import { DeliveryStore } from '../src/operations/store';
+import { testDeliveryStore } from './support/delivery-store';
 
 const principal: OperatorActor = { id: '00000000-0000-4000-8000-000000000002', name: 'Demo operator', role: 'operator' };
 
@@ -37,7 +37,7 @@ void test('demo geography is additive, address-bound, repeatable and preserves e
   const db = new Database();
   db.source.setOptions({ schema, extra: { options: `-c search_path=${schema}` } });
   const control = makeDataSource(true);
-  const store = new DeliveryStore(db);
+  const store = testDeliveryStore(db);
   let created = false;
   try {
     await control.initialize();

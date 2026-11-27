@@ -7,12 +7,13 @@ import { useEffect, useState } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'next-intl';
 import { motion, MotionConfig } from 'motion/react';
 import { apiRequest, errorMessage } from '@/lib/api';
-import { nearbyRadiusSchema, parseRoutePin, routeJobsSchema, type RouteJob, type RoutePinFields, type RoutePreview } from '@/lib/route-drafts';
+import { nearbyRadiusSchema, parseRoutePin, routeJobsSchema, routeJobHasStoredPoint, type RouteJob, type RoutePinFields, type RoutePreview } from '@/lib/route-drafts';
 import type { EntranceReviewData } from '@/lib/delivery-entrance';
 import { formatDateTime } from '@/lib/time';
 import { Field, Notice } from './ui';
 import { EntranceReviewAction } from './entrance-review-action';
 import { GeocodingAttribution } from './delivery-geocoding';
+import { DemoPointLabel } from './demo-point-label';
 import { WorkEstimateProvenance } from './delivery-work-time';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
@@ -40,9 +41,9 @@ export function RouteStops({ stops, jobs, onMove, onRemove, onDuration, onAppoin
   const entranceText = useTranslations('entranceReview');
   const checkText = useTranslations('routeChecks');
   const workText = useTranslations('workPlan');
-  return <Card className="grid gap-4 p-4 sm:p-5">
+  return <Card className="grid min-w-0 grid-cols-1 gap-4 p-4 sm:p-5 [&_.field]:min-w-0 [&_[data-slot=combobox]]:max-w-full [&_[role=combobox]]:min-w-0">
     <h2 className="text-base font-semibold">{t('stops')}</h2>
-    {stops.length === 0 ? <p className="text-sm text-muted-foreground">{t('emptyStops')}</p> : <MotionConfig reducedMotion="user"><ol className="grid gap-3">
+    {stops.length === 0 ? <p className="text-sm text-muted-foreground">{t('emptyStops')}</p> : <MotionConfig reducedMotion="user"><ol className="grid min-w-0 grid-cols-1 gap-3">
       {stops.map(({ deliveryId, appointmentId, workMinutes, workDurationSource, workFingerprint, customerWindow, pin }, index) => {
         const job = jobs.get(deliveryId);
         const appointments = job?.appointmentOptions ?? [];
@@ -50,7 +51,7 @@ export function RouteStops({ stops, jobs, onMove, onRemove, onDuration, onAppoin
         const stale = !!pin && pin.addressKey !== job?.addressKey;
         const currentPin = stale ? undefined : pin;
         const invalid = !parseRoutePin(currentPin).success;
-        return <motion.li key={deliveryId} layout="position" initial={false} transition={{ duration: 0.15 }} className="grid min-w-0 gap-3 rounded-md border border-border p-3">
+        return <motion.li key={deliveryId} layout="position" initial={false} transition={{ duration: 0.15 }} className="grid min-w-0 grid-cols-1 gap-3 rounded-md border border-border p-3">
           <div className="flex min-w-0 items-start gap-3">
             <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border font-mono text-xs">{index + 1}</span>
             <div className="min-w-0 flex-1">{job ? <JobSummary job={job} /> : <p className="text-sm font-medium">{t('unknownStop')}</p>}</div>
@@ -72,10 +73,10 @@ export function RouteStops({ stops, jobs, onMove, onRemove, onDuration, onAppoin
           {job?.suggestedWorkMinutes === null ? <p className="rounded-md border border-warning-foreground/25 bg-warning px-3 py-2 text-xs text-warning-foreground"><strong>{t('reviewDuration')}</strong> {t('reviewDurationHelp')}</p> : null}
           {job?.addressKey ? <div className="flex flex-wrap items-center gap-2">
             <EntranceReviewAction deliveryId={deliveryId} onSaved={(value) => onEntranceSaved(deliveryId, value)} />
-            {job.entranceConfirmed ? <span className="badge success">{entranceText('saved')}</span> : null}
+            {job.demoLabel ? <DemoPointLabel label={job.demoLabel} showHelp /> : job.entranceConfirmed ? <span className="badge success">{entranceText('saved')}</span> : null}
           </div> : null}
-          {job?.geocoding ? <div className="space-y-1"><GeocodingAttribution /><p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{job.geocoding.attribution}</p></div> : null}
-          {job?.addressKey && !job.entranceConfirmed ? <details className="text-xs">
+          {job?.geocoding && !job.demoLabel ? <div className="space-y-1"><GeocodingAttribution /><p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{job.geocoding.attribution}</p></div> : null}
+          {job?.addressKey && !routeJobHasStoredPoint(job) ? <details className="text-xs">
             <summary className="cursor-pointer text-muted-foreground">{t('stopCoordinates')}</summary>
             <div className="mt-2 grid gap-2">
               <p className="text-muted-foreground">{t('coordinateHelp')}</p>
@@ -220,6 +221,7 @@ const roadMessages = {
   missing_coordinates: 'roadMissingCoordinates',
   too_many_stops: 'roadTooManyStops',
   unavailable: 'roadUnavailable',
+  no_route: 'roadNoRoute', snap_too_far: 'roadSnapTooFar',
 } as const;
 
 export function RouteTimeline({ preview, pointName, stale, loading, roadLoading, roadStatus, onRoadRetry, error }: {
@@ -237,8 +239,9 @@ export function RouteTimeline({ preview, pointName, stale, loading, roadLoading,
   const timeline = preview?.timeline;
   const time = (instant: string | null) => instant ? formatDateTime(instant, locale) : '—';
   const minutes = (count: number | null) => count === null ? '—' : t('minutes', { count });
-  const travel = (count: number | null, source: 'demo' | 'local_demo' | 'manual' | 'google' | null) => {
+  const travel = (count: number | null, source: 'demo' | 'local_demo' | 'manual' | 'google' | 'osrm' | null) => {
     if (source === 'google') return <>{minutes(count)} · <span translate="no" className="whitespace-nowrap">{t('roadAttribution')}</span></>;
+    if (source === 'osrm') return `${minutes(count)} · OSRM / OpenStreetMap`;
     if (source) return `${minutes(count)} · ${t(source === 'manual' ? 'manualEstimate' : source === 'local_demo' ? 'localDemo' : 'demo')}`;
     return count === null ? t('unknownTravel') : minutes(count);
   };
@@ -251,7 +254,7 @@ export function RouteTimeline({ preview, pointName, stale, loading, roadLoading,
       {!loading && roadStatus === 'unavailable' ? <Button type="button" size="sm" variant="outline" onClick={onRoadRetry}>{t('roadRetry')}</Button> : null}
     </div>
     {timeline ? <>
-      {stale ? <p role="status" className="rounded-md border border-warning-foreground/25 bg-warning px-3 py-2 text-xs text-warning-foreground">{t('previousTimeline')}</p> : null}
+      {stale && preview ? <p role="status" className="rounded-md border border-warning-foreground/25 bg-warning px-3 py-2 text-xs text-warning-foreground">{t('previousTimeline')}</p> : null}
       {timeline.totalMinutes === null && !stale ? <Notice>{t('missingLegHelp')}</Notice> : null}
       {!stale && preview?.warnings.length ? <Notice><ul className="grid gap-2 text-xs">{preview.warnings.map((warning) => <li key={JSON.stringify([warning.fromPointId, warning.toPointId])}>
         <p className="break-words font-medium">{pointName(warning.fromPointId)} → {pointName(warning.toPointId)}</p>

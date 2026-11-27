@@ -2,7 +2,8 @@
 
 import { Combobox } from './ui/combobox';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { motion, MotionConfig, useReducedMotion } from 'motion/react';
 import { useFormatter, useLocale, useTranslations } from 'next-intl';
 import { dispatcherContentText, dispatcherValueKey } from '@/i18n/dispatcher';
 import { apiRequest, errorMessage, mutate } from '@/lib/api';
@@ -20,7 +21,10 @@ export function DispatcherCaseDialog({ caseKey, refreshKey, owners, active = tru
   caseKey: string; refreshKey: string; owners: readonly DispatcherOwner[]; active?: boolean; onClose: () => void; onSaved: () => void; onOpenOriginal: (item: DispatcherCase) => void;
 }) {
   const t = useTranslations('dispatcher');
+  const reduceMotion = useReducedMotion();
   const dialog = useDialogClose(onClose);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const discardDescriptionId = useId();
   const locale = useLocale();
   const [revision, setRevision] = useState(0);
   const [tab, setTab] = useState<'facts' | 'history'>('facts');
@@ -45,6 +49,13 @@ export function DispatcherCaseDialog({ caseKey, refreshKey, owners, active = tru
   const item = data?.item;
   const ready = loaded?.key === key && failure === null;
   const staleFacts = draft !== null && item !== undefined && (draft.fingerprint !== item.fingerprint || draft.version !== item.version);
+  const baseline = draft ? initialValues(draft) : null;
+  const dirty = values !== null && baseline !== null && (values.coordinator !== baseline.coordinator || values.nextAction !== baseline.nextAction || values.note !== baseline.note);
+  function requestClose() {
+    if (saving) return;
+    if (dirty) { setConfirmDiscard(true); return; }
+    dialog.close();
+  }
   function latest() { if (ready && item) { setDraft(item); setValues(initialValues(item)); } }
   async function save(body: DispatcherChange) {
     setSaving(true);
@@ -59,8 +70,8 @@ export function DispatcherCaseDialog({ caseKey, refreshKey, owners, active = tru
   }
   const canOpen = item !== undefined && (item.target.section === 'routes' ? item.target.routeId !== null : item.target.deliveryId !== null);
   const targetLabel = item?.target.section === 'routes' ? 'openRoute' : item?.target.tab === 'issues' ? 'openIssues' : item?.target.tab === 'history' ? 'openHistory' : item?.target.tab === 'visits' ? 'openVisits' : 'openDelivery';
-  return <Dialog open={active && dialog.open} onOpenChange={(open) => { if (!open) dialog.close(); }}><DialogContent className="dialog max-h-[85vh] overflow-y-auto sm:max-w-4xl" aria-describedby={undefined}>
-    <div className="section-title"><DialogTitle>{t('details')}</DialogTitle><div className="flex gap-2"><Button type="button" variant="outline" size="sm" disabled={!ready && failure === null} onClick={() => { setFailure(null); setRevision((value) => value + 1); }}>{t('refresh')}</Button><Button type="button" variant="ghost" size="icon" aria-label={t('close')} onClick={dialog.close}>×</Button></div></div>
+  return <MotionConfig reducedMotion="user"><Dialog open={active && dialog.open} onOpenChange={(open) => { if (!open) requestClose(); }}><DialogContent className="dialog max-h-[85vh] overflow-y-auto sm:max-w-4xl" aria-describedby={undefined}>
+    <div className="section-title"><DialogTitle>{t('details')}</DialogTitle><div className="flex gap-2"><Button type="button" variant="outline" size="sm" disabled={!ready && failure === null} onClick={() => { setFailure(null); setRevision((value) => value + 1); }}>{t('refresh')}</Button><Button type="button" variant="ghost" size="icon" aria-label={t('close')} disabled={saving} onClick={requestClose}>×</Button></div></div>
     {failure ? <Notice tone="error">{errorMessage(failure, locale)} <Button type="button" variant="outline" size="sm" onClick={() => { setFailure(null); setRevision((value) => value + 1); }}>{t('retry')}</Button></Notice> : null}
     {!data && !failure ? <Pending>{t('loading')}</Pending> : null}
     {item && data ? <>
@@ -69,12 +80,12 @@ export function DispatcherCaseDialog({ caseKey, refreshKey, owners, active = tru
       <p className="text-xs text-muted-foreground">{t('derivedHelp')}</p>
       <nav className="tabbar" aria-label={t('details')}>{(['facts', 'history'] as const).map((value) => <button key={value} type="button" className={tab === value ? 'active' : ''} aria-pressed={tab === value} onClick={() => setTab(value)}>{t(value)}</button>)}</nav>
       <div hidden={tab !== 'facts'} className="space-y-4">
-        <DispatcherFactsReadout item={item} />
+        <motion.section initial={reduceMotion ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16 }} className="rounded-xl border border-border bg-muted/20 p-4 sm:p-5" aria-label={t('facts')}><DispatcherFactsReadout item={item} /></motion.section>
         {item.coordinationStale ? <Notice>{t('coordinationStale')}</Notice> : null}
         {item.status === 'resolved' ? <Notice tone="success">{t('resolvedHelp')}</Notice> : null}
         {staleFacts ? <Notice>{t('stale')}{ready ? <Button type="button" variant="outline" size="sm" className="ml-2" disabled={saving} onClick={latest}>{t('latest')}</Button> : null}</Notice> : null}
-        {draft && values ? <CoordinationForm key={`${draft.version}:${draft.fingerprint}`} draft={draft} current={item} owners={owners} values={values} onValues={setValues}
-          ready={ready && !staleFacts} onUseLatest={latest} save={save} /> : null}
+        {draft && values ? <motion.section initial={reduceMotion ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.16 }} className="rounded-xl border border-border bg-card p-4 shadow-sm sm:p-5"><h3 className="mb-3 text-sm font-semibold">{t('coordinator')}</h3><CoordinationForm key={`${draft.version}:${draft.fingerprint}`} draft={draft} current={item} owners={owners} values={values} onValues={setValues}
+          ready={ready && !staleFacts} onUseLatest={latest} save={save} /></motion.section> : null}
       </div>
       <div hidden={tab !== 'history'}>{data.history.length ? <ol className="grid gap-4">{data.history.map((entry) => <li key={entry.version} className="rounded-md border border-border p-3">
         <h3 className="text-sm font-medium">{t('revision', { version: entry.version })}</h3><p className="mt-1 text-xs text-muted-foreground">{t('recordedBy', { name: entry.actor.name, date: formatDateTime(entry.at, locale) })}</p>
@@ -82,7 +93,13 @@ export function DispatcherCaseDialog({ caseKey, refreshKey, owners, active = tru
         <details><summary className="cursor-pointer text-xs">{t('snapshot')}</summary><div className="mt-3"><DispatcherFactsReadout item={entry.snapshot} /></div></details>
       </li>)}</ol> : <Empty title={t('noHistory')} />}</div>
     </> : null}
-  </DialogContent></Dialog>;
+  </DialogContent>
+    <Dialog open={active && confirmDiscard} onOpenChange={setConfirmDiscard}><DialogContent role="alertdialog" className="dialog sm:max-w-md" aria-describedby={discardDescriptionId}>
+      <DialogTitle className="text-base font-semibold">{t('unsavedTitle')}</DialogTitle>
+      <p id={discardDescriptionId} className="mt-2 text-sm leading-relaxed text-muted-foreground">{t('unsavedHelp')}</p>
+      <div className="mt-6 flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" onClick={() => setConfirmDiscard(false)}>{t('keepEditing')}</Button><Button type="button" variant="destructive" onClick={() => { setConfirmDiscard(false); dialog.close(); }}>{t('discardChanges')}</Button></div>
+    </DialogContent></Dialog>
+  </Dialog></MotionConfig>;
 }
 
 function CoordinationForm({ draft, current, owners, values, onValues, ready, onUseLatest, save }: {

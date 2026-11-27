@@ -4,6 +4,9 @@ import { routeDraftInputSchema, routeWindowSchema } from './route-drafts';
 import { publicationReviewSchema, publicationSummarySchema } from './route-publication';
 import { mapCoordinatesSchema } from './map-coordinates';
 import { quantityMilli } from './visit-work';
+import { geocodingMetadataSchema } from './delivery-geocoding';
+import { routeRoadSchema } from './route-road';
+import { demoPointLabelSchema } from './demo-point';
 
 const id = z.uuid();
 const instant = z.iso.datetime({ offset: true });
@@ -39,6 +42,8 @@ export const routeRuntimeSchema = z.object({
 const liveStop = z.object({
   deliveryId: id, appointmentId: id, sequence: z.number().int().positive(), source: z.enum(['created', 'attached']), pickingName: z.string(), customerName: z.string(), address: z.string().nullable(), city: z.string().nullable(),
   entrance: mapCoordinatesSchema.extend({ addressKey: z.string().regex(/^[a-f0-9]{64}$/u) }).nullable(), customerWindow: routeWindowSchema.nullable().optional(),
+  pointSource: z.enum(['confirmed_entrance', 'public_demo', 'manual_pin', 'geocoded', 'reference', 'missing']).optional(), geocoding: geocodingMetadataSchema.optional(),
+  demoLabel: demoPointLabelSchema.nullable().optional(),
   eta: instant.nullable(), workStartAt: instant.nullable(), workEndAt: instant.nullable(), status: appointmentSchema.shape.status,
   confirmationStatus: z.enum(['customer_confirmed', 'awaiting_customer_confirmation']).nullable(), responsibleParticipant: appointmentSchema.shape.responsibleParticipant.nullable(),
   workScope: appointmentSchema.shape.workScope.nullable(), canStart: z.boolean(), startBlocker: z.string().nullable(), startBlockerCode: z.string().nullable().optional(), skipped: z.boolean(), reported: z.boolean(),
@@ -55,12 +60,16 @@ export const routeLineStatusSchema = z.object({
   warehouseReceivedCollectionMilli: milli, warehouseReceivedUndeliveredMilli: milli,
   declaration: reconciliationLineInputSchema.nullable(), packagingStatus: z.literal('unknown'),
 });
+const resourceLocation = z.object({ id: z.string(), name: z.string(), point: mapCoordinatesSchema.nullable().optional(),
+  pointSource: z.enum(['unloading_entrance', 'manual', 'public_demo', 'missing']).optional(), verification: z.enum(['operator_confirmed', 'unverified', 'unknown']).optional(),
+  address: z.object({ street: z.string().nullable(), city: z.string().nullable(), province: z.string().nullable(), postalCode: z.string().nullable(), country: z.string().nullable() }).optional() });
 export const routeOperationsSchema = z.object({
+  road: routeRoadSchema.optional(),
   id, version, status: publicationSummarySchema.shape.status, name: z.string(), draft: routeDraftInputSchema, review: publicationReviewSchema, runtime: routeRuntimeSchema,
   externalDriverPhone: z.string().nullable(), routeResponsible: person, nextAppointmentId: id.nullable(), stops: z.array(liveStop), lines: z.array(routeLineStatusSchema),
   resources: z.object({ crew: person, vehicle: transportAllocationSchema.shape.vehicle,
     driver: transportAllocationSchema.shape.driver, participants: z.array(person),
-    start: z.object({ id: z.string(), name: z.string() }), end: z.object({ id: z.string(), name: z.string() }) }),
+    start: resourceLocation, end: resourceLocation }),
   capabilities: z.object({ canDepart: z.boolean(), canReturn: z.boolean(), canMarkReturned: z.boolean(), canAmend: z.boolean(), canCancel: z.boolean(), canReconcile: z.boolean(), canClose: z.boolean(),
     departBlocker: z.string().nullable(), departBlockerCode: z.string().nullable().optional(), returnBlocker: z.string().nullable(), returnBlockerCode: z.string().nullable().optional(), closureBlockers: z.array(z.string()),
     closureIssues: z.array(z.object({ code: z.string(), message: z.string(), appointmentId: id.nullable(), sourceLineId: z.number().int().positive().nullable() })).optional() }),

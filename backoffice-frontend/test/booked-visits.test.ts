@@ -9,6 +9,7 @@ void test('Visits separates booked scheduling and in-progress responsibility whi
   const personId = '88000000-0000-4000-8000-000000000010';
   const completedId = '88000000-0000-4000-8000-000000000002';
   const activeVisitId = '88000000-0000-4000-8000-000000000003';
+  const bookedVisitId = '88000000-0000-4000-8000-000000000004';
   const transport = transportAllocationSchema.parse({
     id: '88000000-0000-4000-8000-000000000020',
     vehicle: { id: '88000000-0000-4000-8000-000000000021', version: 1, ownership: 'company', name: 'DEMO recorded transport', plate: 'HISTORY-123', providerName: null, providerContact: null },
@@ -52,7 +53,7 @@ void test('Visits separates booked scheduling and in-progress responsibility whi
     appointmentSchema.parse({ ...completed, id: '88000000-0000-4000-8000-000000000001', status: 'cancelled', cancellationReason: 'DEMO cancelled appointment', assignments: [], results: [], transportAllocations: [transport] }),
     completed,
     appointmentSchema.parse({ ...completed, id: activeVisitId, status: 'in_progress', results: [] }),
-    appointmentSchema.parse({ ...completed, id: '88000000-0000-4000-8000-000000000004', status: 'booked', results: [], transportAllocations: [activeTransport, replacedTransport, cancelledTransport] }),
+    appointmentSchema.parse({ ...completed, id: bookedVisitId, status: 'booked', results: [], transportAllocations: [activeTransport, replacedTransport, cancelledTransport] }),
     drawnResult,
   ];
   const page = await domHarness(api);
@@ -62,14 +63,17 @@ void test('Visits separates booked scheduling and in-progress responsibility whi
     const document = page.dom.window.document;
     await waitFor(() => document.querySelector('.panel-meta') !== null, 'delivery detail');
     await click(button(document, 'Visits & tasks'));
-    const cards = document.querySelectorAll('.visit-card');
-    assert.equal(cards.length, 1);
-    assert.equal(cards[0]?.querySelector('h3')?.textContent, 'Visit 4');
-    assert.match(cards[0]?.querySelector('.badge')?.textContent ?? '', /^booked$/);
-    const heading = Array.from(document.querySelectorAll('h3')).find((entry) => entry.textContent === 'Visits & crew assignments');
-    assert.ok(heading); assert.match(heading.parentElement?.textContent ?? '', /1 booked/);
+    const bookedChoice = visitChoice(document, bookedVisitId);
+    assert.match(bookedChoice.textContent ?? '', /Visit 4/);
+    assert.equal(bookedChoice.getAttribute('aria-pressed'), 'true');
+    const bookedCard = document.querySelector('.visit-card[data-visit-selected]');
+    assert.equal(bookedCard?.id, `visit-${bookedVisitId}`);
+    assert.match(bookedChoice.textContent ?? '', /booked/i);
+    const bookedSection = document.querySelector('section[aria-label="Visits & crew assignments"]');
+    assert.ok(bookedSection);
+    assert.equal(bookedSection.querySelector('[aria-label="1 booked visit"]')?.textContent, '1');
     assert.doesNotMatch(document.querySelector('.panel-body')?.textContent ?? '', /DEMO preserved signed work result|DEMO preserved customer signature|HISTORY-123/);
-    const workingTransport = cards[0]?.querySelector('[data-visit-transport]'); assert.ok(workingTransport);
+    const workingTransport = bookedCard?.querySelector('[data-visit-transport]'); assert.ok(workingTransport);
     assert.match(workingTransport.textContent ?? '', /DEMO current vehicle.*ACTIVE-123/s);
     assert.doesNotMatch(workingTransport.textContent ?? '', /REPLACED-123|CANCELLED-123|DEMO replaced vehicle|DEMO cancelled vehicle|DEMO preserved replacement reason|DEMO preserved cancelled allocation reason/);
 
@@ -80,15 +84,15 @@ void test('Visits separates booked scheduling and in-progress responsibility whi
     assert.doesNotMatch(workingTransport.textContent ?? '', /REPLACED-123|CANCELLED-123|DEMO preserved replacement reason|DEMO preserved cancelled allocation reason/);
 
     const refresh = api.defer(`/deliveries/${deliveryId}`);
-    const previousCard = cards[0]; await click(button(document, '↻ Refresh'));
-    assert.strictEqual(document.querySelector('.visit-card'), previousCard, 'Background refresh retains the existing booked card');
+    await click(button(document, '↻ Refresh'));
+    assert.strictEqual(document.querySelector('.visit-card[data-visit-selected]'), bookedCard, 'Background refresh retains the existing booked card');
     api.detail.delivery.version = 2;
     api.detail.delivery.appointments = api.detail.delivery.appointments.map((visit) => visit.status === 'booked' ? { ...visit, status: 'cancelled', cancellationReason: 'DEMO last booking cancelled' } : visit);
     await act(async () => { refresh.reply(api.detail); });
-    await waitFor(() => document.querySelectorAll('.visit-card').length === 0, 'no booked appointments');
-    assert.match(heading.parentElement?.textContent ?? '', /0 booked/);
+    await waitFor(() => !bookedChoice.isConnected, 'cancelled visit removed from booked appointments');
+    assert.equal(bookedSection.querySelector('[aria-label="0 booked visits"]')?.textContent, '0');
     assert.match(document.querySelector('.empty')?.textContent ?? '', /no booked/i);
-    assert.ok(button(document, 'Book appointment'), 'The booking form remains available');
+    assert.ok(button(document, 'Book visit'), 'The booking form remains available');
 
     await click(button(document, 'History'));
     const body = document.querySelector('.panel-body'); assert.ok(body);
@@ -117,11 +121,15 @@ void test('Visits separates booked scheduling and in-progress responsibility whi
     const activeSection = document.querySelector('section[aria-label="Visit work in progress"]');
     assert.ok(activeSection);
     assert.match(activeSection.textContent ?? '', /Visit 3/);
-    assert.equal(activeSection.querySelector('select[name="participantId"]')?.getAttribute('required'), '');
-    assert.equal(activeSection.querySelector('option:checked')?.getAttribute('value'), personId);
+    await click(visitChoice(activeSection, activeVisitId));
+    const activeCard = document.querySelector('.visit-card[data-visit-selected]'); assert.ok(activeCard);
+    assert.equal(activeCard.id, `visit-${activeVisitId}`);
+    await click(button(activeCard, 'Choose responsible participant'));
+    assert.equal(activeCard.querySelector('select[name="participantId"]')?.getAttribute('required'), '');
+    assert.equal(activeCard.querySelector('option:checked')?.getAttribute('value'), personId);
     const path = `/deliveries/${deliveryId}/appointments/${activeVisitId}/responsible`;
     const assignmentRequest = api.defer(path, 'PATCH');
-    await click(button(activeSection, 'Save responsible participant'));
+    await click(button(activeCard, 'Save responsible participant'));
     assert.equal(assignmentRequest.called, true);
     assert.deepEqual(api.calls.find((call) => call.pathname === path && call.method === 'PATCH')?.body, { version: 2, participantId: personId });
     api.detail.delivery.version = 3;
@@ -129,6 +137,50 @@ void test('Visits separates booked scheduling and in-progress responsibility whi
       ? { ...visit, responsibleParticipant: { id: personId, name: 'DEMO historical worker' } }
       : visit);
     await act(async () => { assignmentRequest.reply(api.detail); });
-    await waitFor(() => activeSection.textContent?.includes('Responsible participant: DEMO historical worker') === true, 'saved responsible participant');
+    await waitFor(() => activeCard.querySelector('[aria-label="Visit result responsibility"]')?.textContent?.includes('DEMO historical worker') === true, 'saved responsible participant');
+    assert.ok(button(activeCard, 'Change responsible participant'));
+  } finally { await page.close(); }
+});
+
+function visitChoice(scope: ParentNode, id: string): HTMLButtonElement {
+  const choice = scope.querySelector(`button[data-appointment-id="${id}"]`);
+  assert.ok(choice instanceof HTMLButtonElement, `Choice for visit ${id} exists`);
+  return choice;
+}
+
+void test('a Calendar link opens its exact visit and refreshing preserves the operator’s next selection', { concurrency: false }, async () => {
+  const api = new ApiFixture();
+  const firstVisitId = '88000000-0000-4000-8000-000000000060';
+  const secondVisitId = '88000000-0000-4000-8000-000000000061';
+  const thirdVisitId = '88000000-0000-4000-8000-000000000062';
+  api.detail.delivery.appointments = [firstVisitId, secondVisitId, thirdVisitId].map((id, index) => appointmentSchema.parse({
+    id, status: 'booked', cancellationReason: null, returnRequestId: null, assignments: [], results: [],
+    startsAt: `2026-11-${12 + index}T08:00:00Z`, endsAt: `2026-11-${12 + index}T10:00:00Z`,
+  }));
+  const page = await domHarness(api);
+  try {
+    const { DeliveryPanel } = await import('../src/components/delivery-panel');
+    await page.render(createElement(DeliveryPanel, { id: deliveryId, user, onClose: () => undefined, onChanged: () => undefined,
+      initialTab: 'visits', initialFocus: { appointmentId: secondVisitId, issueId: null, sourceLineId: null } }));
+    const document = page.dom.window.document;
+    await waitFor(() => document.activeElement?.id === `visit-${secondVisitId}`, 'exact visit opened from Calendar');
+    const first = visitChoice(document, firstVisitId);
+    const second = visitChoice(document, secondVisitId);
+    const third = visitChoice(document, thirdVisitId);
+    assert.equal(second.getAttribute('aria-pressed'), 'true');
+    assert.equal(first.getAttribute('aria-pressed'), 'false');
+    await click(third);
+    const selectedCard = document.querySelector('.visit-card[data-visit-selected]');
+    assert.equal(selectedCard?.id, `visit-${thirdVisitId}`);
+    const refresh = api.defer(`/deliveries/${deliveryId}`);
+    await click(button(document, '↻ Refresh'));
+    assert.equal(refresh.called, true);
+    api.detail.delivery.version += 1;
+    await act(async () => { refresh.reply(api.detail); });
+    await waitFor(() => !button(document, '↻ Refresh').disabled, 'visit background refresh');
+    assert.equal(third.getAttribute('aria-pressed'), 'true');
+    assert.equal(first.getAttribute('aria-pressed'), 'false');
+    assert.equal(second.getAttribute('aria-pressed'), 'false');
+    assert.strictEqual(document.querySelector('.visit-card[data-visit-selected]'), selectedCard);
   } finally { await page.close(); }
 });

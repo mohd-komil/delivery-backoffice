@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { signIn } from '@/shared/api/client';
@@ -9,12 +9,22 @@ import { Button } from '@/shared/ui/button';
 import { Notice } from '@/shared/ui/feedback';
 import { Icon } from '@/shared/ui/icon';
 import { InstallHelp, Preferences } from '@/shared/ui/preferences';
+import { ResourceError } from '@/shared/ui/resource-feedback';
 
 export function LoginScreen() {
   const t = useTranslations('crew');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<'invalidCredentials' | 'rateLimited' | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<number | null>(null);
+  useEffect(() => {
+    const offline = () => setConnectionStatus(0);
+    const online = () => setConnectionStatus(null);
+    if (!navigator.onLine) offline();
+    window.addEventListener('offline', offline);
+    window.addEventListener('online', online);
+    return () => { window.removeEventListener('offline', offline); window.removeEventListener('online', online); };
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -30,6 +40,7 @@ export function LoginScreen() {
 
     setSubmitting(true);
     setError(null);
+    setConnectionStatus(null);
     const result = await signIn(login.trim(), password);
     if (result.ok) {
       window.location.replace('/visits');
@@ -38,7 +49,7 @@ export function LoginScreen() {
 
     if (result.status === 429) setError('rateLimited');
     else if ([400, 401, 403].includes(result.status)) setError('invalidCredentials');
-    else toast.error(t('loadError'), { id: 'crew-sign-in' });
+    else setConnectionStatus(result.status);
     setSubmitting(false);
   }
 
@@ -54,6 +65,7 @@ export function LoginScreen() {
         <p>{t('signInDescription')}</p>
       </div>
       <form className="panel login-form" method="post" aria-busy={submitting} onSubmit={(event) => void submit(event)}>
+        {connectionStatus !== null ? <ResourceError status={connectionStatus} /> : null}
         {error ? <Notice>{t(error)}</Notice> : null}
         <label className="field" htmlFor="crew-login">
           <span>{t('username')}</span>
@@ -69,8 +81,8 @@ export function LoginScreen() {
           </div>
         </div>
         <Button type="submit" className="login-submit" disabled={submitting}>
-          {submitting ? t('signingIn') : t('signIn')}
-          <Icon name="arrowRight" size={17} />
+          <span aria-live="polite">{submitting ? t('signingIn') : t('signIn')}</span>
+          <span className={submitting ? 'spinning-icon' : undefined}><Icon name={submitting ? 'refresh' : 'arrowRight'} size={17} /></span>
         </Button>
         <p className="login-help">{t('signInHelp')}</p>
       </form>

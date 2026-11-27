@@ -25,6 +25,7 @@ export type RouteResources = {
   disabledSkillIds?: string[];
   locationRevisions?: { id: string; version: number }[];
   calendar?: RouteCalendar;
+  roadFingerprint?: string;
 };
 export type RouteWorkAssessment = { deliveryId: string; minutes: number | null; source: z.infer<typeof RouteWorkDurationSourceSchema>; fingerprint: string; blockedReason: string | null };
 type Interval = { startsAt: string; endsAt: string };

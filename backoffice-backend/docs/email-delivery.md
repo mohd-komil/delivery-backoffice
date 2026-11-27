@@ -1,0 +1,11 @@
+# Email delivery monitoring
+
+Backoffice **Email delivery** (`/?section=email`) reads `GET /api/email-delivery`. Both Backoffice roles can inspect it; Crew and anonymous callers cannot. The default **Needs attention** filter includes failed, expired, missing-recipient and unqueued assigned visits. Search covers picking, customer and the actual invitation recipient. Pagination is server-side, ten visits per page; the latest active invitation is shown. Reading or refreshing never queues or sends mail.
+
+The page shows attempts, exhausted retries, the next automatic attempt and safe next actions. Provider details, tokens, signing material and private file paths never appear in the response. New failures retain only one application-owned category: authorization, configuration, pilot recipient policy, rate limiting, provider/network availability or generic delivery failure. Historical unclassified errors remain generic. Gmail authorization failures raise a page-level notice even when a search hides the affected row.
+
+**Send new link** uses the existing versioned, idempotent resend command. It preserves the recipient policy, cooldown and eligibility checks, invalidates the prior invitation and records History. The UI retains the request ID after an uncertain response. A worker crash during its fifth leased send becomes an exhausted failure after the lease expires; recovery never sends a sixth attempt. Provider acceptance is not proof of inbox delivery or customer reading.
+
+For an authorization failure, the administrator runs the existing private `npm run gmail:connect` setup with the approved sender. Never paste OAuth credentials in the page. The local Gmail pilot allowlist remains enforced; this feature does not enable arbitrary recipients or make loopback confirmation links reachable outside this computer. No live message needs to be sent to verify the monitor.
+
+Checks: `npm run typecheck`, `npm run lint`, `npm run build`; isolated PostgreSQL `test/email-monitor.test.ts` and `test/visit-confirmation-email.test.ts`; stubbed-provider `test/gmail-api.test.ts` / `test/gmail-oauth.test.ts`. Frontend `test/email-delivery.test.ts` checks diagnostics/translations and preservation of rows and search during data refresh. Use the existing isolated test database configuration; never run mutation fixtures against the working database.

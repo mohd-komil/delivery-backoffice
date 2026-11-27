@@ -9,39 +9,52 @@ import { timeStandardDetailSchema, timeStandardFieldsSchema, timeStandardSchema,
 import { operationApplies, serviceTypeSchema, type ServiceType } from '@/lib/service-types';
 import { workTimeOperations, workTimeRateInputSchema } from '@/lib/work-times';
 import { formatDateTime } from '@/lib/time';
-import { ActionForm, Empty, Field, optionalText, textField } from './ui';
+import { ActionForm, Empty, Field, Notice, optionalText, textField } from './ui';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { DataTable } from './ui/data-table';
 import { deliveryServiceLabel } from './delivery-detail-presentation';
-import { PlanningEditor, PlanningHistory, PlanningReadState, PlanningReason, usePlanningCommand, usePlanningRead } from './planning-reference-common';
+import { PlanningAvailabilityForm, PlanningDeleteForm, PlanningEditor, PlanningHistory, PlanningReadState, PlanningReason, PlanningRecordActions, PlanningRecordMetadata, usePlanningCommand, usePlanningRead, type PlanningRecordMode } from './planning-reference-common';
 
 export function PlanningTimeStandards({ active }: { active: boolean }) {
   const t = useTranslations('planning'); const deliveryText = useTranslations('delivery'); const locale = useLocale();
   const read = usePlanningRead('/planning/time-standards', timeStandardsListSchema, active);
   const [search, setSearch] = useState(''); const [status, setStatus] = useState('all'); const [revision, setRevision] = useState(0);
-  const [editing, setEditing] = useState<{ base: TimeStandard | null } | null>(null);
+  const [editing, setEditing] = useState<{ base: TimeStandard | null; mode: PlanningRecordMode } | null>(null);
   function refresh() { read.refresh(); setRevision((value) => value + 1); }
   const query = search.trim().toLocaleLowerCase();
   const rows = read.data?.filter((item) => `${item.name} ${item.unit} ${item.category ?? ''} ${item.sourceReference}`.toLocaleLowerCase().includes(query)
     && (status === 'all' || (status === 'disabled' ? !item.enabled : item.enabled && item.status === status))) ?? [];
   return <>
-    <div className="flex flex-wrap items-start justify-between gap-3"><p className="max-w-3xl text-sm text-muted-foreground">{t('standardsHelp')}</p><div className="flex gap-2"><Button variant="outline" disabled={read.loading} onClick={refresh}>{t('refresh')}</Button><Button onClick={() => setEditing({ base: null })}>{t('add')}</Button></div></div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><p className="max-w-3xl text-sm text-muted-foreground">{t('standardsHelp')}</p><div className="flex gap-2"><Button variant="outline" disabled={read.loading} onClick={refresh}>{t('refresh')}</Button><Button onClick={() => setEditing({ base: null, mode: 'edit' })}>{t('add')}</Button></div></div>
     <div className="mt-4 grid gap-x-4 sm:grid-cols-2"><Field label={t('search')}><Input value={search} onChange={(event) => setSearch(event.target.value)} /></Field><Field label={t('status')}><Combobox value={status} onChange={(event) => setStatus(event.target.value)}>{(['all', 'draft', 'confirmed', 'disabled'] as const).map((value) => <option key={value} value={value}>{t(value)}</option>)}</Combobox></Field></div>
     <PlanningReadState data={read.data !== null} failure={read.failure} loading={read.loading} retry={refresh} />
-    {read.data ? <DataTable caption={t('standards')} resetKey={`${search}:${status}`} header={<tr><th>{t('name')}</th><th>{t('service')}</th><th>{t('rates')}</th><th>{t('status')}</th><th>{t('updated')}</th><th><span className="sr-only">{t('edit')}</span></th></tr>}
-      rows={rows.map((item) => <tr key={item.id}><th scope="row" className="text-sm font-medium normal-case">{item.name}<span className="cell-sub">{item.category}</span></th><td>{deliveryServiceLabel(deliveryText, item.service)}<span className="cell-sub">{item.unit}</span></td><td><StandardRates item={item} /><span className="cell-sub">{t(item.basis)}</span></td><td><span className={`badge ${item.enabled && item.status === 'confirmed' ? 'success' : 'warning'}`}>{t(item.enabled ? item.status : 'disabled')}</span></td><td className="text-xs">{formatDateTime(item.updatedAt, locale)}</td><td><Button size="sm" variant="outline" disabled={!read.ready} onClick={() => setEditing({ base: item })}>{t('edit')}</Button></td></tr>)} emptyRow={<tr><td colSpan={6}><Empty title={t('noResults')} /></td></tr>} /> : null}
-    {editing && active ? <TimeStandardEditor key={editing.base?.id ?? 'new'} initial={editing.base} revision={revision} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh(); }} /> : null}
+    {read.data ? <DataTable caption={t('standards')} resetKey={`${search}:${status}`} header={<tr><th>{t('name')}</th><th>{t('service')}</th><th>{t('rates')}</th><th>{t('status')}</th><th>{t('updated')}</th><th>{t('actions')}</th></tr>}
+      rows={rows.map((item) => <tr key={item.id}><th scope="row" className="text-sm font-medium normal-case">{item.name}<span className="cell-sub">{item.category}</span></th><td>{deliveryServiceLabel(deliveryText, item.service)}<span className="cell-sub">{item.unit}</span></td><td><StandardRates item={item} /><span className="cell-sub">{t(item.basis)}</span></td><td><span className={`badge ${item.enabled && item.status === 'confirmed' ? 'success' : 'warning'}`}>{t(item.enabled ? item.status : 'disabled')}</span></td><td className="text-xs">{formatDateTime(item.updatedAt, locale)}</td><td><PlanningRecordActions disabled={!read.ready} availabilityLabel={t(item.enabled ? 'disable' : 'enable')} onChoose={(mode) => setEditing({ base: item, mode })} /></td></tr>)} emptyRow={<tr><td colSpan={6}><Empty title={t('noResults')} /></td></tr>} /> : null}
+    {editing && active ? <TimeStandardEditor key={editing.base?.id ?? 'new'} initial={editing.base} initialMode={editing.mode} revision={revision} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); refresh(); }} /> : null}
   </>;
 }
 
-function TimeStandardEditor({ initial, revision, onClose, onSaved }: { initial: TimeStandard | null; revision: number; onClose: () => void; onSaved: () => void }) {
+function TimeStandardEditor({ initial, initialMode, revision, onClose, onSaved }: { initial: TimeStandard | null; initialMode: PlanningRecordMode; revision: number; onClose: () => void; onSaved: () => void }) {
   const t = useTranslations('planning'); const [base, setBase] = useState(initial); const command = usePlanningCommand();
+  const [mode, setMode] = useState(initialMode);
   const read = usePlanningRead(initial ? `/planning/time-standards/${initial.id}` : null, timeStandardDetailSchema, true, revision);
   const latest = read.data?.item ?? base;
+  const deleted = latest?.deletedAt !== undefined;
+  const availabilityLabel = t(base?.enabled ? 'disable' : 'enable');
+  function chooseMode(next: PlanningRecordMode) { setBase(latest); setMode(next); }
   return <PlanningEditor title={base?.name ?? t('standards')} onClose={onClose} refresh={initial ? read.refresh : undefined} loading={read.loading}>
     <PlanningReadState data={base !== null} failure={read.failure} loading={read.loading} retry={read.refresh} />
-    <ActionForm dataVersion={latest?.version} onResetDraft={() => setBase(latest)} submitDisabled={initial !== null && !read.ready} submitLabel={t('save')} successMessage={t('saved')} onSubmit={async (data) => {
+    {latest ? <><PlanningRecordMetadata {...latest} /><p className="mb-3 text-xs text-muted-foreground">{t(latest.enabled ? latest.status : 'disabled')}</p></> : null}
+    {deleted ? <Notice>{t('alreadyDeleted')}</Notice> : null}
+    {(mode !== 'edit' || deleted) && latest ? <StandardSnapshot item={latest} /> : null}
+    {mode === 'view' && !deleted ? <div className="mt-4"><PlanningRecordActions disabled={!read.ready} availabilityLabel={availabilityLabel} onChoose={chooseMode} /></div> : null}
+    {mode === 'delete' && latest && read.data ? <PlanningDeleteForm path={`/planning/time-standards/${latest.id}`} version={latest.version} canDelete={read.data.canDelete} deleteBlockers={read.data.deleteBlockers} disabled={!read.ready}
+      availabilityLabel={availabilityLabel} onAvailability={() => chooseMode('availability')} onDeleted={onSaved} /> : null}
+    {mode === 'availability' && base && latest && !deleted ? <><p className="mt-4 text-sm text-muted-foreground">{t('availableHelp')}</p><PlanningAvailabilityForm version={latest.version} disabled={!read.ready} label={availabilityLabel} onResetDraft={() => setBase(latest)}
+      onConfirm={async (reason) => { const fields = timeStandardFieldsSchema.strip().parse(base); const saved = await command(`/planning/time-standards/${base.id}`, timeStandardSchema,
+        { ...fields, enabled: !base.enabled, version: base.version, reason }, 'PATCH'); onSaved(); return saved.version; }} /></> : null}
+    {mode === 'edit' && !deleted ? <ActionForm dataVersion={latest?.version} onResetDraft={() => setBase(latest)} submitDisabled={initial !== null && !read.ready} submitLabel={t('save')} successMessage={t('saved')} onSubmit={async (data) => {
       const service = serviceTypeSchema.parse(textField(data, 'service'));
       const fields = timeStandardFieldsSchema.parse({ name: textField(data, 'name'), service, unit: textField(data, 'unit'), category: optionalText(data, 'category'),
         rates: { deliveryMinutesPerUnit: operationApplies(service, 'delivery') ? workTimeRateInputSchema.parse(textField(data, 'deliveryMinutesPerUnit')) : null,
@@ -51,7 +64,7 @@ function TimeStandardEditor({ initial, revision, onClose, onSaved }: { initial: 
         status: textField(data, 'status'), enabled: data.get('enabled') === 'on' });
       const saved = await command(base ? `/planning/time-standards/${base.id}` : '/planning/time-standards', timeStandardSchema,
         { ...fields, reason: textField(data, 'reason'), ...(base ? { version: base.version } : {}) }, base ? 'PATCH' : 'POST'); onSaved(); return saved.version;
-    }}><StandardFields item={base} /><PlanningReason /></ActionForm>
+    }}><StandardFields item={base} /><PlanningReason /></ActionForm> : null}
     {read.data ? <PlanningHistory entries={read.data.history.map((event) => ({ ...event, snapshot: <StandardSnapshot item={event.after} /> }))} /> : null}
   </PlanningEditor>;
 }

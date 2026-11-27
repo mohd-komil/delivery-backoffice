@@ -12,7 +12,7 @@ import { applicationMigrations, Database, makeDataSource, rows } from '../src/da
 import { destinationAddressKey } from '../src/domain/destination-address';
 import { createDelivery, type Delivery } from '../src/domain/model';
 import { hashPassword } from '../src/identity/identity';
-import { DeliveryStore } from '../src/operations/store';
+import { testDeliveryStore } from './support/delivery-store';
 import { GeoapifyClient, type GeoapifyLookupResult } from '../src/routing/geoapify-client';
 import { GeocodingResponseSchema } from '../src/routing/geocoding';
 
@@ -66,7 +66,7 @@ void test('Address geocoding keeps real guards, scoped PostgreSQL cache, quota a
   assert.match(schema, /^geocoding_http_[0-9a-f]{32}$/);
   const control = makeDataSource(true);
   const database = new GeocodingDatabase(schema);
-  const store = new DeliveryStore(database);
+  const store = testDeliveryStore(database);
   const password = randomBytes(24).toString('base64url');
   let created = false;
   let app: NestExpressApplication | undefined;

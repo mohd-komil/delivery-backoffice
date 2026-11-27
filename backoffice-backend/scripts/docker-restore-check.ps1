@@ -1,11 +1,13 @@
 param(
     [Parameter(Mandatory = $true)][string]$BackupDirectory,
-    [ValidateRange(1024, 65535)][int]$ApiPort = 3021
+    [ValidateRange(1024, 65535)][int]$ApiPort = 3021,
+    [switch]$ValidateOnly
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 . (Join-Path $PSScriptRoot 'docker-state.ps1')
+. (Join-Path $PSScriptRoot 'docker-recovery-context.ps1')
 
 # This restores only into a new project. It never stops, starts, queries or mounts
 # the current project's data, and it deliberately leaves the restored API stopped.
@@ -64,13 +66,8 @@ Assert-OrdinaryPath $backupPath $true
 $manifestPath = Join-Path $backupPath 'docker-backup-manifest.json'
 Assert-OrdinaryPath $manifestPath $false
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
-if ($manifest.formatVersion -ne 1 -or $manifest.project -cne 'delivery-backoffice' -or
-    $manifest.writersStopped -ne $true -or $manifest.containsPrivateRecoverySecrets -ne $true -or
-    $manifest.backupId -cne [IO.Path]::GetFileName($backupPath) -or
-    $manifest.backupId -notmatch '^docker_[0-9]{8}T[0-9]{6}Z_[a-f0-9]{8}$' -or
-    $manifest.serverVersion -notmatch '^18\.6(?:\s|$)') {
-    throw 'Expected a completed stopped-writer Docker PostgreSQL 18.6 backup manifest.'
-}
+Assert-RecoveryManifest $manifest
+if ($manifest.backupId -cne [IO.Path]::GetFileName($backupPath)) { throw 'Backup directory and manifest identity differ.' }
 $databases = @('delivery_backoffice', 'odoo_mock', 'delivery_backoffice_test')
 $archiveNames = @('application.dump', 'source.dump', 'test.dump', 'globals.sql', 'app-data.tar')
 if ((@($manifest.archives.Keys | Sort-Object) -join '|') -cne (@($archiveNames | Sort-Object) -join '|')) {
@@ -85,17 +82,32 @@ foreach ($database in $databases) {
 $backupSecrets = Join-Path $backupPath 'secrets'
 Assert-OrdinaryPath $backupSecrets $true
 $secretNames = @('admin_password', 'app_password', 'source_owner_password', 'source_reader_password', 'database_url', 'test_database_url', 'odoo_database_url')
-if ((@($manifest.recoverySecrets | ForEach-Object { $_.name } | Sort-Object) -join '|') -cne
-    (@($secretNames | Sort-Object) -join '|')) { throw 'Recovery secret inventory is unexpected.' }
+$actualSecretNames = @($manifest.recoverySecrets | ForEach-Object { $_.name })
+if (@($actualSecretNames | Select-Object -Unique).Count -ne $actualSecretNames.Count -or
+    @($secretNames | Where-Object { $_ -notin $actualSecretNames }).Count -ne 0) { throw 'Recovery secret inventory is incomplete or duplicated.' }
+if ($manifest.formatVersion -eq 1 -and $actualSecretNames.Count -ne $secretNames.Count) { throw 'Legacy recovery secret inventory differs.' }
 foreach ($secret in $manifest.recoverySecrets) {
+    Assert-RecoverySecretName $secret.name
     $path = Join-Path $backupSecrets $secret.name
     Assert-Hash $path $secret.sha256
     if ((Get-Item -LiteralPath $path).Length -ne $secret.size -or $secret.size -le 0) {
         throw 'Recovery secret size differs from the completed backup.'
     }
 }
-foreach ($connection in @(@('database_url', 'delivery_backoffice', 'delivery_app'),
-        @('test_database_url', 'delivery_backoffice_test', 'delivery_app'), @('odoo_database_url', 'odoo_mock', 'odoo_reader'))) {
+if ($manifest.formatVersion -eq 2) {
+    $names = @()
+    foreach ($file in $manifest.configurationFiles) {
+        if ($file.name -notmatch '^[0-9]{2}-[a-zA-Z0-9_.-]+$' -or $file.name -in $names) { throw 'Unexpected or duplicated saved configuration filename.' }
+        $names += $file.name
+        $path = Join-Path (Join-Path $backupPath 'configuration') $file.name
+        Assert-Hash $path $file.sha256
+        if ((Get-Item -LiteralPath $path).Length -ne $file.size) { throw 'Saved configuration size differs from backup.' }
+    }
+    if ($names.Count -eq 0) { throw 'Current-format backup is missing saved configuration.' }
+}
+$recoveryConnections = @(@('database_url', 'delivery_backoffice', 'delivery_app'), @('test_database_url', 'delivery_backoffice_test', 'delivery_app'))
+if ($manifest.formatVersion -eq 1 -or $manifest.sourceMode -ceq 'mock') { $recoveryConnections += ,@('odoo_database_url', 'odoo_mock', 'odoo_reader') }
+foreach ($connection in $recoveryConnections) {
     $uri = [Uri](Get-Content -LiteralPath (Join-Path $backupSecrets $connection[0]) -Raw).Trim()
     if ($uri.Scheme -notin @('postgres', 'postgresql') -or $uri.Host -cne 'db' -or $uri.Port -ne 55432 -or
         $uri.AbsolutePath -cne ('/' + $connection[1]) -or $uri.UserInfo.Split(':')[0] -cne $connection[2] -or
@@ -105,18 +117,19 @@ $bootstrapRole = 'restore_bootstrap'
 if ((Get-Content -LiteralPath (Join-Path $backupPath 'globals.sql') -Raw).Contains($bootstrapRole)) {
     throw 'The backup globals already mention the reserved recovery bootstrap role.'
 }
-if ($ApiPort -in @(3000, 3001, 3002, 3010, 3011, 3012, 55432, 55433)) {
+if ($ApiPort -in @(3000, 3001, 3002, 3010, 3011, 3012, 3030, 3031, 3032, 55432, 55433)) {
     throw 'The recovery API port must not reuse a current application, demo or database port.'
 }
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $ApiPort)
 try { $listener.Start() } finally { $listener.Stop() }
 
 # Resolve tags once; the Compose file and temporary tools then use the actual IDs.
-$images = [ordered]@{
-    postgres = Resolve-Image 'postgres:18.6-bookworm'
-    backend = Resolve-Image 'delivery-backoffice-backend:0.1.0'
-    tools = Resolve-Image 'delivery-backoffice-tools:0.1.0'
+$images = if ($manifest.formatVersion -eq 2) {
+    [ordered]@{ postgres = Resolve-Image $manifest.images.postgres; backend = Resolve-Image $manifest.images.backend; tools = Resolve-Image $manifest.images.tools }
+} else {
+    [ordered]@{ postgres = Resolve-Image 'postgres:18.6-bookworm'; backend = Resolve-Image 'delivery-backoffice-backend:0.1.0'; tools = Resolve-Image 'delivery-backoffice-tools:0.1.0' }
 }
+if ($ValidateOnly) { Write-Output 'Backup archives, private settings, target port and source image IDs validated. No restore resources were created.'; return }
 $runId = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '_' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $project = 'delivery-restore-' + $runId.ToLowerInvariant().Replace('_', '-')
 $pgVolume = $project + '_pg-data'
@@ -144,7 +157,26 @@ foreach ($secret in $manifest.recoverySecrets) {
     Copy-Item -LiteralPath (Join-Path $backupSecrets $secret.name) -Destination (Join-Path $secretDirectory $secret.name)
     Assert-Hash (Join-Path $secretDirectory $secret.name) $secret.sha256
 }
+if ($manifest.formatVersion -eq 2) {
+    $configurationDirectory = Join-Path $runDirectory 'original-configuration-disabled'
+    New-Item -ItemType Directory -Path $configurationDirectory | Out-Null
+    foreach ($file in $manifest.configurationFiles) {
+        Copy-Item -LiteralPath (Join-Path (Join-Path $backupPath 'configuration') $file.name) -Destination (Join-Path $configurationDirectory $file.name)
+        Assert-Hash (Join-Path $configurationDirectory $file.name) $file.sha256
+    }
+}
+if ($manifest.formatVersion -eq 2 -and $manifest.sourceMode -ceq 'odoo18') {
+    # Keep the original source connection private for a separately approved recovery.
+    # Verification must never contact or import the external Odoo database.
+    Copy-Item -LiteralPath (Join-Path $secretDirectory 'odoo_database_url') -Destination (Join-Path $secretDirectory 'original_odoo_database_url')
+    $readerPassword = (Get-Content -LiteralPath (Join-Path $secretDirectory 'source_reader_password') -Raw).Trim()
+    $isolatedSource = 'postgresql://odoo_reader:' + [Uri]::EscapeDataString($readerPassword) + '@db:55432/odoo_mock'
+    [IO.File]::WriteAllText((Join-Path $secretDirectory 'odoo_database_url'), $isolatedSource, [Text.UTF8Encoding]::new($false))
+    $readerPassword = $null; $isolatedSource = $null
+}
 $composePath = Join-Path $runDirectory 'compose.yaml'
+$disabledGoogleSettings = Join-Path $runDirectory 'google-maps-disabled.json'
+[IO.File]::WriteAllText($disabledGoogleSettings, 'null', [Text.UTF8Encoding]::new($false))
 $composeArguments = @('--project-name', $project, '--file', $composePath)
 $connections = @('database_url', 'test_database_url', 'odoo_database_url')
 $secrets = [ordered]@{ bootstrap_password = @{ file = (Join-Path $secretDirectory 'bootstrap_password') } }
@@ -178,9 +210,16 @@ $compose = [ordered]@{
                 BACKOFFICE_RUNTIME = 'docker'; NODE_ENV = 'production'; PORT = '3001'
                 FRONTEND_ORIGIN = 'http://127.0.0.1:3000'; CREW_FRONTEND_ORIGIN = 'http://127.0.0.1:3002'
                 ROUTE_PUBLICATION_ENABLED = 'true'
+                # Intentionally no provider settings/credentials in the verification API.
+                ODOO_SOURCE_MODE = 'mock'; ODOO_SOURCE_INSTANCE = 'odoo_mock'
+                ROAD_ROUTING_PROVIDER = 'none'; GEOAPIFY_SETTINGS_FILE = '/run/recovery-disabled/geoapify.json'
             }
             secrets = $connections
-            volumes = @(@{ type = 'volume'; source = 'app-data'; target = '/app/.local'; volume = @{ nocopy = $true } })
+            volumes = @(
+                @{ type = 'volume'; source = 'app-data'; target = '/app/.local'; volume = @{ nocopy = $true } },
+                # A restored fallback settings file must not silently reactivate Google.
+                @{ type = 'bind'; source = $disabledGoogleSettings; target = '/app/.local/google-maps.json'; read_only = $true; bind = @{ create_host_path = $false } }
+            )
             ports = @('127.0.0.1:' + $ApiPort + ':3001')
             # Docker suppresses published ports for an internal-only container.
             # Only the API joins this second project-owned bridge; PostgreSQL
@@ -205,6 +244,7 @@ $metadata = [ordered]@{
     apiPort = $ApiPort; apiUrl = ('http://127.0.0.1:' + $ApiPort + '/api'); images = $images
     volumes = @($pgVolume, $appVolume); network = $network; hostNetwork = $hostNetwork
     backendStarted = $false; externalDemoFileBindingsIncluded = $false
+    sourceProject = $manifest.project; externalProvidersEnabled = $false; remoteSourceIncluded = $false
 }
 Write-Json (Join-Path $runDirectory 'run.json') $metadata
 
@@ -235,6 +275,7 @@ function Assert-RestoreTarget {
     if ($networkState.Internal -ne $true -or $networkState.Labels.'com.docker.compose.project' -cne $project) {
         throw 'Recovery network must be internal and owned by this project.'
     }
+    return [string]$container
 }
 
 $fileRestoreScript = @'
@@ -290,13 +331,13 @@ try {
     Restore-Compose @('up', '-d', '--wait', '--wait-timeout', '120', 'db')
     Docker-Checked -Arguments @('volume', 'create', '--label', ('com.docker.compose.project=' + $project),
         '--label', 'com.docker.compose.volume=app-data', $appVolume) | Out-Null
-    Assert-RestoreTarget
+    $restoreDbContainer = Assert-RestoreTarget
     $existingDatabases = Restore-Compose @('exec', '-T', 'db', 'psql', '-X', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1',
         '-U', $bootstrapRole, '-d', 'postgres', '-c', "SELECT datname FROM pg_database WHERE datname NOT IN ('postgres','template0','template1') ORDER BY datname")
     if (@($existingDatabases | Where-Object { $_ -ne '' }).Count) { throw 'Recovery database cluster was not empty.' }
     $phase = 'restore_globals'
     # Suppress SQL diagnostics: a failing ALTER ROLE can include a password hash.
-    $globalsOutput = & docker compose @composeArguments exec -T db psql -X -q -v ON_ERROR_STOP=1 -U $bootstrapRole -d postgres -f /restore-backup/globals.sql 2>&1
+    $globalsOutput = & docker exec $restoreDbContainer psql -X -q -v ON_ERROR_STOP=1 -U $bootstrapRole -d postgres -f /restore-backup/globals.sql 2>&1
     if ($LASTEXITCODE -ne 0) {
         $globalsOutput | Set-Content -LiteralPath (Join-Path $runDirectory 'private-globals-restore-error.txt') -Encoding utf8
         throw 'Globals restoration failed; private diagnostics retained in this run directory.'
@@ -304,9 +345,9 @@ try {
     $globalsOutput = $null
     foreach ($entry in @(@('delivery_backoffice', 'application.dump'), @('odoo_mock', 'source.dump'), @('delivery_backoffice_test', 'test.dump'))) {
         $phase = 'restore_' + $entry[0]
-        Assert-RestoreTarget
-        Restore-Compose @('exec', '-T', 'db', 'pg_restore', '--list', ('/restore-backup/' + $entry[1])) | Out-Null
-        Restore-Compose @('exec', '-T', 'db', 'pg_restore', '--exit-on-error', '--create', '-U', $bootstrapRole,
+        $restoreDbContainer = Assert-RestoreTarget
+        Docker-Checked -Arguments @('exec', $restoreDbContainer, 'pg_restore', '--list', ('/restore-backup/' + $entry[1])) | Out-Null
+        Docker-Checked -Arguments @('exec', $restoreDbContainer, 'pg_restore', '--exit-on-error', '--create', '-U', $bootstrapRole,
             '--dbname', 'postgres', ('/restore-backup/' + $entry[1]))
     }
     $phase = 'restore_files'
@@ -321,8 +362,8 @@ try {
     $actualStructures = [ordered]@{}
     $differences = @()
     foreach ($database in $databases) {
-        $actualSnapshots[$database] = Database-Snapshot $database -Container -ComposeArguments $composeArguments
-        $actualStructures[$database] = Database-StructureSnapshot $database -ComposeArguments $composeArguments
+        $actualSnapshots[$database] = Database-Snapshot $database -Container -ContainerId $restoreDbContainer
+        $actualStructures[$database] = Database-StructureSnapshot $database -ContainerId $restoreDbContainer
         if ((Json-Text $manifest.snapshots[$database]) -cne (Json-Text $actualSnapshots[$database])) {
             $differences += [ordered]@{ database = $database; category = 'rows_and_sequences'; expected = $manifest.snapshots[$database]; actual = $actualSnapshots[$database] }
         }
@@ -337,10 +378,17 @@ try {
     }
     Write-Json (Join-Path $runDirectory 'restored-database-snapshots.json') $actualSnapshots
     Write-Json (Join-Path $runDirectory 'restored-database-structures.json') $actualStructures
+    if ($manifest.formatVersion -eq 2) {
+        $actualCluster = Database-ClusterSnapshot -ContainerId $restoreDbContainer
+        Write-Json (Join-Path $runDirectory 'restored-cluster.json') $actualCluster
+        if ((Json-Text $manifest.cluster) -cne (Json-Text $actualCluster)) {
+            $differences += [ordered]@{ category = 'cluster_roles_permissions_settings'; expected = $manifest.cluster; actual = $actualCluster }
+        }
+    }
     Write-Json (Join-Path $runDirectory 'differences.json') @($differences)
     $phase = 'verify_file_records'
     $recordsSql = "SELECT COALESCE(json_agg(t ORDER BY id),'[]'::json)::text FROM (SELECT id::text,size,status FROM public.file_record) t"
-    $recordJson = Query-Database 'delivery_backoffice' $recordsSql -Container -ComposeArguments $composeArguments
+    $recordJson = Query-Database 'delivery_backoffice' $recordsSql -Container -ContainerId $restoreDbContainer
     $records = ($recordJson -join "`n") | ConvertFrom-Json -NoEnumerate
     $filesByName = @{}
     foreach ($file in $manifest.appData.files) { $filesByName[$file.name] = $file }
@@ -360,7 +408,9 @@ try {
         readyApplicationFilesVerified = $readyCount; applicationFileRecords = @($records).Count
         physicalApplicationFiles = @($manifest.appData.files).Count; backendStarted = $false
         externalDemoFileBindingsIncluded = $false
-        scope = 'Three database archives and main app-data only. Separate host-bound demo evidence is not included.'
+        sourceProject = $manifest.project; externalProvidersEnabled = $false; remoteSourceIncluded = $false
+        clusterPermissionsVerified = ($manifest.formatVersion -eq 2 -and (Json-Text $manifest.cluster) -ceq (Json-Text $actualCluster))
+        scope = 'Three local database archives, app-data and privately retained configuration. External Odoo, outbound mail, geocoding and road providers are disabled; separate host-bound evidence is not included.'
     }
     Write-Json (Join-Path $runDirectory 'verification.json') $result
     if ($differences.Count) {

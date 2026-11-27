@@ -23,7 +23,7 @@ export const RouteManualEstimateSchema = z.object({
   minutes: z.number().int().min(0).max(1440),
   context: z.object({ from: RoutePointContextSchema, to: RoutePointContextSchema }).strict().optional(),
 }).strict();
-export const RouteTravelSourceSchema = z.enum(['demo', 'local_demo', 'manual', 'google']);
+export const RouteTravelSourceSchema = z.enum(['demo', 'local_demo', 'manual', 'google', 'osrm']);
 export const RouteTravelEstimateSchema = RouteManualEstimateSchema.extend({ source: RouteTravelSourceSchema });
 export type RouteTravelEstimate = z.infer<typeof RouteTravelEstimateSchema>;
 

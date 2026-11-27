@@ -15,6 +15,8 @@ import { OperationsModule } from './operations/module';
 import { OperationsController } from './operations/controller';
 import { Importer } from './integration/importer';
 import { ImportGeocoding } from './integration/import-geocoding';
+import { ImportDocuments } from './integration/import-documents';
+import { CdnDocuments } from './integration/cdn-documents';
 import { SourceReview } from './integration/source-review';
 import { apiDocument } from './openapi';
 import { CrewModule } from './crew/controller';
@@ -22,6 +24,8 @@ import { CREW_FINISH_JSON_MAX_BYTES } from './crew/contracts';
 import { RoutingModule } from './routing/module';
 import { DispatcherModule } from './dispatcher/module';
 import { TimeStandardsModule } from './planning/time-standards-module';
+import { EmailMonitorModule } from './operations/email-monitor';
+import { DOCUMENT_UPLOAD_JSON_MAX_BYTES } from './evidence/files';
 
 export { OperationsModule } from './operations/module';
 
@@ -57,34 +61,53 @@ class SystemController {
   }
   @Get('openapi.json') openapi() {return apiDocument();}
 }
-@Module({imports:[OperationsModule,RoutingModule],providers:[Importer,ImportGeocoding,SourceReview],exports:[Importer,SourceReview]})
+@Module({imports:[OperationsModule,RoutingModule],providers:[Importer,ImportGeocoding,ImportDocuments,CdnDocuments,SourceReview],exports:[Importer,SourceReview]})
 export class IntegrationModule {}
-@Module({imports:[DatabaseModule,IdentityModule,OperationsModule,IntegrationModule,CrewModule,RoutingModule,DispatcherModule,TimeStandardsModule],controllers:[SystemController,OperationsController],providers:[{provide:APP_GUARD,useClass:AccessGuard}]})
+@Module({imports:[DatabaseModule,IdentityModule,OperationsModule,IntegrationModule,CrewModule,RoutingModule,DispatcherModule,TimeStandardsModule,EmailMonitorModule],controllers:[SystemController,OperationsController],providers:[{provide:APP_GUARD,useClass:AccessGuard}]})
 export class AppModule {}
 
-function isCrewFinishJson(request: IncomingMessage): boolean {
-  if (request.method !== 'POST' || request.headers['content-type']?.split(';')[0]?.trim().toLowerCase() !== 'application/json') return false;
-  const path = request.url?.split('?')[0] ?? '';
-  const visitId = /^\/api\/crew\/visits\/([^/]+)\/finish\/?$/i.exec(path)?.[1];
-  return IdSchema.safeParse(visitId).success;
+const crewFinishUpload = /^\/api\/crew\/visits\/([^/]+)\/finish\/?$/i;
+const crewIssueUpload = /^\/api\/crew\/visits\/([^/]+)\/issues\/?$/i;
+const deliveryFileUpload = /^\/api\/deliveries\/([^/]+)\/files\/?$/i;
+
+function uploadId(request: IncomingMessage, route: RegExp): string | undefined {
+  if (request.method !== 'POST') return undefined;
+  return route.exec(request.url?.split('?', 1)[0] ?? '')?.[1];
+}
+
+function isLargeUploadJson(request: IncomingMessage, route: RegExp): boolean {
+  const contentType = request.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase();
+  return contentType === 'application/json' && IdSchema.safeParse(uploadId(request, route)).success;
 }
 
 export function configureApplication(app:NestExpressApplication) {
   app.setGlobalPrefix('api');
-  app.use(['/api/crew', '/api/deliveries', '/api/routes', '/api/participants', '/api/crews', '/api/templates', '/api/dispatcher', '/api/planning'], (_request: unknown, response: Response<unknown>, next: NextFunction) => {
+  app.use(['/api/crew', '/api/deliveries', '/api/routes', '/api/participants', '/api/crews', '/api/templates', '/api/dispatcher', '/api/planning', '/api/email-delivery', '/api/calendar', '/api/public/visit-confirmation'], (_request: unknown, response: Response<unknown>, next: NextFunction) => {
     response.setHeader('Cache-Control', 'private, no-store');
     next();
   });
   // The separate frontend and API use different loopback ports but the same site.
   app.use(helmet({crossOriginResourcePolicy:{policy:'same-site'}}));
-  app.useBodyParser('json', { limit: CREW_FINISH_JSON_MAX_BYTES, type: isCrewFinishJson });
-  app.useBodyParser('json',{limit:'8mb'});
   const backofficeCors = {origin:config().FRONTEND_ORIGIN,credentials:true,methods:['GET','POST','PATCH','DELETE','OPTIONS'],allowedHeaders:['Content-Type']};
   app.enableCors((request: Request, callback) => {
     // Crew requests use a same-origin proxy. Cookies on loopback can span ports.
     const crew = /^\/api\/crew(?:\/|$)/i.test(request.path);
     callback(null, crew ? { origin: false } : backofficeCors);
   });
+  const access = app.get(AccessGuard);
+  app.use((request: Request, response: Response<unknown>, next: NextFunction) => {
+    const scope = uploadId(request, crewFinishUpload) || uploadId(request, crewIssueUpload)
+      ? 'crew' : uploadId(request, deliveryFileUpload) ? 'backoffice' : undefined;
+    if (!scope) { next(); return; }
+    // Admit the session before reading JSON. The route guard rechecks it before executing the command.
+    void access.authorizeUpload(request, scope).then(() => next(), (error: unknown) => {
+      response.setHeader('Connection', 'close');
+      next(error);
+    });
+  });
+  app.useBodyParser('json', { limit: CREW_FINISH_JSON_MAX_BYTES, type: (request) => isLargeUploadJson(request, crewFinishUpload) });
+  app.useBodyParser('json', { limit: DOCUMENT_UPLOAD_JSON_MAX_BYTES, type: (request) => isLargeUploadJson(request, deliveryFileUpload) });
+  app.useBodyParser('json',{limit:'8mb'});
   app.useGlobalFilters(new Errors());
   return app;
 }

@@ -17,6 +17,8 @@
     "demo:gianluca": "tsx scripts/demo-gianluca.ts",
     "demo:italian-participants": "tsx scripts/italian-participants.ts",
     "openapi": "tsx scripts/openapi.ts",
+    "gmail:connect": "tsx scripts/gmail-connect.ts",
+    "gmail:test": "tsx scripts/gmail-test.ts",
     "import": "tsx scripts/import.ts",
     "import:watch": "tsx scripts/import.ts --watch"
   },
@@ -26,6 +28,7 @@
     "@nestjs/platform-express": "^12.3.2",
     "dotenv": "17.2.3",
     "helmet": "8.1.0",
+    "nodemailer": "10.6.0",
     "pdf-lib": "^1.17.1",
     "pg": "8.16.3",
     "reflect-metadata": "0.2.2",

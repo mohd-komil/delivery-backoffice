@@ -1,4 +1,8 @@
 export const en = {
+  demoTitle: 'DEMO location', demoHelp: 'Public demonstration point; not a confirmed unloading entrance.',
+  demoSavedAt: 'DEMO point saved by {name} on {date}', demoCoordinatesHelp: 'These are demonstration coordinates. Editing them keeps the DEMO label.',
+  demoConfirmation: 'I checked these DEMO coordinates. This does not confirm an unloading entrance.',
+  demoSave: 'Save DEMO coordinates', demoSavedToast: 'DEMO coordinates saved', demoMapInstructions: 'Click or drag to adjust the DEMO point. Its label stays attached.',
   open: 'Review unloading entrance',
   title: 'Unloading entrance',
   description: 'Choose the entrance the crew should use for unloading. The saved point is available on later visits to the same destination.',
@@ -54,6 +58,10 @@ export const en = {
 type Messages = Record<keyof typeof en, string>;
 
 export const it = {
+  demoTitle: 'Posizione DEMO', demoHelp: 'Punto pubblico dimostrativo; non è un accesso confermato per lo scarico.',
+  demoSavedAt: 'Punto DEMO salvato da {name} il {date}', demoCoordinatesHelp: 'Queste sono coordinate dimostrative. Modificandole, l’etichetta DEMO rimane.',
+  demoConfirmation: 'Ho verificato queste coordinate DEMO. Questo non conferma un accesso per lo scarico.',
+  demoSave: 'Salva coordinate DEMO', demoSavedToast: 'Coordinate DEMO salvate', demoMapInstructions: 'Fai clic o trascina per modificare il punto DEMO. La sua etichetta rimane.',
   open: 'Verifica accesso per lo scarico',
   title: 'Accesso per lo scarico',
   description: 'Indica l’accesso da usare per lo scarico. Il punto salvato sarà disponibile per le prossime visite alla stessa destinazione.',
@@ -107,6 +115,10 @@ export const it = {
 } satisfies Messages;
 
 export const ru = {
+  demoTitle: 'Точка DEMO', demoHelp: 'Общедоступная демонстрационная точка; не подтверждённый въезд для разгрузки.',
+  demoSavedAt: 'Точку DEMO сохранил(а) {name} · {date}', demoCoordinatesHelp: 'Это демонстрационные координаты. При изменении отметка DEMO сохраняется.',
+  demoConfirmation: 'Я проверил(а) эти координаты DEMO. Это не подтверждает въезд для разгрузки.',
+  demoSave: 'Сохранить координаты DEMO', demoSavedToast: 'Координаты DEMO сохранены', demoMapInstructions: 'Нажмите или перетащите точку DEMO. Её отметка сохранится.',
   open: 'Проверить въезд для разгрузки',
   title: 'Въезд для разгрузки',
   description: 'Укажите, куда бригаде подъехать для разгрузки. Сохранённая точка будет доступна при следующих визитах по этому адресу.',
@@ -160,6 +172,10 @@ export const ru = {
 } satisfies Messages;
 
 export const uz = {
+  demoTitle: 'DEMO nuqtasi', demoHelp: 'Ommaviy namoyish nuqtasi; tasdiqlangan yuk tushirish kirishi emas.',
+  demoSavedAt: 'DEMO nuqtasini {name} {date} sanasida saqlagan', demoCoordinatesHelp: 'Bular namoyish koordinatalari. Ularni o‘zgartirganda DEMO belgisi saqlanadi.',
+  demoConfirmation: 'Ushbu DEMO koordinatalarini tekshirdim. Bu yuk tushirish kirishini tasdiqlamaydi.',
+  demoSave: 'DEMO koordinatalarini saqlash', demoSavedToast: 'DEMO koordinatalari saqlandi', demoMapInstructions: 'DEMO nuqtasini o‘zgartirish uchun bosing yoki suring. Uning belgisi saqlanadi.',
   open: 'Yuk tushirish kirish joyini tekshirish',
   title: 'Yuk tushirish kirish joyi',
   description: 'Brigada yuk tushirish uchun foydalanadigan kirish joyini belgilang. Saqlangan nuqta shu manzilga keyingi tashriflarda ko‘rinadi.',

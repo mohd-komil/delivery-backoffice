@@ -24,6 +24,39 @@ void test('unknown duration stays unknown, instead of inventing thirty minutes',
   assert.equal(routeDraftInputSchema.parse({ ...input, stops: [{ deliveryId: first, workMinutes: null, workDurationSource: 'unknown' }] }).stops[0]?.workMinutes, null);
 });
 
+void test('whole-trip checks distinguish a ready road from an uncalculated draft in every language', async () => {
+  const api = new ApiFixture(); const page = await domHarness(api);
+  const roadPreview = routePreviewSchema.parse({ ...preview(), road: { status: 'ready', provider: 'osrm', encodedPolyline: '_p~iF~ps|U_ulLnnqC_mqNvxq`@' } });
+  try {
+    const { RouteFeasibility } = await import('../src/components/route-planning-controls');
+    for (const locale of ['en', 'it', 'ru', 'uz'] as const) {
+      await page.render(createElement(RouteFeasibility, { stale: false, pointName: (id: string) => id }), locale);
+      const uncalculated = page.container.textContent ?? '';
+      assert.doesNotMatch(uncalculated, /not road calculations|non calcoli stradali|без дорожных расчётов|yo‘llar bo‘yicha hisoblanmagan/);
+      await page.render(createElement(RouteFeasibility, { preview: roadPreview, stale: false, pointName: (id: string) => id }), locale);
+      assert.match(page.container.textContent ?? '', /road network|rete stradale|дорожной сети|ko‘cha tarmog‘i/);
+      assert.match(page.container.textContent ?? '', /manual|manuali|ручное|qo‘lda/i);
+    }
+    assert.equal(api.calls.length, 0);
+  } finally { await page.close(); }
+});
+
+void test('an unchanged OSRM order still identifies the comparison as road based', async () => {
+  const api = new ApiFixture();
+  const current = { ...preview(), road: { status: 'ready', provider: 'osrm', encodedPolyline: '_p~iF~ps|U_ulLnnqC_mqNvxq`@' } };
+  api.defer('/routes/suggest-order', 'POST').reply({ status: 'no_improvement_found', objective: 'travel_minutes', current, suggested: null,
+    deliveryIds: [first, second], travelMinutesSaved: 0, totalMinutesSaved: 0, evaluatedOrders: 2 });
+  const page = await domHarness(api);
+  try {
+    const { RouteOrderSuggestion } = await import('../src/components/route-order-suggestion');
+    await page.render(createElement(RouteOrderSuggestion, { input, preview: preview(), previewStale: false, revision: 0, pointName: (id: string) => id, onApply: () => undefined }));
+    await click(button(page.container, 'Suggest stop order'));
+    await waitFor(() => page.container.textContent?.includes('No better order was found') === true, 'no improvement');
+    assert.match(page.container.textContent ?? '', /Travel follows the routing service’s road network/);
+    assert.doesNotMatch(page.container.textContent ?? '', /not road calculations/);
+  } finally { await page.close(); }
+});
+
 for (const changed of [false, true]) {
   void test(`proposed order requires explicit apply and fresh constraints (changed=${String(changed)})`, async () => {
     const api = new ApiFixture();

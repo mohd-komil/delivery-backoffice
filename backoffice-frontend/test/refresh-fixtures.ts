@@ -102,6 +102,9 @@ export class ApiFixture {
     if (call.pathname === '/dispatcher/owners') return Response.json(this.dispatcherOwners);
     if (call.pathname.startsWith('/dispatcher/queue/') && this.dispatcherDetails.has(call.pathname)) return Response.json(this.dispatcherDetails.get(call.pathname));
     if (call.pathname === '/health') return Response.json({ status: 'ok', sourceKind: 'synthetic' });
+    if (/^\/deliveries\/[0-9a-f-]+\/appointments\/[0-9a-f-]+\/confirmation-email$/u.test(call.pathname)) return Response.json({
+      state: 'disabled', recipient: null, sentAt: null, expiresAt: null, confirmedAt: null, canResend: false, nextRetryAt: null, error: null,
+    });
     if (/^\/deliveries\/[0-9a-f-]+\/source-review$/u.test(call.pathname)) return Response.json({
       deliveryVersion: this.detail.delivery.version, status: 'current', revisionCoverage: 'unavailable', documentCoverage: 'not_mapped',
       acceptedHash: 'a'.repeat(64), candidate: null, canAccept: false, canKeepAccepted: false, blockers: [],
@@ -169,6 +172,23 @@ export function button(scope: ParentNode, text: string): HTMLButtonElement {
   const found = Array.from(scope.querySelectorAll('button')).find((candidate) => candidate.textContent?.trim() === text || candidate.textContent?.trim().replace(/\s+/g, ' ') === text);
   assert.ok(found, `Button not found: ${text}`);
   return found;
+}
+
+export function dialogWithTitle(document: Document, title: string): HTMLElement {
+  const dialog = Array.from(document.querySelectorAll('[role="dialog"]')).find((candidate) => {
+    const labelId = candidate.getAttribute('aria-labelledby');
+    return labelId !== null && document.getElementById(labelId)?.textContent?.trim() === title;
+  });
+  assert.ok(dialog instanceof HTMLElement, `Dialog not found: ${title}`);
+  return dialog;
+}
+
+export async function openVisitBooking(document: Document): Promise<HTMLFormElement> {
+  await click(button(document, 'Book visit'));
+  const dialog = dialogWithTitle(document, 'Book a new appointment');
+  const form = button(dialog, 'Book appointment').closest('form');
+  assert.ok(form instanceof HTMLFormElement);
+  return form;
 }
 
 export function hasToast(scope: ParentNode, title: string, type: 'success' | 'warning' | 'error' | 'info' = 'success'): boolean {

@@ -1,0 +1,13 @@
+# Optional external SMTP transport. The working stand uses gmail-api.compose.yaml.
+# Supply an absolute private settings-file path through VISIT_EMAIL_SETTINGS_PATH.
+services:
+  backend:
+    environment:
+      VISIT_EMAIL_SETTINGS_FILE: /run/secrets/visit_email_settings.json
+    volumes:
+      - type: bind
+        source: ${VISIT_EMAIL_SETTINGS_PATH:?Supply the absolute private visit-email settings path}
+        target: /run/secrets/visit_email_settings.json
+        read_only: true
+        bind:
+          create_host_path: false

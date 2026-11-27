@@ -10,6 +10,8 @@ import { DeliveryPoints } from '../operations/delivery-points';
 import { listDispatcherOwners, requireDispatcherOwners } from '../operations/dispatcher-owners';
 import { RouteRuntimeSchema } from '../routing/lifecycle-contracts';
 import { routeLineStatuses } from '../routing/line-status';
+import { AddressGeocoding } from '../routing/geocoding';
+import { normalizedMapSearch } from '../routing/missing-map-point';
 import { DispatcherCaseSchema, DispatcherDetailSchema, DispatcherFactsSchema, DispatcherHistorySchema, DispatcherListSchema,
   DispatcherOwnerSchema, DispatcherQuerySchema, DispatcherUpdateSchema, type DispatcherFacts } from './contracts';
 import { cargoDispatcherCases, deliveryDispatcherCases, EvidenceFileSchema } from './projections';
@@ -33,28 +35,33 @@ function describe(facts: DispatcherFacts, saved?: Coordination, status: 'open' |
 
 @Injectable()
 export class DispatcherQueue {
-  constructor(@Inject(DeliveryStore) private readonly store: DeliveryStore, @Inject(DeliveryPoints) private readonly points: DeliveryPoints) {}
+  constructor(@Inject(DeliveryStore) private readonly store: DeliveryStore, @Inject(DeliveryPoints) private readonly points: DeliveryPoints,
+    @Inject(AddressGeocoding) private readonly geocoding: AddressGeocoding) {}
 
   async owners() { return listDispatcherOwners(this.store.db.source.manager); }
 
   /** Read-only snapshot: listing never creates cases, changes source workflows or calls a geocoder. */
-  private async load(manager: EntityManager): Promise<Case[]> {
+  private async load(manager: EntityManager): Promise<{ items: Case[]; searchByDelivery: Map<string, string> }> {
     const sourceRows = await rows(manager, z.object({ data: DeliverySchema }), 'SELECT data FROM delivery ORDER BY id LIMIT 5001');
     limit(sourceRows.length, 5000, 'delivery');
     const deliveries = sourceRows.map(({ data }) => data);
     const byId = new Map(deliveries.map((delivery) => [delivery.id, delivery]));
+    const searchByDelivery = new Map(deliveries.map(({ id, source }) => [id, normalizedMapSearch([
+      source.pickingName, source.customer.name, source.saleOrderName, ...(source.salesOrders ?? []).map(({ name }) => name),
+    ].join(' '))]));
     const saved = await rows(manager, RecordSchema, `SELECT ${columns} FROM dispatcher_case ORDER BY case_key LIMIT 5001`);
     limit(saved.length, 5000, 'coordinated-case');
     const savedByKey = new Map(saved.map((entry) => [entry.key, entry]));
     const owners = await listDispatcherOwners(manager);
     const ownersById = new Map(owners.map((owner) => [owner.id, owner]));
     const points = await this.points.effectiveFor(deliveries, manager);
+    const addressStates = await this.geocoding.getMany(deliveries.filter(({ id }) => !points.has(id)), manager);
     const evidenceIds = [...new Set(deliveries.flatMap((delivery) => effectiveResults(delivery).flatMap(({ evidence }) => evidence.map(({ id }) => id))))];
     limit(evidenceIds.length, 10000, 'evidence-reference');
     const files = evidenceIds.length ? await rows(manager, EvidenceFileSchema,
       `SELECT id,delivery_id AS "deliveryId",appointment_id AS "appointmentId",item_id AS "itemId",kind,status,mime FROM file_record WHERE id=ANY($1::uuid[])`, [evidenceIds]) : [];
     const byFileId = new Map(files.map((file) => [file.id, file]));
-    const active = deliveries.flatMap((delivery) => deliveryDispatcherCases(delivery, points.has(delivery.id), byFileId));
+    const active = deliveries.flatMap((delivery) => deliveryDispatcherCases(delivery, points.has(delivery.id), byFileId, addressStates.get(delivery.id)));
     const routes = await rows(manager, z.object({ id: IdSchema, name: z.string(), runtime: RouteRuntimeSchema }),
       `SELECT id,data->'draft'->>'name' AS name,runtime FROM route_publication WHERE status IN ('returned','closed') ORDER BY id LIMIT 5001`);
     limit(routes.length, 5000, 'returned-route');
@@ -80,18 +87,25 @@ export class DispatcherQueue {
     for (const record of saved) if (!activeByKey.has(record.key)) {
       items.push(describe({ ...record.snapshot, fingerprint: digest({ key: record.key, status: 'resolved' }) }, record, 'resolved'));
     }
-    return items.sort((left, right) => Number(left.status === 'resolved') - Number(right.status === 'resolved')
-      || left.kind.localeCompare(right.kind) || (left.pickingName ?? '').localeCompare(right.pickingName ?? '') || left.key.localeCompare(right.key));
+    // Operational decisions precede address/data cleanup; this grouping does not claim urgency within either group.
+    items.sort((left, right) => Number(left.status === 'resolved') - Number(right.status === 'resolved')
+      || Number(left.kind === 'address_review') - Number(right.kind === 'address_review')
+      || (left.pickingName ?? '').localeCompare(right.pickingName ?? '') || left.kind.localeCompare(right.kind) || left.key.localeCompare(right.key));
+    return { items, searchByDelivery };
   }
 
   async list(input: unknown, actor: OperatorActor) {
     const query = DispatcherQuerySchema.parse(input);
     return this.store.db.source.transaction('REPEATABLE READ', async (manager) => {
-      const all = await this.load(manager);
+      const { items: all, searchByDelivery } = await this.load(manager);
       const kinds = { source_review: 0, address_review: 0, issue: 0, evidence: 0, cargo: 0, signature_refusal: 0 };
       for (const item of all) kinds[item.kind]++;
+      const search = normalizedMapSearch(query.search);
       const selected = all.filter((item) => (query.status === 'all' || item.status === query.status) && (query.kind === 'all' || item.kind === query.kind)
-        && (query.owner === 'all' || query.owner === 'unassigned' && item.owner === null || item.owner?.id === (query.owner === 'mine' ? actor.id : query.owner)));
+        && (query.view === 'all' || (query.view === 'data_quality') === (item.kind === 'address_review'))
+        && (query.owner === 'all' || query.owner === 'unassigned' && item.owner === null || item.owner?.id === (query.owner === 'mine' ? actor.id : query.owner))
+        && (!search || normalizedMapSearch([item.pickingName, item.customerName, item.orderName, item.productName,
+          item.origin.deliveryId ? searchByDelivery.get(item.origin.deliveryId) : null].filter((value) => value !== null && value !== undefined).join(' ')).includes(search)));
       const page = Math.min(query.page, Math.max(1, Math.ceil(selected.length / 10)));
       return DispatcherListSchema.parse({ items: selected.slice((page - 1) * 10, page * 10), total: selected.length, page, pageSize: 10,
         counts: { open: all.filter(({ status }) => status === 'open').length, resolved: all.filter(({ status }) => status === 'resolved').length, kinds } });
@@ -104,7 +118,7 @@ export class DispatcherQueue {
     return found.map(({ payload }) => payload);
   }
   private async detailFrom(manager: EntityManager, key: string) {
-    const item = (await this.load(manager)).find((entry) => entry.key === key);
+    const item = (await this.load(manager)).items.find((entry) => entry.key === key);
     if (!item) throw new NotFoundException('Dispatcher case not found');
     return DispatcherDetailSchema.parse({ item, history: await this.history(manager, key) });
   }
@@ -123,7 +137,7 @@ export class DispatcherQueue {
         if (receipts[0].fingerprint !== fingerprint) throw new DomainError('REQUEST_ID_CONFLICT', 'Request ID was already used for different dispatcher input');
         return this.detailFrom(manager, key);
       }
-      const item = (await this.load(manager)).find((entry) => entry.key === key);
+      const item = (await this.load(manager)).items.find((entry) => entry.key === key);
       if (!item) throw new NotFoundException('Dispatcher case not found');
       if (item.status !== 'open') throw new DomainError('DISPATCHER_CASE_RESOLVED', 'This condition is resolved in its original workflow; its coordination history is read only');
       if (command.version !== item.version) throw new DomainError('DISPATCHER_VERSION_CHANGED', 'The coordinator assignment changed. Reload before editing.');

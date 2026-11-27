@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { act, createElement } from 'react';
 import { appointmentSchema } from '../src/lib/contracts';
-import { ApiFixture, button, click, deliveryId, domHarness, user, waitFor } from './refresh-fixtures';
+import { ApiFixture, button, click, deliveryId, dialogWithTitle, domHarness, user, waitFor } from './refresh-fixtures';
 
 void test('reduced-motion preference removes panel and scheduling translation while navigation and Escape remain usable', { concurrency: false }, async () => {
   const api = new ApiFixture();
@@ -53,13 +53,13 @@ void test('reduced-motion preference removes panel and scheduling translation wh
     assert.match(document.body.textContent ?? '', /DEMO original customer/);
     const visits = button(document, 'Visits & tasks'); visits.focus(); assert.strictEqual(document.activeElement, visits); await click(visits);
     assert.equal(visits.getAttribute('aria-pressed'), 'true');
-    const trigger = button(document, 'Manage assignment, reschedule or cancel ↓'); trigger.focus(); assert.strictEqual(document.activeElement, trigger); await click(trigger);
-    const scheduling = document.querySelector('.visit-editor');
-    assert.ok(scheduling instanceof page.dom.window.HTMLElement);
+    const trigger = button(document, 'Assign crews & task snapshots'); trigger.focus(); assert.strictEqual(document.activeElement, trigger); await click(trigger);
+    const scheduling = dialogWithTitle(document, 'Assign crews & task snapshots');
     assert.equal(scheduling.getAttribute('role'), 'dialog');
     assert.ok(scheduling.contains(document.activeElement), 'Opening scheduling moves focus into its modal');
-    assert.equal(trigger.getAttribute('aria-expanded'), 'true');
-    await click(button(document, 'Hide scheduling actions ↑')); assert.equal(trigger.getAttribute('aria-expanded'), 'false');
+    assert.equal(trigger.getAttribute('aria-haspopup'), 'dialog');
+    await act(async () => { scheduling.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    await waitFor(() => !scheduling.isConnected && document.activeElement === trigger, 'assignment dialog closes and restores focus');
     assert.ok(panelFrames.length > 0);
     await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
     assert.equal(closed, true, 'The dialog Escape handler remains usable with reduced motion');

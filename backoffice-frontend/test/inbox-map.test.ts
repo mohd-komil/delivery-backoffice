@@ -3,7 +3,9 @@ import test from 'node:test';
 import { act, createElement } from 'react';
 import { deliveryListSchema } from '../src/lib/contracts';
 import { appendInboxMapArea, type InboxMapArea } from '../src/lib/inbox-map-area';
-import { ApiFixture, button, click, deliveryId, domHarness, listFixture, settle, waitFor } from './refresh-fixtures';
+import { inboxMapSchema, missingCoordinateReasonSchema } from '../src/lib/inbox-map';
+import { messagesForLocale } from '../src/i18n/messages';
+import { ApiFixture, button, click, deliveryId, domHarness, editInput, listFixture, settle, waitFor } from './refresh-fixtures';
 
 function id(index: number) {
   return `50000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
@@ -21,7 +23,8 @@ function mapData(markerIds: number[], missingIds: number[] = [], area: { bounds:
   return {
     total: markerIds.length + missingIds.length, mappedCount: markerIds.length, missingCount: missingIds.length,
     markers: markerIds.map((index) => ({ ...metadata(index), point: { latitude: 37.5 + index / 1000, longitude: 15.08 + index / 1000 }, pointSource: 'reference' as const })),
-    missingCoordinates: missingIds.map(metadata),
+    missingCoordinates: missingIds.slice(0, 10).map((index) => ({ ...metadata(index), missingReason: 'not_requested' as const })),
+    missingPage: 1, missingPageSize: 10, missingTotal: missingIds.length,
     area,
   };
 }
@@ -48,6 +51,121 @@ function mapReply(api: ApiFixture, query: string, value: ReturnType<typeof mapDa
   response.reply(value);
   return response;
 }
+
+function missingPageData(page: number, matching = Array.from({ length: 25 }, (_, index) => index + 1)) {
+  return { ...mapData([99]), total: 26, missingCount: 25, missingTotal: matching.length, missingPage: page,
+    missingCoordinates: matching.slice((page - 1) * 10, page * 10).map((index) => ({ ...metadata(index), missingReason: 'not_requested' as const })) };
+}
+
+function missingSearchField(document: Document) {
+  const input = document.querySelector('input[name="missingSearch"]');
+  assert.ok(input instanceof HTMLInputElement);
+  return input;
+}
+
+void test('missing-coordinate pagination and search preserve the canvas, drafts and page through Refresh and visibility changes', async () => {
+  const api = new ApiFixture();
+  mapReply(api, '', missingPageData(1));
+  const page = await domHarness(api);
+  const opened: string[] = [];
+  try {
+    const { InboxDeliveryMap } = await import('../src/components/inbox-delivery-map');
+    const props = { query: '', refreshKey: 0, visible: true, onOpen: (value: string) => { opened.push(value); } };
+    await page.render(createElement(InboxDeliveryMap, props));
+    const document = page.dom.window.document;
+    await waitFor(() => document.querySelector('table[aria-label]') !== null || document.querySelector('button[aria-label="Open DEMO/MAP/10"]') !== null, 'first missing-coordinate page');
+    const section = document.querySelector('section[aria-label="Without coordinates"]');
+    assert.ok(section);
+    assert.equal(section.querySelectorAll('tbody tr').length, 10);
+    assert.match(section.textContent ?? '', /1–10 of 25/);
+    await waitFor(() => document.querySelector('.inbox-leaflet-map') !== null, 'persistent canvas');
+    const canvas = document.querySelector('.inbox-leaflet-map');
+    const second = mapReply(api, 'missingPage=2', missingPageData(2));
+    await click(button(section, 'Next'));
+    await waitFor(() => second.called && section.textContent?.includes('11–20 of 25') === true, 'second missing-coordinate page');
+    assert.equal(document.querySelector('.inbox-leaflet-map'), canvas);
+    await click(openButton(section, 'DEMO/MAP/11'));
+    assert.deepEqual(opened, [id(11)]);
+    await editInput(missingSearchField(document), 'unsaved address search');
+    const refresh = mapReply(api, 'missingPage=2', missingPageData(2));
+    await page.render(createElement(InboxDeliveryMap, { ...props, refreshKey: 1 }));
+    await waitFor(() => refresh.called && !button(section, 'Next').disabled, 'page-two Refresh');
+    assert.equal(missingSearchField(document).value, 'unsaved address search');
+    assert.equal(document.querySelector('.inbox-leaflet-map'), canvas);
+    assert.match(section.textContent ?? '', /Page 2 of 3/);
+    await page.render(createElement(InboxDeliveryMap, { ...props, refreshKey: 1, visible: false }));
+    const shown = mapReply(api, 'missingPage=2', missingPageData(2));
+    await page.render(createElement(InboxDeliveryMap, { ...props, refreshKey: 1 }));
+    await waitFor(() => shown.called && !button(section, 'Next').disabled, 'same page after showing Map');
+    assert.equal(missingSearchField(document).value, 'unsaved address search');
+    assert.match(section.textContent ?? '', /Page 2 of 3/);
+    await editInput(missingSearchField(document), 'SO/25');
+    const searched = mapReply(api, 'missingSearch=SO%2F25', missingPageData(1, [25]));
+    await click(button(section, 'Search'));
+    await waitFor(() => searched.called && section.textContent?.includes('1–1 of 1') === true, 'missing-only search resets to page one');
+    assert.equal(document.querySelector('.inbox-leaflet-map'), canvas);
+    assert.match(document.body.textContent ?? '', /1 of 26 deliveries on the map/);
+    assert.equal(section.querySelectorAll('tbody tr').length, 1);
+    assert.ok(openButton(section, 'DEMO/MAP/25'));
+    const geography = mapReply(api, 'city=Catania&missingSearch=SO%2F25', missingPageData(1, [25]));
+    await page.render(createElement(InboxDeliveryMap, { ...props, query: 'city=Catania', refreshKey: 1 }));
+    await waitFor(() => geography.called && !button(section, 'Search').disabled, 'geography combines with missing-only search');
+    assert.equal(missingSearchField(document).value, 'SO/25');
+    assert.equal(document.querySelector('.inbox-leaflet-map'), canvas);
+    assert.equal(api.calls.some((call) => call.method !== 'GET' || /geocod|google/.test(call.pathname)), false);
+  } finally { await page.close(); }
+});
+
+void test('missing search empty/error states keep rows, search and counts clear and can be reset', async () => {
+  const api = new ApiFixture();
+  mapReply(api, '', missingPageData(1));
+  const page = await domHarness(api);
+  try {
+    const { InboxDeliveryMap } = await import('../src/components/inbox-delivery-map');
+    const props = { query: '', refreshKey: 0, visible: true, onOpen: () => undefined };
+    await page.render(createElement(InboxDeliveryMap, props));
+    const document = page.dom.window.document;
+    await waitFor(() => document.querySelector('input[name="missingSearch"]') !== null, 'missing search');
+    const section = document.querySelector('section[aria-label="Without coordinates"]');
+    assert.ok(section);
+    const existingRow = section.querySelector('tbody tr');
+    await editInput(missingSearchField(document), 'unknown address');
+    const failure = api.defer('/deliveries/map', 'GET', '?view=inbox&missingSearch=unknown+address');
+    await click(button(section, 'Search'));
+    await waitFor(() => failure.called, 'missing search request');
+    assert.equal(section.querySelector('tbody tr'), existingRow);
+    await act(async () => { failure.reply({ message: 'Temporary missing-list failure' }, 503); });
+    await waitFor(() => document.body.textContent?.includes('Temporary missing-list failure') === true, 'search error');
+    assert.equal(missingSearchField(document).value, 'unknown address');
+    assert.equal(section.querySelector('tbody tr'), existingRow);
+    const empty = mapReply(api, 'missingSearch=unknown+address', missingPageData(1, []));
+    await click(button(document, 'Retry map'));
+    await waitFor(() => empty.called && section.textContent?.includes('No deliveries without coordinates match this search.') === true, 'empty missing search');
+    assert.match(section.textContent ?? '', /0–0 of 0/);
+    assert.equal(button(section, 'Next').disabled, true);
+    const cleared = mapReply(api, '', missingPageData(1));
+    await click(button(section, 'Clear search'));
+    await waitFor(() => cleared.called && section.querySelectorAll('tbody tr').length === 10, 'cleared missing search');
+    assert.equal(missingSearchField(document).value, '');
+  } finally { await page.close(); }
+});
+
+void test('paged map contracts validate reasons, complete page counts and all supported translations', () => {
+  const data = missingPageData(2);
+  assert.equal(inboxMapSchema.parse(data).missingPage, 2);
+  for (const invalid of [{ ...data, missingPage: 4 }, { ...data, missingTotal: 26 }, { ...data, missingPageSize: 20 },
+    { ...data, missingCoordinates: data.missingCoordinates.slice(1) },
+    { ...data, missingCoordinates: data.missingCoordinates.map((delivery) => ({ ...delivery, missingReason: 'provider_internal_error' })) }]) {
+    assert.equal(inboxMapSchema.safeParse(invalid).success, false);
+  }
+  for (const locale of ['en', 'it', 'ru', 'uz'] as const) {
+    const messages = messagesForLocale(locale).inboxMap;
+    for (const reason of missingCoordinateReasonSchema.options) {
+      assert.ok(messages.reason[reason].length > 3);
+      assert.ok(messages.reasonHelp[reason].length > 15);
+    }
+  }
+});
 
 function openButton(scope: ParentNode, picking: string): HTMLButtonElement {
   const found = scope.querySelector(`button[aria-label="Open ${picking}"]`);

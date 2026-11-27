@@ -6,7 +6,7 @@ import type { SourceEvidence, SourceSnapshot } from '../src/domain/model';
 import { CrewVisitDetailSchema } from '../src/crew/contracts';
 import { candidateHash, sourceHash } from '../src/domain/source-import';
 import { SourceReviewSchema } from '../src/integration/source-review';
-import { DeliveryStore } from '../src/operations/store';
+import { testDeliveryStore } from './support/delivery-store';
 import { RouteOperationsSchema, RouteRevisionSchema } from '../src/routing/lifecycle-contracts';
 import { DeliveryDetail, ErrorCode, lifecycleFixture } from './support/route-lifecycle-fixture';
 
@@ -18,7 +18,7 @@ function evidence(source: SourceSnapshot, writeDate: string, readComplete = true
 
 void test('source review uses authenticated decisions while protecting accepted plans and immutable work', async (context) => {
   const h = await lifecycleFixture();
-  const store = new DeliveryStore(h.database);
+  const store = testDeliveryStore(h.database);
   async function review(id: string) { return SourceReviewSchema.parse(await h.ok(`/deliveries/${id}/source-review`)); }
   // Source-reader ordering is verified in importer PG tests. These owned fixtures isolate the decision HTTP boundary.
   async function candidate(id: string, change: (source: SourceSnapshot) => void,

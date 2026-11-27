@@ -15,7 +15,7 @@ import { ImportGeocoding } from '../src/integration/import-geocoding';
 import { AddressGeocoding } from '../src/routing/geocoding';
 import { GeoapifyClient } from '../src/routing/geoapify-client';
 import { DeliveryPoints } from '../src/operations/delivery-points';
-import { DeliveryStore } from '../src/operations/store';
+import { testDeliveryStore } from './support/delivery-store';
 import { DestinationEntrances } from '../src/routing/entrances';
 import { SourceReview } from '../src/integration/source-review';
 
@@ -97,7 +97,7 @@ void test('public fixture updates use isolated PostgreSQL, normal import, retain
     process.env['ODOO_DATABASE_URL'] = readerUrl.toString();
     await database.onModuleInit();
     await database.source.runMigrations({ transaction: 'all' });
-    const store = new DeliveryStore(database);
+    const store = testDeliveryStore(database);
     const importer = new Importer(database, store, new ImportGeocoding(store, new DeliveryPoints(store),
       new AddressGeocoding(store, new GeoapifyClient({ settings: null }))));
     const principal: OperatorActor = { id: randomUUID(), name: 'DEMO public-address test operator', role: 'operator' };

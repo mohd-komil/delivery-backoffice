@@ -10,7 +10,7 @@ import { AppModule, configureApplication } from '../src/app';
 import { config } from '../src/config';
 import { Database, rows } from '../src/database/database';
 import { createDelivery, CustomerConfirmationSchema, DeliverySchema, TaskTemplateSchema, ViewSchema, type Appointment, type Delivery, type SourceSnapshot } from '../src/domain/model';
-import { MAX_FILE_BYTES } from '../src/evidence/files';
+import { MAX_DOCUMENT_BYTES, MAX_FILE_BYTES } from '../src/evidence/files';
 import { Execution } from '../src/execution/execution';
 import { Identity } from '../src/identity/identity';
 import { quantityToMilli } from '../src/domain/rules';
@@ -360,7 +360,8 @@ void test('Nest HTTP with real guards, isolated PostgreSQL fixtures, planning, r
         { ...upload, base64: 'not valid base64' },
         { ...upload, name: 'invalid-utf8.txt', base64: Buffer.from([255]).toString('base64') },
         { ...upload, itemId: 999999999 },
-        { ...upload, name: 'too-large.txt', base64: Buffer.alloc(MAX_FILE_BYTES + 1, 65).toString('base64') },
+        { ...upload, name: 'too-large.txt', base64: Buffer.alloc(MAX_DOCUMENT_BYTES + 1, 65).toString('base64') },
+        { ...upload, kind: 'photo', name: 'too-large-photo.png', base64: Buffer.alloc(MAX_FILE_BYTES + 1, 65).toString('base64') },
       ]) await failure(`/deliveries/${primary.id}/files`, 400, 'POST', invalid, operatorCookie);
       const result = DetailSchema.parse(await success(`/deliveries/${primary.id}/files`, 'POST', upload));
       const file = result.files.find((entry) => entry.name === upload.name);

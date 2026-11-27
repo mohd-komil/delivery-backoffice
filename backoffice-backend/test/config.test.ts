@@ -211,6 +211,55 @@ void test('separate integration UI origins are exact loopback origins available 
   assert.throws(() => parseEnvironment({ ...odooEnvironment(), CREW_FRONTEND_ORIGIN: 'http://remote.example:3032' }));
 });
 
+void test('Crew LAN origins are exact private IPv4 origins on port 3032 in Odoo 18 mode only', () => {
+  for (const host of ['10.0.0.1', '172.16.0.1', '172.20.10.2', '172.31.255.254', '192.168.0.235']) {
+    const origin = `http://${host}:3032`;
+    const parsed = parseEnvironment({ ...odooEnvironment(), CREW_FRONTEND_ORIGIN: origin });
+    assert.equal(parsed.CREW_FRONTEND_ORIGIN, origin, 'The exact configured origin is retained for the existing request guard');
+    assert.equal(parsed.FRONTEND_ORIGIN, 'http://127.0.0.1:3000', 'Crew LAN access does not broaden Backoffice origins');
+    assert.throws(() => parseEnvironment({ ...environment(), CREW_FRONTEND_ORIGIN: origin }));
+    assert.throws(() => parseEnvironment({ ...environment(), CREW_FRONTEND_ORIGIN: origin, BACKOFFICE_TEST: '1' }));
+    assert.throws(() => parseEnvironment({ ...odooEnvironment(), FRONTEND_ORIGIN: origin }));
+  }
+});
+
+void test('optional Crew LAN origin preserves the configured PC origin and requires Odoo 18 mode', () => {
+  assert.equal(parseEnvironment(environment()).CREW_LAN_ORIGIN, undefined);
+  for (const host of ['10.0.0.1', '172.16.0.1', '172.20.10.2', '172.31.255.254', '192.168.0.235']) {
+    const primary = 'http://127.0.0.1:3032';
+    const lan = `http://${host}:3032`;
+    const parsed = parseEnvironment({ ...odooEnvironment(), CREW_FRONTEND_ORIGIN: primary, CREW_LAN_ORIGIN: lan });
+    assert.equal(parsed.CREW_FRONTEND_ORIGIN, primary);
+    assert.equal(parsed.CREW_LAN_ORIGIN, lan);
+    assert.equal(parsed.FRONTEND_ORIGIN, 'http://127.0.0.1:3000');
+    assert.throws(() => parseEnvironment({ ...environment(), CREW_LAN_ORIGIN: lan }));
+    assert.throws(() => parseEnvironment({ ...environment(), CREW_LAN_ORIGIN: lan, BACKOFFICE_TEST: '1' }));
+  }
+  assert.throws(() => parseEnvironment({ ...odooEnvironment(), CREW_LAN_ORIGIN: 'http://127.0.0.1:3032' }));
+});
+
+void test('Crew LAN approval rejects public, ambiguous and non-origin URLs', () => {
+  for (const origin of [
+    '*', '', 'not a URL', 'http://0.0.0.0:3032', 'http://8.8.8.8:3032',
+    'http://172.15.255.254:3032', 'http://172.32.0.1:3032', 'http://192.169.0.1:3032',
+    'http://169.254.1.1:3032', 'http://255.255.255.255:3032',
+    'http://crew.local:3032', 'http://remote.example:3032', 'http://[fd00::1]:3032',
+    'http://172.20.10.2', 'http://172.20.10.2:3030', 'http://172.20.10.2:3002',
+    'https://172.20.10.2:3032', 'ftp://172.20.10.2:3032',
+    'http://172.20.10.2:3032/', 'http://172.20.10.2:3032/visits',
+    'http://172.20.10.2:3032?test=1', 'http://172.20.10.2:3032#fragment',
+    'http://user@172.20.10.2:3032', 'http://user:password@172.20.10.2:3032',
+    'http://172.20.10.2:3032@remote.example', 'http://172.20.10.2.remote.example:3032',
+    'http://0xac140a02:3032', 'http://2886994434:3032', 'http://172.020.10.2:3032',
+    'http://172.20.10.2:03032', 'HTTP://172.20.10.2:3032',
+    ' http://172.20.10.2:3032', 'http://172.20.10.2:3032 ',
+  ]) {
+    for (const key of ['CREW_FRONTEND_ORIGIN', 'CREW_LAN_ORIGIN'] as const) {
+      assert.throws(() => parseEnvironment({ ...odooEnvironment(), [key]: origin }), `${key}: ${origin}`);
+    }
+  }
+});
+
 void test('config/applicationUrl share the explicitly selected Docker runtime without changing NODE_ENV policy', { concurrency: false }, () => {
   const values = { ...environment('db'), BACKOFFICE_RUNTIME: 'docker', PORT: '3001', FRONTEND_ORIGIN: 'http://127.0.0.1:3000', NODE_ENV: 'production' };
   const originals = new Map(Object.keys(values).map((key) => [key, process.env[key]]));
