@@ -6,9 +6,12 @@ import { Database, rows } from '../database/database';
 import { DeliverySchema, type Delivery, type OperatorActor } from '../domain/model';
 import { AuditSchema, FileSchema } from './contracts';
 import { FILE_COLUMNS } from '../evidence/file-record';
-import { appointmentScopeReviewReason, assignmentCoverage, closureBlockers, deriveProgress, deriveViews, lineServiceStatuses, lineWorkTimes, priorWorkStatus } from '../domain/rules';
+import { VisitEmails } from './visit-emails';
+import { appointmentScopeReviewReason, assignmentCoverage, closureBlockers, deriveProgress, deriveViews, lineServiceStatuses, lineWorkTimes, priorWorkStatus, remainingWorkEstimate } from '../domain/rules';
 
 const DataRow=z.object({data:z.unknown()});
+const ScanRow = DataRow.extend({ id: z.string().uuid(), sourceId: z.number().int() });
+const DELIVERY_READ_BATCH_SIZE = 250;
 type MutationAudit = string | {
   name: string;
   details: (delivery: Delivery) => Record<string, unknown>;
@@ -16,15 +19,51 @@ type MutationAudit = string | {
 
 @Injectable()
 export class DeliveryStore {
-  constructor(@Inject(Database) readonly db:Database) {}
+  constructor(@Inject(Database) readonly db:Database,@Inject(VisitEmails) private readonly visitEmails:VisitEmails) {}
   async get(id:string,executor:EntityManager=this.db.source.manager,lock=false) {
     const found=await rows(executor,DataRow,'SELECT data FROM delivery WHERE id=$1'+(lock?' FOR UPDATE':''),[id]);
     if(!found[0]) throw new NotFoundException('Delivery not found');
     return DeliverySchema.parse(found[0].data);
   }
+  /** One consistent read across all pages and associated geography/resource lookups. */
+  readSnapshot<T>(read: (manager: EntityManager) => Promise<T>) {
+    return this.db.source.transaction('REPEATABLE READ', async (manager) => {
+      await manager.query('SET TRANSACTION READ ONLY');
+      return read(manager);
+    });
+  }
+  /** Bounded keyset batches, with no total-row cutoff or offset-dependent omissions. */
+  async scan(manager: EntityManager, consume: (deliveries: Delivery[]) => Promise<void> | void) {
+    let cursor: { sourceId: number; id: string } | null = null;
+    for (;;) {
+      const batch: z.infer<typeof ScanRow>[] = await rows(manager, ScanRow, `SELECT id,source_id AS "sourceId",data FROM delivery
+        WHERE ($1::integer IS NULL OR (source_id,id)>($1::integer,$2::uuid))
+        ORDER BY source_id,id LIMIT $3`, [cursor?.sourceId ?? null, cursor?.id ?? null, DELIVERY_READ_BATCH_SIZE]);
+      if (!batch.length) return;
+      await consume(batch.map(({ data }) => DeliverySchema.parse(data)));
+      const last = batch.at(-1);
+      if (!last || batch.length < DELIVERY_READ_BATCH_SIZE) return;
+      cursor = { sourceId: last.sourceId, id: last.id };
+    }
+  }
   async all() {
-    const found=await rows(this.db.source.manager,DataRow,'SELECT data FROM delivery ORDER BY source_id,id LIMIT 5000');
-    return found.map((row)=>DeliverySchema.parse(row.data));
+    return this.readSnapshot(async (manager) => {
+      const deliveries: Delivery[] = [];
+      await this.scan(manager, (batch) => { deliveries.push(...batch); });
+      return deliveries;
+    });
+  }
+  /** Calendar reads select the requested interval in PostgreSQL before decoding aggregates. */
+  async calendarDeliveries(from: string, to: string, participantId: string | null = null) {
+    const found = await rows(this.db.source.manager, DataRow, `SELECT data FROM delivery d WHERE EXISTS (
+      SELECT 1 FROM jsonb_array_elements(d.data->'appointments') appointment
+      WHERE (appointment->>'startsAt')::timestamptz < $2::timestamptz
+        AND (appointment->>'endsAt')::timestamptz > $1::timestamptz
+        AND ($3::uuid IS NULL OR EXISTS (
+          SELECT 1 FROM jsonb_array_elements(appointment->'assignments') assignment
+          CROSS JOIN LATERAL jsonb_array_elements(assignment->'people') person
+          WHERE lower(person->>'id')=$3::text))) ORDER BY source_id,id`, [from, to, participantId]);
+    return found.map(({ data }) => DeliverySchema.parse(data));
   }
   async getMany(ids: readonly string[], executor: EntityManager = this.db.source.manager) {
     if (ids.length === 0) return [];
@@ -32,6 +71,8 @@ export class DeliveryStore {
     return found.map(({ data }) => DeliverySchema.parse(data));
   }
   async save(executor:EntityManager,delivery:Delivery) {
+    const previous=await this.get(delivery.id,executor);
+    await this.visitEmails.reconcile(executor,previous,delivery);
     const valid=DeliverySchema.parse(delivery);
     await executor.query('UPDATE delivery SET data=$2::jsonb,version=$3 WHERE id=$1',[valid.id,JSON.stringify(valid),valid.version]);
   }
@@ -71,6 +112,6 @@ export class DeliveryStore {
     const deliveredQuantities = lineServices.map(({ sourceLineId, deliveredMilli }) => ({ sourceLineId, deliveredMilli }));
     const appointmentPlanning=delivery.appointments.map((appointment)=>({appointmentId:appointment.id,reviewReason:appointmentScopeReviewReason(delivery,appointment),
       canEdit:appointment.status==='booked'||appointment.status==='in_progress'&&!appointment.workScope&&appointment.results.length===0}));
-    return {delivery,views:deriveViews(delivery),progress:deriveProgress(delivery),coverage:assignmentCoverage(delivery),deliveredQuantities,lineServices,lineWorkTimes:lineWorkTimes(delivery),priorWork:priorWorkStatus(delivery),appointmentPlanning,closureBlockers:closureBlockers(delivery),files,history};
+    return {delivery,views:deriveViews(delivery),progress:deriveProgress(delivery),coverage:assignmentCoverage(delivery),deliveredQuantities,lineServices,lineWorkTimes:lineWorkTimes(delivery),remainingWorkEstimate:remainingWorkEstimate(delivery),priorWork:priorWorkStatus(delivery),appointmentPlanning,closureBlockers:closureBlockers(delivery),files,history};
   }
 }

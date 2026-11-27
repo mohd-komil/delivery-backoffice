@@ -1,0 +1,100 @@
+# Optional local road routing. Merge with the existing application compose.yaml.
+# Prepare the named volume before starting osrm. See docs/road-routing.md.
+x-osrm-image: &osrm-image ghcr.io/project-osrm/osrm-backend:v26.4.0@sha256:d01fa0c7b74cea5ef89565222840e66c7359e0db1d8a2ff59eb62dec1dc6858e
+
+services:
+  osrm-filter:
+    image: delivery-osmium-tools:1.18.0-1
+    build:
+      context: ./docker/osmium
+    profiles: [road-prepare]
+    init: true
+    user: "65534:65534"
+    restart: "no"
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 2g
+    cpus: 2
+    pids_limit: 128
+    volumes:
+      - road-data:/source:ro
+      - road-routing-data:/data
+    entrypoint: [sh, -ec]
+    command:
+      - >-
+        osmium tags-filter --output-header=osmosis_replication_timestamp!
+        -o /data/italy-routing.osm.pbf /source/italy.osm.pbf
+        nw/highway w/route r/route=ferry,shuttle_train
+        r/type=restriction 'r/type=restriction:*' r/restriction 'r/restriction:*'
+        r/type=maneuver,manoeuvre &&
+        osmium check-refs /data/italy-routing.osm.pbf
+
+  osrm-prepare:
+    image: *osrm-image
+    profiles: [road-prepare]
+    init: true
+    user: "65534:65534"
+    restart: "no"
+    network_mode: none
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 6g
+    memswap_limit: 22g
+    environment:
+      MIMALLOC_ALLOW_LARGE_OS_PAGES: "0"
+      MIMALLOC_LARGE_OS_PAGES: "0"
+      MIMALLOC_PURGE_DELAY: "0"
+      MIMALLOC_PURGE_DECOMMITS: "1"
+      MIMALLOC_EAGER_COMMIT: "0"
+      MIMALLOC_ARENA_EAGER_COMMIT: "0"
+      MIMALLOC_SHOW_STATS: "1"
+    cpus: 2
+    pids_limit: 256
+    volumes:
+      - road-routing-data:/data
+    command:
+      - sh
+      - -ec
+      - >-
+        osrm-extract --threads 2 --data_version osmosis -p /opt/car.lua
+        --output /data/italy.osrm /data/italy-routing.osm.pbf &&
+        osrm-partition --threads 2 /data/italy.osrm &&
+        osrm-customize --threads 2 /data/italy.osrm
+
+  osrm:
+    image: *osrm-image
+    init: true
+    restart: unless-stopped
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: 2g
+    cpus: 2
+    pids_limit: 128
+    volumes:
+      - road-routing-data:/data:ro
+    command: [osrm-routed, --algorithm, mld, --mmap, --threads, "2", --max-viaroute-size, "32", /data/italy.osrm]
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:5000/nearest/v1/driving/15.0834923,37.5154798?number=1"]
+      interval: 30s
+      timeout: 5s
+      retries: 4
+      start_period: 45s
+
+  backend:
+    environment:
+      ROAD_ROUTING_PROVIDER: osrm
+      OSRM_BASE_URL: http://osrm:5000
+      ROAD_ROUTING_DATA_VERSION: ${ROAD_ROUTING_DATA_VERSION:-italy-20261117-osrm26.4.0-car}
+      ROAD_ROUTING_MAX_SNAP_METERS: "500"
+
+volumes:
+  road-data:
+  road-routing-data:

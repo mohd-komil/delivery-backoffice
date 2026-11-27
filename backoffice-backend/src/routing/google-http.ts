@@ -20,9 +20,9 @@ export class GoogleRequestBudget {
   }
 }
 
-export async function readBoundedGoogleJson(response: Response, maxBytes: number): Promise<unknown> {
+export async function readBoundedProviderJson(response: Response, maxBytes: number): Promise<unknown> {
   const reader = response.body?.getReader();
-  if (!reader) throw new Error('Missing Google API response body');
+  if (!reader) throw new Error('Missing provider response body');
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let size = 0;
   let json = '';
@@ -31,7 +31,7 @@ export async function readBoundedGoogleJson(response: Response, maxBytes: number
       const chunk = await reader.read();
       if (chunk.done) break;
       size += chunk.value.byteLength;
-      if (size > maxBytes) throw new Error('Google API response exceeded the size limit');
+      if (size > maxBytes) throw new Error('Provider response exceeded the size limit');
       json += decoder.decode(chunk.value, { stream: true });
     }
     const payload: unknown = JSON.parse(json + decoder.decode());
@@ -41,3 +41,5 @@ export async function readBoundedGoogleJson(response: Response, maxBytes: number
     reader.releaseLock();
   }
 }
+
+export { readBoundedProviderJson as readBoundedGoogleJson };

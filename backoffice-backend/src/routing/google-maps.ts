@@ -20,7 +20,6 @@ const GoogleMapsSettingsSchema = z.object({
 type GoogleMapsSettings = z.infer<typeof GoogleMapsSettingsSchema>;
 
 export function readLocalGoogleMapsSettings(): unknown {
-  if (process.env['BACKOFFICE_RUNTIME'] === 'vercel') return null;
   try {
     const value: unknown = JSON.parse(readFileSync(settingsPath, 'utf8'));
     return value;

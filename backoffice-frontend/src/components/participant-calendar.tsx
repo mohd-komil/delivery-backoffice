@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useState } from 'react';
 import { apiRequest, errorMessage } from '@/lib/api';
-import { participantCalendarSchema, type ParticipantCalendarData } from '@/lib/contracts';
+import { participantCalendarSchema, type DeliveryFocus, type DeliveryTab, type ParticipantCalendarData } from '@/lib/contracts';
 import { calendarDay, formatDateTime } from '@/lib/time';
 import { CalendarTimeGrid } from './calendar-time-grid';
 import { CalendarMonthGrid } from './calendar-month-grid';
@@ -22,7 +22,7 @@ type CalendarFailure = { owner: string } & (
   { kind: 'mismatchedParticipant' } | { kind: 'request'; cause: unknown }
 );
 
-export function ParticipantCalendar({ participantId, refreshKey, onOpen }: { participantId: string; refreshKey: number; onOpen: (deliveryId: string) => void }) {
+export function ParticipantCalendar({ participantId, refreshKey, onOpen }: { participantId: string; refreshKey: number; onOpen: (deliveryId: string, tab?: DeliveryTab, focus?: DeliveryFocus) => void }) {
   const t = useTranslations('calendar');
   const publicationText = useTranslations('routePublication');
   const locale = useLocale();
@@ -69,6 +69,7 @@ export function ParticipantCalendar({ participantId, refreshKey, onOpen }: { par
   const blocks = visible.map((entry) => ({
     id: `${entry.appointmentId}/${entry.assignment.id}`,
     deliveryId: entry.deliveryId,
+    appointmentId: entry.appointmentId,
     startsAt: entry.startsAt,
     endsAt: entry.endsAt,
     status: entry.status,
@@ -77,6 +78,11 @@ export function ParticipantCalendar({ participantId, refreshKey, onOpen }: { par
     subtitle: entry.assignment.crewName,
     detail: entry.assignment.tasks.map((task) => task.title).join(' · ') || t('noSavedTasksShort'),
   }));
+  function openVisit(deliveryId: string, appointmentId: string) {
+    const entry = visible.find((item) => item.appointmentId === appointmentId && item.deliveryId === deliveryId);
+    if (!entry) return;
+    onOpen(deliveryId, entry.status === 'booked' ? 'visits' : 'history', { appointmentId, issueId: null, sourceLineId: null });
+  }
 
   return <>
     <Link href="/?section=directory&tab=participants" className="text-button mb-4 inline-flex">{t('backToParticipants')}</Link>
@@ -111,7 +117,7 @@ export function ParticipantCalendar({ participantId, refreshKey, onOpen }: { par
           <p className="mt-1 text-xs text-muted-foreground">{publicationText('routeBuffer', { minutes: reservation.bufferMinutes })}</p>
         </li>)}</ul>
       </Card> : null}
-      {mode === 'month' ? <CalendarMonthGrid anchor={anchor} days={days} entries={blocks} onOpen={onOpen} onChooseDay={chooseDay} /> : <CalendarTimeGrid days={days} entries={blocks} onOpen={onOpen} />}
+      {mode === 'month' ? <CalendarMonthGrid anchor={anchor} days={days} entries={blocks} onOpen={openVisit} onChooseDay={chooseDay} /> : <CalendarTimeGrid days={days} entries={blocks} onOpen={openVisit} />}
       <section className="section-gap participant-visits">
         <div className="section-title"><h2>{t('visitsAndTasks')}</h2><span className="badge neutral">{visible.length}</span></div>
         {visible.length === 0 ? <Empty title={t('noRecordedVisits')}>{t('noRecordedVisitsHint')}</Empty> : visible.map((entry) => (
@@ -148,7 +154,7 @@ export function ParticipantCalendar({ participantId, refreshKey, onOpen }: { par
                 </li>
               ))}</ul>
             )}
-            <button className="button secondary small" onClick={() => onOpen(entry.deliveryId)}>{t('openDelivery')}</button>
+            <button className="button secondary small" onClick={() => openVisit(entry.deliveryId, entry.appointmentId)}>{t('openDelivery')}</button>
           </article>
         ))}
       </section>

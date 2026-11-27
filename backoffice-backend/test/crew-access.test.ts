@@ -15,7 +15,7 @@ import { AppModule, configureApplication } from '../src/app';
 import { applicationUrl, config } from '../src/config';
 import { CrewVisitListSchema } from '../src/crew/contracts';
 import { applicationMigrations, Database, makeDataSource, rows } from '../src/database/database';
-import { AppointmentSchema, createDelivery as createUnplannedDelivery, DeliverySchema, IdSchema, InstantSchema, InstructionsSchema, LineServiceStatusSchema, ServiceTypeSchema, TaskTemplateSchema, type Appointment, type Delivery, type SourceSnapshot, type VisitResult } from '../src/domain/model';
+import { AppointmentSchema, createDelivery as createUnplannedDelivery, DeliverySchema, DocumentProvenanceSchema, DocumentSnapshotSchema, IdSchema, InstantSchema, InstructionsSchema, LineServiceStatusSchema, ServiceTypeSchema, TaskTemplateSchema, type Appointment, type Delivery, type SourceSnapshot, type VisitResult } from '../src/domain/model';
 import { instantiateTask, lineServiceStatuses } from '../src/domain/rules';
 import { Files } from '../src/evidence/files';
 import { hashPassword } from '../src/identity/identity';
@@ -79,10 +79,10 @@ const CrewVisitDetail = CrewVisitSummary.extend({
   unfinishedChecklistCount: z.number().int().nonnegative(),
   customer: z.object({ name: z.string(), contact: z.string().nullable(), phones: z.array(z.string()) }).strict(),
   instructions: InstructionsSchema,
-  documents: z.array(z.object({ id: IdSchema, name: z.string(), mime: z.string(), itemId: z.number().int().positive().nullable(), createdAt: z.string(),
-    documentPurpose: z.enum(['general', 'instruction', 'drawing']).nullable(), documentVersion: z.number().int().positive().nullable(),
-    documentSource: z.literal('local_upload').nullable(), supersedesFileId: IdSchema.nullable(), uploadedBy: z.object({ id: IdSchema, name: z.string() }).nullable(),
-  }).strict()).optional(),
+  documents: z.array(DocumentSnapshotSchema.extend({
+    // Preserve this disclosure test's strict output check even though production strips private source keys.
+    documentProvenance: DocumentProvenanceSchema.omit({ key: true }).strict().nullable().default(null),
+  })).optional(),
   issues: z.array(z.object({ id: IdSchema, type: z.enum(['damage', 'missing_parts', 'access', 'other']), description: z.string(),
     itemIds: z.array(z.number().int().positive()), appointmentId: IdSchema.optional(), status: z.enum(['open', 'resolved']),
   }).strict()).optional(),
@@ -1469,7 +1469,14 @@ void test('crew access and visit work through Nest HTTP use isolated credentials
         });
       });
 
-      await expectStatus(documentRoute, 404, { cookie });
+      assert.ok(checkedResult.documentSnapshot?.some(({ id }) => id === line.id), 'Historical access follows this exact signed visit snapshot');
+      const historicalDocument = await fetch(`${base}/api${documentRoute}`, { headers: { Origin: crewOrigin, Cookie: cookie } });
+      assert.equal(historicalDocument.status, 200);
+      assert.equal(historicalDocument.headers.get('cache-control'), 'no-store');
+      assert.equal(await historicalDocument.text(), 'DEMO assembly guide.');
+      await expectStatus(documentRoute, 401);
+      await expectStatus(documentRoute, 404, { cookie: rosterSession.cookie });
+      await expectStatus(`${deliveryVisit.route}/documents/${otherAddressDoc.id}`, 404, { cookie });
       await expectStatus(planPath, 409, { method: 'PATCH', cookie: adminCookie, body: { version: partial.version, sourceLineId: 910011, service: 'collection_only' } });
       const changed = BackofficeDetail.parse(await backoffice(planPath, { version: afterChecks.delivery.version, defaultService: 'collection_only' }, 'PATCH'));
       assert.deepEqual(changed.lineServices.map(({ sourceLineId, service }) => [sourceLineId, service]),

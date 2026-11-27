@@ -1,0 +1,26 @@
+# Primary email transport for the working customer-development stand.
+# Requires private OAuth settings and an explicit recipient allowlist.
+# Keep the existing DB, geocoding and road-routing compose files.
+services:
+  backend:
+    environment:
+      VISIT_EMAIL_SETTINGS_FILE: /run/secrets/gmail_settings.json
+    volumes:
+      - type: bind
+        source: ${GMAIL_SETTINGS_PATH:?Supply the private Docker Gmail settings file}
+        target: /run/secrets/gmail_settings.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${GMAIL_CLIENT_PATH:?Supply the private Google Desktop client file}
+        target: /run/secrets/gmail_oauth_client.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${GMAIL_TOKEN_PATH:?Complete local Gmail OAuth authorization first}
+        target: /run/secrets/gmail_token.json
+        read_only: true
+        bind:
+          create_host_path: false

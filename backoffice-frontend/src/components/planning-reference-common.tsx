@@ -5,7 +5,8 @@ import { useLocale, useTranslations } from 'next-intl';
 import type { z } from 'zod';
 import { apiRequest, errorMessage, mutate } from '@/lib/api';
 import { formatDateTime } from '@/lib/time';
-import { Empty, Field, Notice, Pending } from './ui';
+import { planningReferenceDeleteSchema } from '@/lib/planning-reference-management';
+import { ActionForm, Empty, Field, Notice, Pending, textField } from './ui';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle, useDialogClose } from './ui/dialog';
 
@@ -56,6 +57,53 @@ export function PlanningEditor({ title, onClose, refresh, loading, children }: {
 export function PlanningReason() {
   const t = useTranslations('planning');
   return <Field label={t('reason')} hint={t('reasonHelp')}><textarea name="reason" rows={2} required maxLength={2000} /></Field>;
+}
+
+export type PlanningRecordMode = 'view' | 'edit' | 'availability' | 'delete';
+
+export function PlanningRecordActions({ disabled, availabilityLabel, onChoose }: {
+  disabled: boolean; availabilityLabel: string; onChoose: (mode: PlanningRecordMode) => void;
+}) {
+  const t = useTranslations('planning');
+  return <div className="flex max-w-72 flex-wrap gap-1.5" role="group" aria-label={t('actions')}>
+    <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => onChoose('view')}>{t('view')}</Button>
+    <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => onChoose('edit')}>{t('edit')}</Button>
+    <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => onChoose('availability')}>{availabilityLabel}</Button>
+    <Button type="button" size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={disabled} onClick={() => onChoose('delete')}>{t('delete')}</Button>
+  </div>;
+}
+
+export function PlanningRecordMetadata({ version, updatedAt, updatedBy, deletedAt }: {
+  version: number; updatedAt: string; updatedBy: { name: string } | null; deletedAt?: string;
+}) {
+  const t = useTranslations('planning'); const locale = useLocale();
+  return <div className="my-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+    <span>{t('revision', { version })}</span><span>{t('recorded', { name: updatedBy?.name ?? t('system'), date: formatDateTime(updatedAt, locale) })}</span>
+    {deletedAt ? <span className="badge warning">{t('deleted')}</span> : null}
+  </div>;
+}
+
+export function PlanningAvailabilityForm({ version, disabled, label, onConfirm, onResetDraft }: {
+  version: number; disabled: boolean; label: string; onConfirm: (reason: string) => Promise<number>; onResetDraft: () => void;
+}) {
+  const t = useTranslations('planning');
+  return <ActionForm dataVersion={version} onResetDraft={onResetDraft} submitDisabled={disabled} submitLabel={label} successMessage={t('saved')}
+    onSubmit={(data) => onConfirm(textField(data, 'reason'))}><PlanningReason /></ActionForm>;
+}
+
+export function PlanningDeleteForm({ path, version, canDelete, deleteBlockers, disabled, availabilityLabel, onAvailability, onDeleted }: {
+  path: string; version: number; canDelete: boolean; deleteBlockers: readonly ('referenced' | 'deleted')[]; disabled: boolean;
+  availabilityLabel: string; onAvailability: () => void; onDeleted: () => void;
+}) {
+  const t = useTranslations('planning'); const command = usePlanningCommand();
+  const deleted = deleteBlockers.includes('deleted');
+  return <div className="mt-4 rounded-md border border-destructive/25 bg-destructive/5 p-4">
+    <p className="text-sm font-medium">{t('deleteTitle')}</p><p className="mt-2 text-sm text-muted-foreground">{t('deleteHelp')}</p>
+    {canDelete ? <ActionForm dataVersion={version} submitDisabled={disabled} submitLabel={t('confirmDelete')} successMessage={t('deletedSuccess')}
+      onSubmit={async (data) => { const result = await command(path, planningReferenceDeleteSchema, { version, reason: textField(data, 'reason') }, 'DELETE'); onDeleted(); return result.version; }}><PlanningReason /></ActionForm>
+      : <div className="mt-3"><Notice>{t(deleted ? 'alreadyDeleted' : deleteBlockers.includes('referenced') ? 'deleteReferenced' : 'deleteUnavailable')}</Notice></div>}
+    {!deleted ? <div className="mt-4 border-t border-border pt-3"><p className="mb-2 text-xs text-muted-foreground">{t('deleteAlternative')}</p><Button type="button" variant="outline" disabled={disabled} onClick={onAvailability}>{availabilityLabel}</Button></div> : null}
+  </div>;
 }
 
 export function PlanningHistory({ entries }: { entries: readonly { version: number; at: string; actor: { name: string } | null; reason: string; snapshot: ReactNode }[] }) {

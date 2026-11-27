@@ -3,6 +3,9 @@ import { AppointmentSchema, IdSchema, InstantSchema, ResponsibleParticipantSchem
 import { RouteDraftInputSchema, RoutePinSchema } from './contracts';
 import { PublicationReviewSchema, PublicationSnapshotSchema, PublicationStatusSchema } from './publication-contracts';
 import { GeocodingMetadataSchema } from './geocoding-contracts';
+import { RouteResourceLocationSchema } from './map-points';
+import { RouteRoadSchema } from './road-contracts';
+import { DestinationDemoLabelSchema } from '../domain/destination-address';
 
 const Id = IdSchema.toLowerCase();
 const WorkMilliSchema = QuantityResultSchema.shape.deliveredMilli;
@@ -52,6 +55,8 @@ export const RouteLiveStopSchema = z.object({
   deliveryId: IdSchema, appointmentId: IdSchema, sequence: z.number().int().positive(), source: z.enum(['created', 'attached']),
   pickingName: z.string(), customerName: z.string(), address: z.string().nullable(), city: z.string().nullable(),
   entrance: RoutePinSchema.nullable(), customerWindow: RouteDraftInputSchema.shape.stops.element.shape.customerWindow.nullable(),
+  pointSource: z.enum(['confirmed_entrance', 'public_demo', 'manual_pin', 'geocoded', 'reference', 'missing']).optional(),
+  demoLabel: DestinationDemoLabelSchema.nullable().optional(),
   geocoding: GeocodingMetadataSchema.optional(),
   eta: InstantSchema.nullable(), workStartAt: InstantSchema.nullable(), workEndAt: InstantSchema.nullable(),
   status: AppointmentSchema.shape.status, confirmationStatus: z.enum(['customer_confirmed', 'awaiting_customer_confirmation']).nullable(),
@@ -77,12 +82,13 @@ export const RouteCapabilitiesSchema = z.object({
   closureIssues: z.array(z.object({ code: z.string(), message: z.string(), appointmentId: IdSchema.nullable(), sourceLineId: z.number().int().positive().nullable() }).strict()),
 }).strict();
 export const RouteOperationsSchema = z.object({
+  road: RouteRoadSchema.optional(),
   id: IdSchema, version: z.number().int().positive(), status: PublicationStatusSchema, name: z.string(),
   draft: RouteDraftInputSchema, review: PublicationReviewSchema, runtime: RouteRuntimeSchema,
   externalDriverPhone: z.string().nullable(),
   resources: z.object({ crew: z.object({ id: IdSchema, name: z.string() }), vehicle: TransportAllocationSchema.shape.vehicle,
     driver: TransportAllocationSchema.shape.driver, participants: z.array(OperatorSnapshotSchema),
-    start: z.object({ id: z.string(), name: z.string() }), end: z.object({ id: z.string(), name: z.string() }) }).strict(),
+    start: RouteResourceLocationSchema, end: RouteResourceLocationSchema }).strict(),
   routeResponsible: OperatorSnapshotSchema, nextAppointmentId: IdSchema.nullable(), stops: z.array(RouteLiveStopSchema), lines: z.array(RouteLineStatusSchema),
   capabilities: RouteCapabilitiesSchema,
   history: z.array(z.object({ version: z.number().int().positive(), action: z.string(), actor: OperatorSnapshotSchema, at: InstantSchema, reason: z.string().nullable(), status: PublicationStatusSchema }).strict()),

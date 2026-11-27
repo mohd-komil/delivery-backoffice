@@ -21,6 +21,9 @@ import { RouteAmendment } from './route-amendment';
 import { RouteReconciliation } from './route-reconciliation';
 import { RouteAttestations } from './route-operation-fields';
 import { RouteRevisionFacts } from './route-revision-facts';
+import { RouteTimingComparison } from './route-timing-comparison';
+import { PublishedRouteWorkspace } from './published-route-workspace';
+import { DemoPointLabel } from './demo-point-label';
 
 export type RouteOperationCatalogs = { participants: readonly Participant[]; crews: readonly Crew[]; vehicles: readonly Vehicle[]; points: readonly RoutePoint[] };
 const historyLabels: Readonly<Partial<Record<string, keyof typeof routeMessages>>> = {
@@ -36,7 +39,7 @@ export function RouteOperationsPanel({ routeId, revision, fallbackReview, catalo
   const t = useTranslations('routeOperations');
   const pub = useTranslations('routePublication');
   const locale = useLocale();
-  const [tab, setTab] = useState<'current' | 'history'>('current');
+  const [tab, setTab] = useState<'current' | 'history' | 'timing'>('current');
   const [refresh, setRefresh] = useState(0);
   const [loaded, setLoaded] = useState<{ key: string; value: RouteOperations } | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
@@ -80,9 +83,10 @@ export function RouteOperationsPanel({ routeId, revision, fallbackReview, catalo
   return <section className="grid min-w-0 gap-4">
     <div className="flex flex-wrap items-start justify-between gap-3"><p className="text-xs text-muted-foreground">{t('revision', { version: data.version })}</p><Button type="button" variant="outline" disabled={pending} onClick={() => setRefresh((value) => value + 1)}>{t('refresh')}</Button></div>
     <div className="flex flex-wrap items-center gap-2"><span className={`badge ${data.status === 'cancelled' ? 'warning' : data.status === 'closed' ? 'success' : 'info'}`}>{t(data.status)}</span><strong>{data.name}</strong></div>
-    <div className="flex flex-wrap gap-2" role="group" aria-label={t('title')}>{(['current', 'history'] as const).map((value) => <Button type="button" key={value} variant={tab === value ? 'default' : 'outline'} aria-pressed={tab === value} onClick={() => setTab(value)}>{t(value)}</Button>)}</div>
+    <div className="flex flex-wrap gap-2" role="group" aria-label={t('title')}>{(['current', 'history', 'timing'] as const).map((value) => <Button type="button" key={value} variant={tab === value ? 'default' : 'outline'} aria-pressed={tab === value} onClick={() => setTab(value)}>{t(value)}</Button>)}</div>
     {failure ? <Notice tone="error">{errorMessage(failure, locale)}</Notice> : null}
     <div hidden={tab !== 'current'} className="grid min-w-0 gap-4">
+      <PublishedRouteWorkspace key={data.id} data={data} stale={!ready} onOpenDelivery={onOpenDelivery} />
       <p className="text-sm text-muted-foreground">{t('currentHelp')}</p>
       <LiveRouteSummary data={data} onOpenDelivery={onOpenDelivery} />
       {!data.runtime.departed && data.status === 'published' ? <div className="grid gap-3 lg:grid-cols-2">
@@ -104,6 +108,7 @@ export function RouteOperationsPanel({ routeId, revision, fallbackReview, catalo
       {data.status === 'returned' ? <CloseRoute data={data} command={command} disabled={!ready || pending} /> : null}
     </div>
     <div hidden={tab !== 'history'}><RouteHistory data={data} /></div>
+    {tab === 'timing' ? <RouteTimingComparison key={routeId} routeId={routeId} refreshKey={key} /> : null}
   </section>;
 }
 
@@ -119,7 +124,8 @@ function LiveRouteSummary({ data, onOpenDelivery }: { data: RouteOperations; onO
     <dl className="grid gap-3 rounded-lg border bg-muted/15 p-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
       <div><dt className="text-muted-foreground">{routes('crew')}</dt><dd>{data.resources.crew.name} · {data.resources.participants.map((person) => person.name).join(', ')}</dd></div>
       <div><dt className="text-muted-foreground">{routes('vehicle')}</dt><dd>{data.resources.vehicle.name}</dd></div>
-      <div><dt className="text-muted-foreground">{checks('driver')}</dt><dd>{driver.kind === 'participant' ? driver.person.name : driver.kind === 'external' ? driver.name : '—'}</dd></div>
+      <div><dt className="text-muted-foreground">{t('responsible')}</dt><dd>{data.routeResponsible.name}</dd></div>
+      {driver.kind !== 'none' ? <div><dt className="text-muted-foreground">{checks('driver')}</dt><dd>{driver.kind === 'participant' ? driver.person.name : driver.name}</dd></div> : null}
       <div><dt className="text-muted-foreground">{pub('departure')}</dt><dd>{data.resources.start.name} · {formatDateTime(data.review.timeline.departAt, locale)}</dd></div>
       <div><dt className="text-muted-foreground">{pub('return')}</dt><dd>{data.resources.end.name} · {data.review.timeline.returnAt ? formatDateTime(data.review.timeline.returnAt, locale) : '—'}</dd></div>
       <div><dt className="text-muted-foreground">{t('actualDeparture')}</dt><dd>{data.runtime.departed ? formatDateTime(data.runtime.departed.at, locale) : '—'}</dd></div>
@@ -130,6 +136,7 @@ function LiveRouteSummary({ data, onOpenDelivery }: { data: RouteOperations; onO
       <div className="flex flex-wrap items-center gap-2"><h4 className="font-semibold">{stop.sequence}. {stop.pickingName}</h4>{['published', 'in_progress'].includes(data.status) && data.nextAppointmentId === stop.appointmentId ? <span className="badge info">{t('nextStop')}</span> : null}<span className="badge neutral">{calendar(stop.status)}</span>{stop.skipped ? <span className="badge warning">{t('skipped')}</span> : null}</div>
       {data.status === 'cancelled' && stop.source === 'attached' && stop.status === 'booked' ? <p className="mt-2 text-xs text-info-foreground">{t('attachedRetained')}</p> : null}
       <p className="mt-1 text-sm text-muted-foreground">{stop.customerName} · {[stop.address, stop.city].filter(Boolean).join(', ')}</p>
+      <DemoPointLabel label={stop.demoLabel} showHelp />
       <p className="mt-2 font-mono text-xs">{checks('eta')}: {stop.eta ? formatDateTime(stop.eta, locale) : '—'} · {pub('starts')}: {stop.workStartAt ? formatDateTime(stop.workStartAt, locale) : '—'} · {pub('ends')}: {stop.workEndAt ? formatDateTime(stop.workEndAt, locale) : '—'}</p>
       <div className="my-2 flex flex-wrap gap-2">{stop.confirmationStatus ? <span className={`badge ${stop.confirmationStatus === 'customer_confirmed' ? 'success' : 'warning'}`}>{pub(stop.confirmationStatus)}</span> : null}<span className={`badge ${stop.reported ? 'success' : 'neutral'}`}>{t(stop.reported ? 'reported' : 'reportMissing')}</span></div>
       {stop.startBlocker ? <p className="text-xs text-warning-foreground">{isRouteBlockerKey(stop.startBlockerCode) ? t(stop.startBlockerCode) : stop.startBlocker}</p> : null}

@@ -4,6 +4,8 @@ import { coordinateFromText, mapCoordinatesSchema as coordinates } from './map-c
 import { geocodingMetadataSchema } from './delivery-geocoding';
 import { routeCalendarSchema } from './planning-calendar';
 import { routeLocationsSchema } from './planning-locations';
+import { routeRoadSchema } from './route-road';
+import { demoPointLabelSchema } from './demo-point';
 
 const instant = z.iso.datetime({ offset: true });
 const nullableMinutes = z.number().nonnegative().nullable();
@@ -23,12 +25,16 @@ export const routePlanningSchema = z.object({
   participantAvailability: z.array(z.object({ participantId: z.uuid(), workingIntervals: z.array(interval),
     unavailableIntervals: z.array(z.object({ startsAt: instant, endsAt: instant, kind: z.enum(['break', 'absence']) })) })),
   vehicleAvailability: interval.nullable(),
-  driver: z.discriminatedUnion('kind', [z.object({ kind: z.literal('unknown') }),
+  driver: z.discriminatedUnion('kind', [z.object({ kind: z.literal('none') }), z.object({ kind: z.literal('unknown') }),
     z.object({ kind: z.literal('participant'), participantId: z.uuid() }),
-    z.object({ kind: z.literal('external'), name: z.string().min(1), availability: interval.nullable() })]),
+    z.object({ kind: z.literal('external'), name: z.string().min(1), availability: interval.nullable() })]).default({ kind: 'none' }),
   transferBufferMinutes: z.number().int().nonnegative().nullable(),
 });
 export type RoutePlanning = z.infer<typeof routePlanningSchema>;
+
+export function routePlanningWithoutDriver(planning: RoutePlanning): RoutePlanning {
+  return { ...planning, driver: { kind: 'none' } };
+}
 const stop = z.object({ deliveryId: z.uuid(), appointmentId: z.uuid().optional(), workMinutes: z.number().int().min(1).max(1440).nullable(),
   workDurationSource: z.enum(['manual', 'remaining_estimate', 'unknown']).optional(), workFingerprint: addressKey.optional(), customerWindow: routeWindowSchema.optional(), pin: pin.optional() });
 const pointContext = z.object({ point: coordinates.nullable(), addressKey: addressKey.nullable() });
@@ -57,6 +63,8 @@ export const routeJobSchema = z.object({
   deliveryId: z.uuid(), pickingName: z.string(), orderNames: z.array(z.string()), customerName: z.string(),
   address: z.string().nullable(), city: z.string().nullable(), point: coordinates.nullable(), addressKey: addressKey.optional(), distanceKm: z.number().nonnegative().nullable(),
   entranceConfirmed: z.boolean().optional(),
+  pointSource: z.enum(['confirmed_entrance', 'public_demo', 'manual_pin', 'geocoded', 'reference', 'missing']).optional(),
+  demoLabel: demoPointLabelSchema.nullable().optional(),
   geocoding: geocodingMetadataSchema.optional(),
   remainingWorkEstimate: remainingWorkEstimateSchema.optional(),
   workFingerprint: addressKey.optional(),
@@ -74,6 +82,9 @@ export const routeJobSchema = z.object({
   })),
 });
 export type RouteJob = z.infer<typeof routeJobSchema>;
+export function routeJobHasStoredPoint(job: RouteJob | undefined) {
+  return !!job && (job.entranceConfirmed === true || job.pointSource === 'confirmed_entrance' || job.pointSource === 'public_demo' || !!job.demoLabel);
+}
 export const routeJobsSchema = z.object({ jobs: z.array(routeJobSchema), anchorJob: routeJobSchema.nullable().optional(), anchorHasCoordinates: z.boolean().nullable() });
 export type RouteJobs = z.infer<typeof routeJobsSchema>;
 export const nearbyRadiusSchema = z.string().trim().transform((value) => value.replace(',', '.'))
@@ -81,7 +92,7 @@ export const nearbyRadiusSchema = z.string().trim().transform((value) => value.r
 
 export function routeWorkMinutes(job: RouteJob) { return job.suggestedWorkMinutes; }
 
-const travelSource = z.enum(['demo', 'local_demo', 'manual', 'google']).nullable();
+const travelSource = z.enum(['demo', 'local_demo', 'manual', 'google', 'osrm']).nullable();
 const timeline = z.object({
   departAt: instant, startPointId: pointId, endPointId: pointId, returnDepartAt: instant.nullable(),
   stops: z.array(z.object({
@@ -95,13 +106,9 @@ const timeline = z.object({
   travelMinutes: nullableMinutes, workMinutes: nullableMinutes, waitingMinutes: nullableMinutes, totalMinutes: nullableMinutes,
 });
 
-const road = z.discriminatedUnion('status', [
-  z.object({ status: z.literal('ready'), encodedPolyline: z.string().min(1).max(500_000) }),
-  z.object({ status: z.enum(['unconfigured', 'missing_coordinates', 'too_many_stops', 'unavailable']) }),
-]);
 export const routePreviewSchema = z.object({
   calendar: routeCalendarSchema.optional(), locations: routeLocationsSchema.optional(),
-  timeline, jobs: z.array(routeJobSchema), road: road.optional(),
+  timeline, jobs: z.array(routeJobSchema), road: routeRoadSchema.optional(),
   pointContexts: z.array(pointContext.extend({ pointId })),
   warnings: z.array(z.object({ code: z.enum(['manual_estimate_stale', 'manual_estimate_unverified']), fromPointId: pointId, toPointId: pointId })),
   feasibility: z.object({ status: z.enum(['conflict', 'insufficient_data', 'feasible_estimate']), checkedAt: instant, fingerprint: z.string(),
@@ -122,11 +129,20 @@ export const routeDraftSchema = routeDraftInputSchema.extend({
   ...routePreviewSchema.shape,
 });
 export type RouteDraft = z.infer<typeof routeDraftSchema>;
+const routeDraftSummarySchema = z.object({ id: z.uuid(), name: z.string(), departAt: instant, version: z.number().int().positive(), stopCount: z.number().int().nonnegative(), updatedAt: instant });
+export type RouteDraftSummary = z.infer<typeof routeDraftSummarySchema>;
+export const routeCatalogueSchema = z.object({
+  drafts: z.array(routeDraftSummarySchema),
+  pagination: z.object({ page: z.number().int().positive(), pageSize: z.number().int().positive(), total: z.number().int().nonnegative(), totalPages: z.number().int().positive() }),
+  totalDrafts: z.number().int().nonnegative(),
+});
+export type RouteCatalogue = z.infer<typeof routeCatalogueSchema>;
 export const routeListSchema = z.object({
-  drafts: z.array(z.object({ id: z.uuid(), name: z.string(), departAt: instant, version: z.number().int().positive(), stopCount: z.number().int().nonnegative(), updatedAt: instant })),
+  drafts: z.array(routeDraftSummarySchema),
   points: z.array(point),
   googleMaps: z.object({ key: z.string().min(1), mapId: z.string().optional() }).nullable().optional(),
   roadRoutingEnabled: z.boolean().optional(),
+  roadRoutingProvider: z.enum(['osrm', 'google']).nullable().optional(),
 });
 export type RoutePoint = z.infer<typeof point>;
 export type RouteList = z.infer<typeof routeListSchema>;

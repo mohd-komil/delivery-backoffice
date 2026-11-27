@@ -32,7 +32,7 @@ void test('geocoding contracts preserve provenance and reject invalid or unversi
   assert.equal(entranceSuggestionFromGeocoding({ ...accepted(), acceptance: 'operator', candidate: { ...candidate, confidence: 0.6 } }).status, 'approximate');
   assert.equal(entranceSuggestionFromGeocoding(record({ status: 'review_required', recordVersion: 1, candidate: { ...candidate, precision: 'street', confidence: 0.7 } })).status, 'approximate');
   assert.equal(entranceSuggestionFromGeocoding(record()).point, null);
-  const map = inboxMapSchema.parse({ total: 1, mappedCount: 1, missingCount: 0, missingCoordinates: [], markers: [{
+  const map = inboxMapSchema.parse({ total: 1, mappedCount: 1, missingCount: 0, missingCoordinates: [], missingPage: 1, missingPageSize: 10, missingTotal: 0, markers: [{
     deliveryId, pickingName: 'TEST/01', orderNames: ['SO/01'], customerName: 'Test', address: 'Test address',
     geography: { city: 'Messina', province: 'ME', postalCode: '98100', source: 'odoo' }, point: candidate.point,
     pointSource: 'geocoded', geocoding: { provider: 'geoapify', precision: 'building', confidence: 1, attribution: candidate.attribution, acceptance: 'automatic' },
@@ -163,7 +163,7 @@ void test('locating an Inbox delivery refreshes Map and Nearby without resetting
   assert.equal(api.detail.delivery.source.serviceType, null);
   const job = { deliveryId, pickingName: 'TEST/GEO/01', orderNames: ['TEST/SO/01'], customerName: 'Test customer',
     address: 'Test address', geography: { city: 'Messina', province: 'ME', postalCode: '98100', source: 'odoo' } };
-  api.defer('/deliveries/map', 'GET', '?view=inbox').reply({ total: 1, mappedCount: 0, missingCount: 1, markers: [], missingCoordinates: [job], area: null });
+  api.defer('/deliveries/map', 'GET', '?view=inbox').reply({ total: 1, mappedCount: 0, missingCount: 1, markers: [], missingCoordinates: [{ ...job, missingReason: 'not_requested' }], missingPage: 1, missingPageSize: 10, missingTotal: 1, area: null });
   api.defer(resource).reply(record());
   for (let index = 0; index < 2; index += 1) {
     api.defer('/routes').reply({ drafts: [], points: [] });
@@ -188,12 +188,12 @@ void test('locating an Inbox delivery refreshes Map and Nearby without resetting
     const notes = doc.querySelector('textarea[name="notes"]');
     assert.ok(panel instanceof HTMLElement);
     assert.ok(notes instanceof HTMLTextAreaElement);
-    notes.value = 'Keep unsaved access instructions';
+    await editInput(notes, 'Keep unsaved access instructions');
     panel.scrollTop = 96;
     api.defer(resource, 'POST').reply(accepted());
     api.defer(resource).reply(accepted());
     const mapped = api.defer('/deliveries/map', 'GET', '?view=inbox');
-    mapped.reply({ total: 1, mappedCount: 1, missingCount: 0, missingCoordinates: [], area: null,
+    mapped.reply({ total: 1, mappedCount: 1, missingCount: 0, missingCoordinates: [], missingPage: 1, missingPageSize: 10, missingTotal: 0, area: null,
       markers: [{ ...job, point: candidate.point, pointSource: 'geocoded', geocoding: {
         provider: 'geoapify', precision: 'building', confidence: 1, attribution: candidate.attribution, acceptance: 'automatic',
       } }],
@@ -219,7 +219,7 @@ void test('import completion refreshes an already-open delivery, geocoding and N
     startedAt: '2026-11-12T08:00:00Z', finishedAt: '2026-11-12T08:00:10Z', processed: 1, error: null,
     details: ['Automatic geocoding completed: one address accepted'] });
   const importResponse = api.defer('/imports', 'POST');
-  api.defer('/deliveries/map', 'GET', '?view=inbox').reply({ total: 1, mappedCount: 0, missingCount: 1, markers: [], missingCoordinates: [job], area: null });
+  api.defer('/deliveries/map', 'GET', '?view=inbox').reply({ total: 1, mappedCount: 0, missingCount: 1, markers: [], missingCoordinates: [{ ...job, missingReason: 'not_requested' }], missingPage: 1, missingPageSize: 10, missingTotal: 1, area: null });
   api.defer(resource).reply(record());
   for (let index = 0; index < 2; index += 1) {
     api.defer('/routes').reply({ drafts: [], points: [] });
@@ -255,11 +255,11 @@ void test('import completion refreshes an already-open delivery, geocoding and N
     assert.ok(panel instanceof HTMLElement);
     assert.ok(location);
     assert.ok(notes instanceof HTMLTextAreaElement);
-    notes.value = 'Keep my access note while import finishes';
+    await editInput(notes, 'Keep my access note while import finishes');
     panel.scrollTop = 112;
     const nextDetail = api.defer(`/deliveries/${deliveryId}`);
     const nextLocation = api.defer(resource);
-    api.defer('/deliveries/map', 'GET', '?view=inbox').reply({ total: 1, mappedCount: 1, missingCount: 0, missingCoordinates: [], area: null,
+    api.defer('/deliveries/map', 'GET', '?view=inbox').reply({ total: 1, mappedCount: 1, missingCount: 0, missingCoordinates: [], missingPage: 1, missingPageSize: 10, missingTotal: 0, area: null,
       markers: [{ ...job, point: candidate.point, pointSource: 'geocoded', geocoding: {
         provider: 'geoapify', precision: 'building', confidence: 1, attribution: candidate.attribution, acceptance: 'automatic',
       } }],

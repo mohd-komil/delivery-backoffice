@@ -15,6 +15,8 @@ import { hashPassword } from '../src/identity/identity';
 import { DeliveryListSchema } from '../src/operations/delivery-list';
 import { DeliveryMapSchema } from '../src/routing/delivery-map';
 import { GoogleRoads } from '../src/routing/google-maps';
+import { GeoapifyClient } from '../src/routing/geoapify-client';
+import { GeoapifyCandidateSchema } from '../src/routing/geocoding-contracts';
 
 class MapDatabase extends Database {
   override readonly source: DataSource;
@@ -62,6 +64,8 @@ void test('Inbox map returns every filtered job with scoped entrance coordinates
   let base = '';
   let cookie = '';
   let googleCalls = 0;
+  let geocodingCalls = 0;
+  let configured = true;
 
   async function request(route: string, status = 200, session = cookie) {
     const response = await fetch(`${base}/api${route}`, { headers: { Origin: config().FRONTEND_ORIGIN, Cookie: session } });
@@ -102,7 +106,11 @@ void test('Inbox map returns every filtered job with scoped entrance coordinates
       .overrideProvider(GoogleRoads).useValue(new GoogleRoads({
         settings: { browserKey: 'test-browser-key', routesKey: 'test-server-key' },
         compute: () => { googleCalls++; throw new Error('Map markers must not call Google'); },
-      })).compile();
+      }))
+      .overrideProvider(GeoapifyClient).useValue({
+        getSettings: () => Promise.resolve({ configured, dailyLimit: 100 }),
+        lookup: () => { geocodingCalls++; throw new Error('Reading the map must not geocode addresses'); },
+      } satisfies Pick<GeoapifyClient, 'getSettings' | 'lookup'>).compile();
     app = module.createNestApplication<NestExpressApplication>({ logger: false, bodyParser: false });
     configureApplication(app);
     await app.listen(0, '127.0.0.1');
@@ -119,6 +127,7 @@ void test('Inbox map returns every filtered job with scoped entrance coordinates
       const result = await map();
       assert.deepEqual([result.total, result.mappedCount, result.missingCount], [16, 13, 3]);
       assert.equal(result.markers.length + result.missingCoordinates.length, result.total);
+      assert.deepEqual([result.missingPage, result.missingPageSize, result.missingTotal], [1, 10, 3]);
       const first = result.markers.find(({ pickingName }) => pickingName === 'MAP/DEMO/1');
       const second = result.markers.find(({ pickingName }) => pickingName === 'MAP/DEMO/2');
       assert.ok(first && second);
@@ -138,6 +147,8 @@ void test('Inbox map returns every filtered job with scoped entrance coordinates
       assert.equal(confirmed?.pointSource, 'confirmed_entrance');
       assert.deepEqual(result.missingCoordinates.map(({ pickingName }) => pickingName), ['MAP/DEMO/13', 'MAP/DEMO/14', 'MAP/DEMO/15']);
       assert.equal(result.missingCoordinates.at(-1)?.address, null);
+      assert.deepEqual(result.missingCoordinates.map(({ missingReason }) => missingReason),
+        ['placeholder_address', 'placeholder_address', 'incomplete_address']);
       assert.deepEqual(result.missingCoordinates[0]?.geography,
         { city: 'Catania', province: 'CT', postalCode: '95121', source: 'synthetic_fixture' });
     });
@@ -191,7 +202,8 @@ void test('Inbox map returns every filtered job with scoped entrance coordinates
       await request('/deliveries/map', 401, '');
       await request('/deliveries/map', 401, 'crew_session=not-a-backoffice-session');
       for (const query of ['view=planned', 'page=1', 'unknown=1', 'city=Catania&cityMissing=true',
-        'postalCodeMissing=false', 'province=' + 'a'.repeat(101)]) await request('/deliveries/map?' + query, 400);
+        'postalCodeMissing=false', 'province=' + 'a'.repeat(101), 'missingPage=0', 'missingPage=1.5',
+        'missingPage=NaN', 'missingPage=900719925474100', 'missingSearch=' + 'a'.repeat(101)]) await request('/deliveries/map?' + query, 400);
       for (const query of ['north=50', 'north=&south=37&east=16&west=15', 'north=NaN&south=37&east=16&west=15',
         'north=91&south=37&east=16&west=15', 'north=40&south=40&east=16&west=15',
         'north=40&south=37&east=-170&west=170', 'north=40&south=37&east=181&west=15']) {
@@ -201,8 +213,85 @@ void test('Inbox map returns every filtered job with scoped entrance coordinates
       await request('/deliveries?view=planned&north=40&south=37&east=16&west=15', 400);
       await request('/deliveries?north=40&south=37&east=16&west=15', 400);
       assert.equal(googleCalls, 0);
+      assert.equal(geocodingCalls, 0);
       const after = await rows(database.source.manager, z.object({ data: DeliverySchema }), 'SELECT data FROM delivery ORDER BY source_id');
       assert.deepEqual(after.map(({ data }) => data), deliveries);
+      const [audit] = await rows(database.source.manager, z.object({ count: z.number() }), 'SELECT count(*)::integer AS count FROM audit');
+      assert.equal(audit?.count, 0);
+    });
+
+    await context.test('missing-coordinate search and ten-row pages preserve pins and expose scoped cached reasons without requesting a point', async () => {
+      const extra = Array.from({ length: 24 }, (_, offset) => {
+        const delivery = fixture(100 + offset);
+        delete delivery.routePoint;
+        delivery.source.customer.address = `Via Garibaldi ${100 + offset}`;
+        if (offset === 0) delivery.source.customer.address = 'Street example 100';
+        if (offset === 1) delivery.source.customer.address = null;
+        if (offset === 9) delivery.sourceReview = true;
+        if (offset === 10) {
+          delivery.source.customer.name = 'Cliente Àcireale';
+          delivery.source.customer.city = 'Àcireale';
+          delivery.source.customer.province = 'CT';
+          delivery.source.customer.postalCode = '95024';
+          delivery.source.salesOrders = [{ id: 110, name: 'MAP/SO/110' }, { id: 410, name: 'SO/LINKED/410' }, { id: 411, name: 'SO/LINKED/411' }];
+          for (const item of delivery.source.items) item.saleOrderId = 110;
+        }
+        delete delivery.addressGeography;
+        return delivery;
+      });
+      for (const delivery of extra) await database.source.query(
+        'INSERT INTO delivery(id,source_instance,source_id,version,data) VALUES($1,$2,$3,$4,$5::jsonb)',
+        [delivery.id, schema, delivery.source.pickingId, delivery.version, JSON.stringify(delivery)]);
+      const candidate = GeoapifyCandidateSchema.parse({ point: { latitude: 38.2, longitude: 15.6 },
+        formattedAddress: 'Synthetic cache result', precision: 'street', confidence: .7, matchType: 'partial_match',
+        attribution: 'Synthetic test provider attribution' });
+      for (const [offset, status] of [[3, 'pending'], [4, 'review_required'], [5, 'not_found'], [6, 'failed'], [7, 'pending'], [8, 'accepted']] as const) {
+        const delivery = extra[offset]; assert.ok(delivery);
+        await database.source.query(`INSERT INTO address_geocoding
+          (source_instance,address_key,provider,status,version,candidate,acceptance,request_token,lease_until)
+          VALUES($1,$2,'geoapify',$3,1,$4::jsonb,$5,$6,$7)`, [
+          offset === 8 ? 'unrelated_cache_source' : schema, destinationAddressKey(delivery.source.customer), status,
+          status === 'review_required' || status === 'accepted' ? JSON.stringify(candidate) : null,
+          status === 'accepted' ? 'automatic' : null, status === 'pending' ? randomUUID() : null,
+          status === 'pending' ? new Date(Date.now() + (offset === 7 ? -60_000 : 60_000)) : null,
+        ]);
+      }
+      const page1 = await map('?missingPage=1');
+      const page2 = await map('?missingPage=2');
+      const page3 = await map('?missingPage=3');
+      assert.deepEqual([page1.total, page1.mappedCount, page1.missingCount, page1.missingTotal], [40, 13, 27, 27]);
+      assert.deepEqual([page1.missingCoordinates.length, page2.missingCoordinates.length, page3.missingCoordinates.length], [10, 10, 7]);
+      assert.deepEqual(page1.markers, page2.markers);
+      assert.deepEqual(page1.markers, page3.markers);
+      const allMissing = [...page1.missingCoordinates, ...page2.missingCoordinates, ...page3.missingCoordinates];
+      assert.equal(new Set(allMissing.map(({ deliveryId }) => deliveryId)).size, 27);
+      const reasons = new Map(allMissing.map(({ pickingName, missingReason }) => [pickingName, missingReason]));
+      assert.deepEqual(Array.from({ length: 10 }, (_, offset) => reasons.get(`MAP/DEMO/${100 + offset}`)),
+        ['placeholder_address', 'incomplete_address', 'not_requested', 'pending', 'review_required', 'not_found', 'failed', 'failed', 'not_requested', 'source_review']);
+      const last = await map('?missingPage=999');
+      assert.equal(last.missingPage, 3);
+      assert.deepEqual(last.missingCoordinates, page3.missingCoordinates);
+      for (const search of ['acireale', 'SO/LINKED/411', 'Garibaldi 110', '95024']) {
+        const found = await map(`?missingPage=99&missingSearch=${encodeURIComponent(search)}`);
+        assert.deepEqual(found.markers, page1.markers);
+        assert.deepEqual([found.total, found.missingCount, found.missingTotal, found.missingPage], [40, 27, 1, 1]);
+        assert.equal(found.missingCoordinates[0]?.pickingName, 'MAP/DEMO/110');
+      }
+      const byPicking = await map('?missingSearch=MAP%2FDEMO%2F100');
+      assert.equal(byPicking.missingCoordinates[0]?.missingReason, 'placeholder_address');
+      const scoped = await map('?city=Messina&missingSearch=95024');
+      assert.equal(scoped.missingTotal, 0);
+      assert.equal(scoped.missingPage, 1);
+      assert.equal(scoped.missingCoordinates.length, 0);
+      configured = false;
+      const disabled = await map('?missingSearch=MAP%2FDEMO%2F102');
+      assert.equal(disabled.missingCoordinates[0]?.missingReason, 'not_configured');
+      assert.equal((await map('?missingSearch=MAP%2FDEMO%2F100')).missingCoordinates[0]?.missingReason, 'placeholder_address');
+      assert.equal((await map('?missingSearch=MAP%2FDEMO%2F104')).missingCoordinates[0]?.missingReason, 'review_required');
+      assert.equal(googleCalls, 0);
+      assert.equal(geocodingCalls, 0);
+      const after = await rows(database.source.manager, z.object({ data: DeliverySchema }), 'SELECT data FROM delivery ORDER BY source_id,id');
+      assert.deepEqual(after.map(({ data }) => data), [...deliveries, ...extra]);
       const [audit] = await rows(database.source.manager, z.object({ count: z.number() }), 'SELECT count(*)::integer AS count FROM audit');
       assert.equal(audit?.count, 0);
     });

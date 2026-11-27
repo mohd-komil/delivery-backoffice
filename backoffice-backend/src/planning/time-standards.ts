@@ -6,6 +6,7 @@ import { WorkTimeStandardSnapshotSchema, type OperatorActor } from '../domain/mo
 import { changeWorkTimes, DomainError, lineServiceStatuses } from '../domain/rules';
 import { DeliveryStore } from '../operations/store';
 import { catalogueCommand } from './catalogue-command';
+import { PlanningDeleteInputSchema, PlanningDeleteResultSchema, planningDeletionState, requirePlanningDeletion, requirePlanningReferenceActive } from './catalogue-deletion';
 import { ApplyTimeStandardSchema, CreateTimeStandardSchema, TimeStandardDetailSchema, TimeStandardEventSchema, TimeStandardFieldsSchema, TimeStandardSchema, UpdateTimeStandardSchema, type TimeStandard } from './time-standard-contracts';
 
 @Injectable()
@@ -14,7 +15,7 @@ export class TimeStandards {
 
   async list() {
     const found = await rows(this.store.db.source.manager, z.object({ data: TimeStandardSchema }),
-      `SELECT data FROM planning_time_standard ORDER BY lower(data->>'name'),id LIMIT 1001`);
+      `SELECT data FROM planning_time_standard WHERE NOT data ? 'deletedAt' ORDER BY lower(data->>'name'),id LIMIT 1001`);
     if (found.length > 1000) throw new DomainError('TIME_STANDARD_LIMIT', 'The work-time catalogue exceeds its 1000-record local limit');
     return found.map(({ data }) => data);
   }
@@ -29,7 +30,7 @@ export class TimeStandards {
       const found = await rows(manager, z.object({ payload: TimeStandardEventSchema }),
         'SELECT payload FROM planning_time_standard_event WHERE standard_id=$1 ORDER BY version DESC LIMIT 1001', [id]);
       if (found.length > 1000) throw new DomainError('TIME_STANDARD_HISTORY_LIMIT', 'The standard history exceeds its 1000-revision local limit');
-      return TimeStandardDetailSchema.parse({ item, history: found.map(({ payload }) => payload) });
+      return TimeStandardDetailSchema.parse({ item, history: found.map(({ payload }) => payload), ...await planningDeletionState(manager, id, item.deletedAt) });
     });
   }
   private async save(manager: EntityManager, item: TimeStandard, previous: TimeStandard | null, actor: OperatorActor, reason: string) {
@@ -45,7 +46,7 @@ export class TimeStandards {
     const { requestId, reason, ...fields } = command;
     return this.store.db.source.transaction(async (manager) => catalogueCommand(manager,
       { scope: 'time_standard', recordId: requestId, requestId, actor, action: 'create', input: command }, TimeStandardSchema, async () => {
-        const count = await rows(manager, z.object({ count: z.number().int() }), 'SELECT count(*)::int AS count FROM planning_time_standard');
+        const count = await rows(manager, z.object({ count: z.number().int() }), 'SELECT count(*)::int AS count FROM planning_time_standard WHERE NOT data ? \'deletedAt\'');
         if ((count[0]?.count ?? 1000) >= 1000) throw new DomainError('TIME_STANDARD_LIMIT', 'The local catalogue is limited to 1000 records');
         const item = TimeStandardSchema.parse({ ...fields, id: requestId, version: 1, updatedAt: new Date().toISOString(), updatedBy: { id: actor.id, name: actor.name } });
         return this.save(manager, item, null, actor, reason);
@@ -57,9 +58,27 @@ export class TimeStandards {
     return this.store.db.source.transaction(async (manager) => catalogueCommand(manager,
       { scope: 'time_standard', recordId: id, requestId, actor, action: 'update', input: command }, TimeStandardSchema, async () => {
         const previous = await this.get(id, manager);
+        requirePlanningReferenceActive(previous.deletedAt);
         if (previous.version !== version) throw new DomainError('TIME_STANDARD_VERSION_CHANGED', 'This standard changed. Reload before editing.');
         const item = TimeStandardSchema.parse({ ...TimeStandardFieldsSchema.parse(fields), id, version: version + 1, updatedAt: new Date().toISOString(), updatedBy: { id: actor.id, name: actor.name } });
         return this.save(manager, item, previous, actor, reason);
+      }));
+  }
+  async delete(id: string, input: unknown, actor: OperatorActor) {
+    const command = PlanningDeleteInputSchema.parse(input);
+    return this.store.db.source.transaction((manager) => catalogueCommand(manager,
+      { scope: 'time_standard', recordId: id, requestId: command.requestId, actor, action: 'delete', input: command },
+      PlanningDeleteResultSchema, async () => {
+        const previous = await this.get(id, manager);
+        if (previous.version !== command.version) throw new DomainError('TIME_STANDARD_VERSION_CHANGED', 'This standard changed. Refresh before deleting.');
+        requirePlanningDeletion(await planningDeletionState(manager, id, previous.deletedAt));
+        if (previous.version >= 1000) throw new DomainError('TIME_STANDARD_HISTORY_LIMIT', 'The standard has reached its 1000-revision history limit');
+        const now = new Date().toISOString();
+        const item = TimeStandardSchema.parse({ ...previous, enabled: false, version: previous.version + 1, updatedAt: now,
+          deletedAt: now, updatedBy: { id: actor.id, name: actor.name } });
+        await this.save(manager, item, previous, actor, command.reason);
+        await this.store.audit(manager, actor, 'planning.time_standard_deleted', { standardId: id, version: item.version, reason: command.reason });
+        return { id, version: item.version, deleted: true };
       }));
   }
   async apply(deliveryId: string, input: unknown, actor: OperatorActor) {
@@ -69,6 +88,7 @@ export class TimeStandards {
       saved: delivery.servicePlan?.timeEstimates?.find(({ sourceLineId }) => sourceLineId === command.sourceLineId) ?? null,
     }) }, async (delivery, manager) => {
       const standard = await this.get(command.standardId, manager);
+      requirePlanningReferenceActive(standard.deletedAt);
       if (standard.version !== command.standardVersion) throw new DomainError('TIME_STANDARD_VERSION_CHANGED', 'This standard changed. Review its current version before applying.');
       if (!standard.enabled || standard.status !== 'confirmed' || standard.basis !== 'elapsed_team_minutes') throw new DomainError('TIME_STANDARD_NOT_APPLICABLE', 'Only enabled, confirmed elapsed team minutes can be applied');
       const item = delivery.source.items.find(({ sourceLineId }) => sourceLineId === command.sourceLineId);

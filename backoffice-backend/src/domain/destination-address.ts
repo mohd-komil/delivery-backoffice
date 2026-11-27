@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { SourceSnapshot } from './model';
 
 export const DestinationAddressKeySchema = z.string().regex(/^[a-f0-9]{64}$/);
+export const DestinationDemoLabelSchema = z.string().trim().max(200).regex(/^DEMO · \S.*$/u);
 
 type Destination = Pick<SourceSnapshot['customer'], 'address' | 'city' | 'country' | 'province' | 'postalCode'>;
 

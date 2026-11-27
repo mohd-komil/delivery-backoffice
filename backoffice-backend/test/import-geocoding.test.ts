@@ -10,7 +10,7 @@ import { destinationAddressKey } from '../src/domain/destination-address';
 import { createDelivery, type Delivery, type OperatorActor } from '../src/domain/model';
 import { IMPORT_GEOCODING_MAX_ADDRESSES, ImportGeocoding } from '../src/integration/import-geocoding';
 import { DeliveryPoints } from '../src/operations/delivery-points';
-import { DeliveryStore } from '../src/operations/store';
+import { testDeliveryStore } from './support/delivery-store';
 import { GeoapifyCandidateSchema, type GeoapifyLookupResult } from '../src/routing/geoapify-client';
 import { AddressGeocoding, type GeocodingResponse } from '../src/routing/geocoding';
 
@@ -28,7 +28,7 @@ void test('automatic import geocoding selects remaining addresses and respects c
   assert.match(schema, /^auto_geocode_[a-f0-9]{32}$/);
   const control = makeDataSource(true);
   const db = new ImportGeocodingDatabase(schema);
-  const store = new DeliveryStore(db);
+  const store = testDeliveryStore(db);
   const points = new DeliveryPoints(store);
   const actor: OperatorActor = { id: randomUUID(), name: 'Synthetic import operator', role: 'operator' };
   const candidate = GeoapifyCandidateSchema.parse({ point: { latitude: 38.188, longitude: 15.554 }, formattedAddress: 'Synthetic result',

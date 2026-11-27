@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { mapCoordinatesSchema } from './map-coordinates';
 import { geocodingMetadataSchema } from './delivery-geocoding';
+import { demoPointLabelSchema } from './demo-point';
 
 const addressKey = z.string().regex(/^[a-f0-9]{64}$/);
 export const entrancePointSchema = mapCoordinatesSchema;
@@ -14,6 +15,7 @@ export const entranceReviewSchema = z.object({
     version: z.number().int().positive(),
     confirmedAt: z.iso.datetime({ offset: true }),
     confirmedBy: z.object({ id: z.uuid(), name: z.string() }),
+    demoLabel: demoPointLabelSchema.nullable().optional(),
   }).nullable(),
   stale: z.boolean(),
   address: z.object({ street: z.string().nullable(), city: z.string().nullable(), country: z.string().nullable() }),
@@ -29,6 +31,7 @@ export type EntranceReviewSave = {
   version: number | null;
   point: EntrancePoint;
   confirmed: true;
+  demoLabel?: string | null;
 };
 
 export const entranceSuggestionSchema = z.object({ addressKey }).and(z.union([

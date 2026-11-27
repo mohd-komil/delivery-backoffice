@@ -13,7 +13,7 @@ import { applicationMigrations, Database, makeDataSource, rows } from '../src/da
 import { hashPassword } from '../src/identity/identity';
 import { ImportSchema } from '../src/operations/contracts';
 import { DeliveryPoints } from '../src/operations/delivery-points';
-import { DeliveryStore } from '../src/operations/store';
+import { testDeliveryStore } from './support/delivery-store';
 import { GeoapifyClient, type GeoapifyLookupResult } from '../src/routing/geoapify-client';
 
 class ImportGeocodingDatabase extends Database {
@@ -57,7 +57,7 @@ void test('automatic import geocoding uses real guards, released source locks an
   const sourceOwner = new DataSource({ type: 'postgres', url: ownerUrl.toString(), schema: sourceSchema, entities: [],
     synchronize: false, logging: false, extra: { options: `-c search_path=${sourceSchema}` } });
   const database = new ImportGeocodingDatabase(appSchema);
-  const store = new DeliveryStore(database);
+  const store = testDeliveryStore(database);
   const points = new DeliveryPoints(store);
   const password = randomBytes(24).toString('base64url');
   let appCreated = false;

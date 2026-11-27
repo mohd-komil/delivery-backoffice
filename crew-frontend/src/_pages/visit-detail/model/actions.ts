@@ -1,11 +1,12 @@
 'use client';
 
+import { crewPath } from '@/shared/lib/crew-path';
+
 import { useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import type { ApiError, ApiResult } from '@/shared/api/client';
 import type { VisitDetail } from '@/shared/api/contracts';
-import { crewPath } from '@/shared/lib/crew-path';
 
 export type Action = 'start' | 'checklist' | 'issue' | 'finish' | 'attemptFailure';
 
@@ -59,6 +60,15 @@ export function useVisitActions(publish: (data: VisitDetail) => void, revalidate
         publish(result.data);
         toast.success(t(successMessages[action]), notification);
         return true;
+      }
+
+      if (result.code === 'OFFLINE_QUEUED' || result.code === 'OFFLINE_PENDING') {
+        toast.info(t(result.code === 'OFFLINE_QUEUED' ? 'offlineQueued' : 'offlinePending'), notification);
+        return false;
+      }
+      if (result.code === 'OFFLINE_STORAGE_FAILED') {
+        toast.error(t('offlineStorageFailed'), notification);
+        return false;
       }
 
       if (result.status === 401) window.location.replace(crewPath('/login'));

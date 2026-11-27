@@ -43,6 +43,12 @@ function parseUrl(value: string) {
   try { return new URL(value); } catch { return undefined; }
 }
 
+function isCrewLanOrigin(value: string) {
+  const origin = parseUrl(value);
+  return origin !== undefined && origin.origin === value && origin.protocol === 'http:' && origin.port === '3032'
+    && isIP(origin.hostname) === 4 && isInternalLanHost(origin.hostname);
+}
+
 const Environment = z.object({
   BACKOFFICE_RUNTIME: z.enum(['host', 'docker', 'vercel']).default('host'),
   BACKOFFICE_TEST: z.enum(['0', '1']).default('0'),
@@ -59,6 +65,7 @@ const Environment = z.object({
   ROUTE_PUBLICATION_ENABLED: z.enum(['false', 'true']).default('false').transform((value) => value === 'true'),
   FRONTEND_ORIGIN: z.string().default('http://127.0.0.1:3000'),
   CREW_FRONTEND_ORIGIN: z.string().optional(),
+  CREW_LAN_ORIGIN: z.string().refine(isCrewLanOrigin, 'Use an exact http://RFC1918-IPv4:3032 origin').optional(),
 }).superRefine((environment, context) => {
   if (environment.BACKOFFICE_RUNTIME === 'vercel') {
     if (environment.ODOO_SOURCE_MODE !== 'mock') {
@@ -77,7 +84,7 @@ const Environment = z.object({
     if (!LocalFrontendOrigin.safeParse(environment.FRONTEND_ORIGIN).success) {
       context.addIssue({ code: 'custom', path: ['FRONTEND_ORIGIN'], message: 'Use an approved local Backoffice origin' });
     }
-    if (environment.CREW_FRONTEND_ORIGIN !== undefined && !LocalCrewOrigin.safeParse(environment.CREW_FRONTEND_ORIGIN).success) {
+    if (environment.CREW_FRONTEND_ORIGIN !== undefined && !LocalCrewOrigin.safeParse(environment.CREW_FRONTEND_ORIGIN).success && !isCrewLanOrigin(environment.CREW_FRONTEND_ORIGIN)) {
       context.addIssue({ code: 'custom', path: ['CREW_FRONTEND_ORIGIN'], message: 'Use an approved local Crew origin' });
     }
   }
@@ -91,6 +98,9 @@ const Environment = z.object({
     if (environment[key]?.endsWith(port) && environment.ODOO_SOURCE_MODE !== 'odoo18') {
       context.addIssue({ code: 'custom', path: [key], message: 'The source integration browser origin requires explicit Odoo 18 mode' });
     }
+  }
+  if (environment.CREW_LAN_ORIGIN !== undefined && environment.ODOO_SOURCE_MODE !== 'odoo18') {
+    context.addIssue({ code: 'custom', path: ['CREW_LAN_ORIGIN'], message: 'The Crew LAN origin requires explicit Odoo 18 mode' });
   }
   const targets = [
     ['DATABASE_URL', environment.DATABASE_URL, '/delivery_backoffice'],

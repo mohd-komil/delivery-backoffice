@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 
 const shapes = {
+  wifiOff: <><path d="m3 3 18 18M8.5 8.5A13 13 0 0 0 2 12m14-6a17 17 0 0 1 6 4M5 15a9 9 0 0 1 6-3m8 3-2-1M9 18a5 5 0 0 1 3-1m0 4h.01"/></>,
+  cloud: <path d="M8 18H6a4 4 0 0 1-1-7.9A7 7 0 0 1 18.5 9a4.5 4.5 0 0 1-.5 9h-2m-4-7v4m0 4h.01"/>,
   truck: <><path d="M1 4h14v13H1zM15 9h4l3 3v5h-7"/><circle cx="5.5" cy="17.5" r="2.5"/><circle cx="18.5" cy="17.5" r="2.5"/></>,
   calendar: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></>,
   check: <path d="m5 12 4 4L19 6"/>,
@@ -21,6 +23,8 @@ const shapes = {
   box: <><path d="m3 7 9-4 9 4v10l-9 4-9-4V7Zm0 0 9 4 9-4m-9 4v10M7.5 5l9 4"/></>,
   list: <><path d="M10 6h10m-10 6h10m-10 6h10M4 6h1m-1 6h1m-1 6h1"/></>,
   note: <><path d="M6 3h8l4 4v14H6zM14 3v5h4m-9 4h6m-6 4h6"/></>,
+  map: <><path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2V5Zm6-2v16m6-14v16"/></>,
+  return: <><path d="m8 4-5 5 5 5M3 9h12a6 6 0 0 1 0 12h-3"/></>,
   camera: <><path d="M4 6h4l2-2h4l2 2h4a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="3.5"/></>,
 } satisfies Record<string, ReactNode>;
 

@@ -2,28 +2,43 @@ function Docker-Checked([string[]]$Arguments) {
     & docker @Arguments
     if ($LASTEXITCODE -ne 0) { throw 'Docker operation failed; retained targets/backups must be inspected. Nothing is automatically reset.' }
 }
-function Query-Database([string]$Database, [string]$Sql, [switch]$Container) {
+function Query-Database([string]$Database, [string]$Sql, [switch]$Container, [string[]]$ComposeArguments = @(), [string]$ContainerId) {
     if ($Database -notin @('postgres','delivery_backoffice','delivery_backoffice_test','odoo_mock')) { throw 'Unexpected database target.' }
     if ($Container) {
-        $result = & docker compose exec -T db psql -X -A -t -q -v ON_ERROR_STOP=1 -U backoffice_local_admin -d $Database -c $Sql
+        if ($ContainerId) {
+            if ($ContainerId -notmatch '^[a-f0-9]{12,64}$') { throw 'Unexpected selected database container identity.' }
+            $result = & docker exec $ContainerId psql -X -A -t -q -v ON_ERROR_STOP=1 -U backoffice_local_admin -d $Database -c $Sql
+        } else {
+            $result = & docker compose @ComposeArguments exec -T db psql -X -A -t -q -v ON_ERROR_STOP=1 -U backoffice_local_admin -d $Database -c $Sql
+        }
     } else {
         $result = & $psql -X -A -t -q -v ON_ERROR_STOP=1 -h 127.0.0.1 -p 55432 -U backoffice_local_admin -d $Database -c $Sql
     }
     if ($LASTEXITCODE -ne 0) { throw "Snapshot query failed in $Database." }
     return $result
 }
-function Database-Snapshot([string]$Database, [switch]$Container) {
+function Database-Snapshot([string]$Database, [switch]$Container, [string[]]$ComposeArguments = @(), [string]$ContainerId) {
     $tables = @()
     $namesSql = 'SELECT schemaname || ''.'' || tablename FROM pg_tables WHERE schemaname NOT IN (''pg_catalog'',''information_schema'') AND schemaname !~ ''^pg_'' ORDER BY schemaname COLLATE "C",tablename COLLATE "C"'
-    $names = @(Query-Database $Database $namesSql -Container:$Container)
+    $names = @(Query-Database $Database $namesSql -Container:$Container -ComposeArguments $ComposeArguments -ContainerId $ContainerId)
+    $queries = @()
     foreach ($name in $names) {
         if ($name -notmatch '^([a-z_][a-z0-9_]*)\.([a-z_][a-z0-9_]*)$') { throw 'Unexpected table identifier; migration requires inspection.' }
         $quoted = '"' + $Matches[1] + '"."' + $Matches[2] + '"'
-        $sql = 'SET TIME ZONE ''UTC''; SELECT json_build_object(''count'',count(*),''digest'',md5(COALESCE(string_agg(row_to_json(t)::text,E''\n'' ORDER BY row_to_json(t)::text COLLATE "C"),'''')))::text FROM ' + $quoted + ' t'
-        $value = Query-Database $Database $sql -Container:$Container | ConvertFrom-Json
-        $tables += [ordered]@{ name=$name; count=[long]$value.count; digest=$value.digest }
+        $queries += 'SELECT ''' + $name + ''' AS sort_name,json_build_object(''name'',''' + $name + ''',''count'',count(*),''digest'',md5(COALESCE(string_agg(row_to_json(t)::text,E''\n'' ORDER BY row_to_json(t)::text COLLATE "C"),'''')))::text AS row_json FROM ' + $quoted + ' t'
     }
-    $sequenceJson = Query-Database $Database "SELECT COALESCE(json_agg(s ORDER BY schemaname,sequencename),'[]'::json)::text FROM (SELECT schemaname,sequencename,start_value,min_value,max_value,increment_by,cycle,cache_size,last_value FROM pg_sequences WHERE schemaname !~ '^pg_' AND schemaname <> 'information_schema') s" -Container:$Container
+    # Batch bounded SQL to avoid a Compose process/config resolution per table and
+    # stay below Windows' command-line limit. Identifiers above are database-read and validated.
+    for ($offset = 0; $offset -lt $queries.Count; $offset += 25) {
+        $last = [Math]::Min($offset + 24, $queries.Count - 1)
+        $sql = 'SET TIME ZONE ''UTC''; SELECT row_json FROM (' + ($queries[$offset..$last] -join ' UNION ALL ') + ') inventory ORDER BY sort_name COLLATE "C"'
+        $values = @(Query-Database $Database $sql -Container:$Container -ComposeArguments $ComposeArguments -ContainerId $ContainerId)
+        foreach ($line in $values) {
+            $value = $line | ConvertFrom-Json
+            $tables += [ordered]@{ name=$value.name; count=[long]$value.count; digest=$value.digest }
+        }
+    }
+    $sequenceJson = Query-Database $Database "SELECT COALESCE(json_agg(s ORDER BY schemaname,sequencename),'[]'::json)::text FROM (SELECT schemaname,sequencename,start_value,min_value,max_value,increment_by,cycle,cache_size,last_value FROM pg_sequences WHERE schemaname !~ '^pg_' AND schemaname <> 'information_schema') s" -Container:$Container -ComposeArguments $ComposeArguments -ContainerId $ContainerId
     # psql returns JSON aggregates over several lines when several schemas exist.
     # ConvertFrom-Json needs one document, not one pipeline input per output line.
     $sequences = ($sequenceJson -join "`n") | ConvertFrom-Json -NoEnumerate
@@ -68,7 +83,7 @@ process.stdout.write(JSON.stringify({ files }));
     return ($value | ConvertFrom-Json)
 }
 
-function Database-StructureSnapshot([string]$Database) {
+function Database-StructureSnapshot([string]$Database, [string[]]$ComposeArguments = @(), [string]$ContainerId) {
     $sql = @'
 SELECT json_build_object(
 'columns',(SELECT COALESCE(json_agg(t ORDER BY schema_name,table_name,position),'[]'::json) FROM (
@@ -100,5 +115,37 @@ SELECT json_build_object(
 ) t)
 )::text
 '@
-    return (((Query-Database $Database $sql -Container) -join "`n") | ConvertFrom-Json)
+    return (((Query-Database $Database $sql -Container -ComposeArguments $ComposeArguments -ContainerId $ContainerId) -join "`n") | ConvertFrom-Json)
+}
+
+function Database-ClusterSnapshot([string[]]$ComposeArguments = @(), [string]$ContainerId) {
+    # Digest password verifiers instead of ever returning them to the caller/logs.
+    # The restore-only bootstrap principal is intentionally outside the source contract.
+    $sql = @'
+SET TIME ZONE 'UTC';
+SELECT json_build_object(
+ 'roles',(SELECT COALESCE(json_agg(t ORDER BY name),'[]'::json) FROM (
+  SELECT rolname AS name,rolsuper AS superuser,rolinherit AS inherit,rolcreaterole AS create_role,
+   rolcreatedb AS create_database,rolcanlogin AS login,rolreplication AS replication,rolconnlimit AS connection_limit,
+   rolvaliduntil::text AS valid_until,rolbypassrls AS bypass_rls,md5(rolpassword) AS password_digest
+  FROM pg_authid WHERE rolname !~ '^pg_' AND rolname <> 'restore_bootstrap'
+ ) t),
+ 'memberships',(SELECT COALESCE(json_agg(t ORDER BY role,member),'[]'::json) FROM (
+  SELECT pg_get_userbyid(roleid) AS role,pg_get_userbyid(member) AS member,admin_option,inherit_option,set_option
+  FROM pg_auth_members WHERE pg_get_userbyid(member) !~ '^pg_' AND pg_get_userbyid(member) <> 'restore_bootstrap'
+ ) t),
+ 'databases',(SELECT COALESCE(json_agg(t ORDER BY name),'[]'::json) FROM (
+  SELECT datname AS name,pg_get_userbyid(datdba) AS owner,encoding,datcollate AS collate,datctype AS ctype,
+   datacl::text AS acl,datconnlimit AS connection_limit,datallowconn AS allow_connections
+  FROM pg_database WHERE datname IN ('delivery_backoffice','delivery_backoffice_test','odoo_mock')
+ ) t),
+ 'settings',(SELECT COALESCE(json_agg(t ORDER BY database,role),'[]'::json) FROM (
+  SELECT COALESCE(d.datname,'') AS database,COALESCE(r.rolname,'') AS role,s.setconfig AS config
+  FROM pg_db_role_setting s LEFT JOIN pg_database d ON d.oid=s.setdatabase LEFT JOIN pg_roles r ON r.oid=s.setrole
+  WHERE (s.setdatabase=0 OR d.datname IN ('delivery_backoffice','delivery_backoffice_test','odoo_mock'))
+    AND COALESCE(r.rolname,'') <> 'restore_bootstrap'
+ ) t)
+)::text
+'@
+    return (((Query-Database 'postgres' $sql -Container -ComposeArguments $ComposeArguments -ContainerId $ContainerId) -join "`n") | ConvertFrom-Json)
 }

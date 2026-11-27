@@ -2,12 +2,14 @@
 
 import Link from 'next/link';
 import { useLocale, useTranslations } from 'next-intl';
-import { useCallback, useId, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { getVisit } from '@/shared/api/client';
 import type { VisitDetail } from '@/shared/api/contracts';
 import { useCrewResource } from '@/shared/api/use-resource';
+import { visitAwaitingCustomerConfirmation } from '@/shared/api/confirmation-polling';
 import { formatLocale } from '@/shared/i18n/config';
 import { routeBlockerLabel } from '@/shared/lib/route-display';
+import { createRequestId } from '@/shared/lib/request-id';
 import { destinationLabel, formatVisitDate, formatVisitWindow } from '@/shared/lib/visit-display';
 import { Button } from '@/shared/ui/button';
 import { Loading, Notice } from '@/shared/ui/feedback';
@@ -23,69 +25,97 @@ import { IssueForm } from './issue-form';
 import { WorkScopeNotice } from './work-scope-notice';
 import { DocumentLinks } from './document-links';
 
-function Section({ title, icon, children }: { title: string; icon: 'pin' | 'users' | 'note' | 'box' | 'list'; children: ReactNode }) {
+function Section({ title, icon, children }: { title: string; icon: 'users' | 'note' | 'box' | 'list'; children: ReactNode }) {
   return <section className="panel detail-section">
     <h2><span className="section-icon"><Icon name={icon} size={17} /></span>{title}</h2>
     {children}
   </section>;
 }
 
-function CustomerConfirmation({ visit, actions }: { visit: VisitDetail; actions: VisitActions }) {
+export function VisitActionBar({ visit, actions, onOpenReport }: { visit: VisitDetail; actions: VisitActions; onOpenReport: () => void }) {
   const t = useTranslations('crew');
   const routeText = useTranslations('routes');
-  const requestId = useRef<string | null>(null);
-  if (visit.status !== 'booked') return null;
+  const reasonId = useId();
+  const requestId = useRef<{ version: number; id: string } | null>(null);
+  if (visit.status !== 'booked' && visit.status !== 'in_progress') return null;
+
+  const booked = visit.status === 'booked';
   const confirmed = visit.confirmationStatus === 'customer_confirmed';
+  let blocker: string | null = null;
+  if (visit.scopeReviewReason) blocker = t(visit.scopeReviewReason === 'stock_pending' ? 'scopeStockTitle' : 'scopeReviewTitle');
+  else if (booked && visit.routeStartBlocker) blocker = routeText(routeBlockerLabel(visit.routeStartBlocker));
+  else if (booked && !confirmed) blocker = t('awaitingDescription');
+  else if (booked && !visit.canStart) blocker = t('actionUnavailable');
+  else if (!booked) {
+    if (!visit.responsibleParticipant) blocker = t('finishNoResponsible');
+    else if (!visit.canFinish) blocker = t('visitReportOwner', { name: visit.responsibleParticipant.name });
+  }
 
   function start() {
-    if (!confirmed || !visit.canStart || actions.busy) return;
-    const id = requestId.current ?? crypto.randomUUID();
-    requestId.current = id;
+    if (blocker || actions.busy) return;
+    const id = requestId.current?.version === visit.version ? requestId.current.id : createRequestId();
+    requestId.current = { version: visit.version, id };
     void actions.run('start', () => startVisit(visit.id, { version: visit.version, requestId: id }));
   }
 
-  return <section className="panel confirmation-panel" aria-labelledby="confirmation-heading">
-    <div>
-      <h2 id="confirmation-heading">{t('customerConfirmation')}</h2>
-      <VisitStatus visit={visit} />
-      <p id="start-visit-reason">{visit.routeStartBlocker ? routeText(routeBlockerLabel(visit.routeStartBlocker)) : confirmed ? t('confirmedDescription') : t('awaitingDescription')}</p>
-      {visit.route ? <Link href={`/routes/${visit.route.id}`} prefetch={false} className="button button-secondary">{routeText('routeLink', { name: visit.route.name })}<Icon name="arrowRight" size={16} /></Link> : null}
-    </div>
-    <div className="confirmation-action">
-      <Button disabled={!confirmed || !visit.canStart || actions.busy !== null} aria-describedby="start-visit-reason" onClick={start}>
-        {actions.busy === 'start' ? t('startingVisit') : t('startVisit')}<Icon name="arrowRight" size={16} />
+  return <div className="visit-action-bar" data-visit-action-bar>
+    {blocker ? <p id={reasonId} className="visit-action-bar-blocker"><Icon name="alert" size={17} />{blocker}</p> : null}
+    <div className="visit-action-bar-controls">
+      <Button id="visit-primary-action" disabled={blocker !== null || actions.busy !== null}
+        aria-describedby={blocker ? reasonId : undefined} onClick={booked ? start : onOpenReport}>
+        {booked ? t(actions.busy === 'start' ? 'startingVisit' : 'startVisit') : t('recordVisitResult')}
+        <Icon name={booked ? 'arrowRight' : 'note'} size={17} />
       </Button>
     </div>
-  </section>;
+  </div>;
 }
 
 function PhoneLink({ phone }: { phone: string }) {
+  const t = useTranslations('crew');
   const normalized = phone.replace(/[\s().-]/g, '');
   return /^\+?\d{3,20}$/.test(normalized)
-    ? <a className="contact-link" href={`tel:${normalized}`}><Icon name="phone" size={15} />{phone}</a>
+    ? <a className="button button-secondary" href={`tel:${normalized}`} aria-label={t('callVisitContact', { phone })}>
+      <Icon name="phone" size={16} />{phone}
+    </a>
     : <span>{phone}</span>;
 }
 
-function VisitLocation({ visit }: { visit: VisitDetail }) {
+function VisitHeader({ visit }: { visit: VisitDetail }) {
   const t = useTranslations('crew');
+  const routeText = useTranslations('routes');
+  const locale = useLocale();
   const address = destinationLabel(visit.destination);
   const mapsUrl = new URL('https://www.google.com/maps/search/');
   mapsUrl.searchParams.set('api', '1');
   mapsUrl.searchParams.set('query', address);
 
-  return <Section title={t('location')} icon="pin">
-    <p>{address || t('addressUnavailable')}</p>
-    {visit.destination.address ? <a className="button button-secondary directions" href={mapsUrl.href} target="_blank" rel="noreferrer">
-      {t('directions')}<Icon name="external" size={16} />
-    </a> : null}
-    <div className="sub-section">
-      <h3>{t('customer')}</h3>
-      <p>{visit.customer.name}{visit.customer.contact && visit.customer.contact !== visit.customer.name ? ` · ${visit.customer.contact}` : ''}</p>
-      {visit.customer.phones.length ? <ul className="plain-list">
-        {visit.customer.phones.map((phone, index) => <li key={`${index}-${phone}`}><PhoneLink phone={phone} /></li>)}
-      </ul> : <p className="text-muted">{t('noContact')}</p>}
+  return <header className="panel visit-hero">
+    <div className="visit-hero-reference">
+      <span className="visit-reference">{visit.pickingName}</span>
+      <VisitStatus visit={visit} />
     </div>
-  </Section>;
+    <div className="visit-hero-destination">
+      <h1>{visit.customer.name}</h1>
+      <p><Icon name="pin" size={18} />{address || t('addressUnavailable')}</p>
+      {visit.customer.contact && visit.customer.contact !== visit.customer.name ? <p><Icon name="users" size={17} />{visit.customer.contact}</p> : null}
+    </div>
+    <div className="visit-hero-time">
+      <span className="section-icon"><Icon name="calendar" size={17} /></span>
+      <div>
+        <p>{formatVisitDate(visit.startsAt, locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
+        <p className="visit-time">{formatVisitWindow(visit, locale)} <span>· {t('localTime')}</span></p>
+      </div>
+    </div>
+    {visit.destination.address || visit.customer.phones.length ? <ul className="visit-contact-actions">
+      {visit.destination.address ? <li><a className="button button-secondary" href={mapsUrl.href} target="_blank" rel="noreferrer">
+        <Icon name="external" size={16} />{t('directions')}
+      </a></li> : null}
+      {visit.customer.phones.map((phone, index) => <li key={`${index}-${phone}`}><PhoneLink phone={phone} /></li>)}
+    </ul> : null}
+    {visit.route ? <Link href={`/routes/${visit.route.id}`} prefetch={false} className="button button-ghost visit-hero-route">
+      <Icon name="truck" size={17} />{routeText('routeLink', { name: visit.route.name })}<Icon name="arrowRight" size={16} />
+    </Link> : null}
+  </header>;
 }
 
 function VisitResources({ visit }: { visit: VisitDetail }) {
@@ -144,7 +174,7 @@ function VisitItems({ visit }: { visit: VisitDetail }) {
         <p>{t('workScopeHint')}</p>
         <p className="text-muted">{t('scopeRevision', { revision: visit.workScope.revision })}</p>
       </div> : null}
-      {visit.items.length ? <ul className="detail-list">
+      {visit.items.length ? <ul className="visit-item-list">
         {visit.items.map((item) => {
           const lineDocuments = documents.filter((document) => document.itemId === item.sourceLineId);
           return <li key={item.sourceLineId}>
@@ -178,18 +208,24 @@ function VisitItems({ visit }: { visit: VisitDetail }) {
 
 function VisitTasks({ visit, actions }: { visit: VisitDetail; actions: VisitActions }) {
   const t = useTranslations('crew');
-  const attempts = useRef(new Map<string, { done: boolean; requestId: string }>());
+  const attempts = useRef(new Map<string, { done: boolean; requestId: string; version: number }>());
+  const checklistItems = visit.tasks.flatMap(({ checklist }) => checklist.filter(({ waived }) => !waived));
+  const complete = checklistItems.filter(({ done }) => done).length;
 
   async function update(checklistId: string, done: boolean) {
     if (visit.status !== 'in_progress' || actions.busy) return;
     const previous = attempts.current.get(checklistId);
-    const requestId = previous?.done === done ? previous.requestId : crypto.randomUUID();
-    attempts.current.set(checklistId, { done, requestId });
+    const requestId = previous?.done === done && previous.version === visit.version ? previous.requestId : createRequestId();
+    attempts.current.set(checklistId, { done, requestId, version: visit.version });
     const saved = await actions.run('checklist', () => updateChecklist(visit.id, checklistId, { version: visit.version, requestId, done }));
     if (saved) attempts.current.delete(checklistId);
   }
 
   return <Section title={t('tasks')} icon="list">
+    {checklistItems.length > 0 ? <div className="visit-checklist-progress">
+      <progress value={complete} max={checklistItems.length} aria-label={t('tasks')} />
+      <span>{t('visitChecklistProgress', { complete, total: checklistItems.length })}</span>
+    </div> : null}
     {visit.tasks.length ? <ul className="detail-list" aria-busy={actions.busy === 'checklist'}>
       {visit.tasks.map((task) => <li key={task.id}>
         <h3>{task.title}</h3>
@@ -221,9 +257,6 @@ function VisitActionsPanel({ visit, actions }: { visit: VisitDetail; actions: Vi
   return <section className="panel detail-section visit-actions" aria-labelledby={`${id}-heading`}>
     <h2 id={`${id}-heading`}><span className="section-icon"><Icon name="list" size={17} /></span>{t('visitActions')}</h2>
     <div className="visit-action-controls">
-      {visit.canFinish ? <a className="button button-primary visit-result-link" href="#visit-result">
-        <Icon name="check" size={17} />{t('finishHeading')}<span className="ml-auto"><Icon name="chevron" size={17} /></span>
-      </a> : null}
       <Button variant="secondary" id={`${id}-issue`} aria-expanded={issueOpen} aria-controls={`${id}-issue-panel`}
         onClick={() => setOpen(issueOpen ? null : 'issue')}>
         <Icon name="alert" size={17} /><span>{t('reportIssue')}</span><span className="visit-action-chevron"><Icon name="chevron" size={16} /></span>
@@ -243,40 +276,50 @@ function VisitActionsPanel({ visit, actions }: { visit: VisitDetail; actions: Vi
 }
 
 function VisitContent({ visit, actions }: { visit: VisitDetail; actions: VisitActions }) {
-  const t = useTranslations('crew');
-  const routeText = useTranslations('routes');
-  const locale = useLocale();
+  const [reportOpen, setReportOpen] = useState(false);
+  const overviewScroll = useRef<number | null>(null);
   const inProgress = visit.status === 'in_progress';
-  const hasRecordedOutcome = visit.status === 'completed' || visit.status === 'failed';
+  const canReport = inProgress && visit.canFinish && !visit.scopeReviewReason;
+  const reportIsOpen = reportOpen && canReport;
+
+  function openReport() {
+    if (!canReport || actions.busy) return;
+    overviewScroll.current = window.scrollY;
+    setReportOpen(true);
+  }
+
+  useEffect(() => {
+    if (reportIsOpen) {
+      const result = document.getElementById('visit-result');
+      result?.focus({ preventScroll: true });
+      result?.scrollIntoView({ block: 'start' });
+    } else if (overviewScroll.current !== null) {
+      const previousScroll = overviewScroll.current;
+      overviewScroll.current = null;
+      if (visit.status === 'completed') document.getElementById('visit-result')?.focus();
+      else {
+        window.scrollTo(0, previousScroll);
+        document.getElementById('visit-primary-action')?.focus({ preventScroll: true });
+      }
+    }
+  }, [reportIsOpen, visit.status]);
 
   return <>
-    <div className="page-intro detail-intro">
-      <div>
-        <span className="eyebrow"><Icon name="calendar" size={16} />{t('visit')}</span>
-        <h1>{visit.pickingName}</h1>
-        <p>{formatVisitDate(visit.startsAt, locale, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</p>
-        <p className="visit-time detail-time">{formatVisitWindow(visit, locale)} <span>· {t('localTime')}</span></p>
-      </div>
-      {visit.status === 'booked' ? null : <VisitStatus visit={visit} />}
-    </div>
-    {visit.route && visit.status !== 'booked' ? <Link href={`/routes/${visit.route.id}`} prefetch={false} className="button button-secondary justify-self-start">
-      <Icon name="truck" size={17} />{routeText('routeLink', { name: visit.route.name })}<Icon name="arrowRight" size={16} />
-    </Link> : null}
-    {visit.status === 'booked' || inProgress ? <WorkScopeNotice reason={visit.scopeReviewReason} /> : null}
-    <CustomerConfirmation visit={visit} actions={actions} />
-    {inProgress ? <VisitActionsPanel visit={visit} actions={actions} /> : null}
-    {hasRecordedOutcome && (visit.status === 'failed'
-      ? <AttemptFailureResult failure={visit.failedAttempt} />
-      : <VisitFinishResult visit={visit} actions={actions} />)}
-    <div className="details-grid">
-      <VisitLocation visit={visit} />
+    <div className="screen-stack visit-overview" hidden={reportIsOpen}>
+      <VisitHeader visit={visit} />
+      {visit.status === 'booked' || inProgress ? <WorkScopeNotice reason={visit.scopeReviewReason} /> : null}
+      {visit.status === 'failed' ? <AttemptFailureResult failure={visit.failedAttempt} /> : null}
+      {visit.status === 'completed' ? <VisitFinishResult visit={visit} actions={actions} /> : null}
+      {inProgress ? <VisitActionsPanel visit={visit} actions={actions} /> : null}
+      <VisitInstructions instructions={visit.instructions} />
+      <VisitItems visit={visit} />
+      <VisitTasks visit={visit} actions={actions} />
       <VisitResources visit={visit} />
+      {reportIsOpen ? null : <VisitActionBar visit={visit} actions={actions} onOpenReport={openReport} />}
     </div>
-    <VisitInstructions instructions={visit.instructions} />
-    {inProgress ? <VisitTasks visit={visit} actions={actions} /> : null}
-    <VisitItems visit={visit} />
-    {!inProgress ? <VisitTasks visit={visit} actions={actions} /> : null}
-    {!hasRecordedOutcome ? <VisitFinishResult visit={visit} actions={actions} /> : null}
+    {canReport ? <div className="visit-report-frame" hidden={!reportIsOpen}>
+      <VisitFinishResult visit={visit} actions={actions} reportOpen={reportIsOpen} onCloseReport={() => setReportOpen(false)} />
+    </div> : null}
   </>;
 }
 
@@ -287,7 +330,7 @@ function revision(visit: VisitDetail) {
 export function VisitDetailScreen({ visitId }: { visitId: string }) {
   const t = useTranslations('crew');
   const load = useCallback((signal: AbortSignal) => getVisit(visitId, signal), [visitId]);
-  const { resource, refreshing, refresh, publish, revalidate } = useCrewResource(load, revision);
+  const { resource, refreshing, refresh, publish, revalidate } = useCrewResource(load, revision, visitAwaitingCustomerConfirmation);
   const actions = useVisitActions(publish, revalidate);
 
   return <div className="screen-stack">
@@ -301,7 +344,7 @@ export function VisitDetailScreen({ visitId }: { visitId: string }) {
         : <ResourceError status={resource.status} retry={refresh} />
     ) : null}
     {resource.state === 'ready' ? <>
-      {resource.refreshError !== null ? <ResourceError status={resource.refreshError} /> : null}
+      {resource.refreshError !== null ? <ResourceError status={resource.refreshError} retained /> : null}
       <VisitContent key={resource.data.id} visit={resource.data} actions={actions} />
     </> : null}
   </div>;

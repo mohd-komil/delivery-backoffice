@@ -4,7 +4,7 @@ import { act, createElement } from 'react';
 import { z } from 'zod';
 import { appointmentSchema, crewSchema, participantSchema, templateSchema, type Participant } from '../src/lib/contracts';
 import { calendarDay } from '../src/lib/time';
-import { ApiFixture, button, click, deliveryId, domHarness, hasToast, settle, user, waitFor } from './refresh-fixtures';
+import { ApiFixture, button, click, deliveryId, dialogWithTitle, domHarness, hasToast, settle, user, waitFor } from './refresh-fixtures';
 
 const personA = '60000000-0000-4000-8000-000000000001';
 const personB = '60000000-0000-4000-8000-000000000002';
@@ -40,21 +40,24 @@ async function submit(form: HTMLFormElement, page: Awaited<ReturnType<typeof dom
   await act(async () => { form.dispatchEvent(new page.dom.window.Event('submit', { bubbles: true, cancelable: true })); });
 }
 
-void test('successful crew assignment collapses scheduling actions only after confirmation and preserves the draft on pending, conflict and refresh', { concurrency: false }, async () => {
+void test('successful crew assignment closes its dialog and preserves the draft on pending, conflict and refresh', { concurrency: false }, async () => {
   const api = staffingFixture(); const appointment = api.detail.delivery.appointments[0]; assert.ok(appointment); appointment.assignments = [];
   const template = templateSchema.parse({ id: templateId, version: 1, title: 'DEMO collapse task', severity: 'low', order: 1, checklist: ['DEMO collapse check'], enabled: true, requiredSkillIds: [] }); api.templates = [template];
   const page = await domHarness(api);
   try {
     const { DeliveryPanel } = await import('../src/components/delivery-panel');
-    await page.render(createElement(DeliveryPanel, { id: deliveryId, user, onClose: () => undefined, onChanged: () => undefined }));
+    const render = (refreshKey: number) => page.render(createElement(DeliveryPanel, {
+      id: deliveryId, user, refreshKey, onClose: () => undefined, onChanged: () => undefined,
+    }));
+    await render(0);
     const document = page.dom.window.document; await waitFor(() => document.querySelector('.panel-meta') !== null, 'delivery');
     const overviewTab = button(document, 'Overview'); const visitsTab = button(document, 'Visits & tasks');
     assert.equal(overviewTab.getAttribute('aria-pressed'), 'true'); assert.equal(visitsTab.getAttribute('aria-pressed'), 'false');
     await click(visitsTab); assert.equal(overviewTab.getAttribute('aria-pressed'), 'false'); assert.equal(visitsTab.getAttribute('aria-pressed'), 'true');
-    const manageLabel = 'Manage assignment, reschedule or cancel ↓'; const schedulingTrigger = button(document, manageLabel);
-    assert.equal(schedulingTrigger.getAttribute('aria-expanded'), 'false'); await click(schedulingTrigger);
-    const editor = document.querySelector('.visit-editor'); assert.ok(editor);
-    assert.equal(schedulingTrigger.getAttribute('aria-expanded'), 'true'); const editorId = schedulingTrigger.getAttribute('aria-controls'); assert.ok(editorId); assert.equal(editor.id, editorId); assert.strictEqual(document.getElementById(editorId), editor);
+    const manageLabel = 'Assign crews & task snapshots'; const schedulingTrigger = button(document, manageLabel);
+    schedulingTrigger.focus();
+    assert.equal(schedulingTrigger.getAttribute('aria-haspopup'), 'dialog'); await click(schedulingTrigger);
+    const editor = dialogWithTitle(document, manageLabel);
     await waitFor(() => editor.textContent?.includes('Availability checked') === true, 'visit availability');
     function checkbox(selector: string): HTMLInputElement { const input = editor?.querySelector(selector); assert.ok(input instanceof page.dom.window.HTMLInputElement); return input; }
     const crew = checkbox(`input[name="crewIds"][value="${crewA}"]`); await act(async () => { crew.click(); });
@@ -63,19 +66,28 @@ void test('successful crew assignment collapses scheduling actions only after co
     await act(async () => { original.click(); replacement.click(); });
     const assignmentForm = button(editor, 'Assign selected crews').closest('form'); assert.ok(assignmentForm instanceof page.dom.window.HTMLFormElement);
     const path = `/deliveries/${deliveryId}/appointments/${appointmentId}/assign`; const pending = api.defer(path, 'POST'); await submit(assignmentForm, page); assert.equal(pending.called, true);
-    assert.strictEqual(document.querySelector('.visit-editor'), editor); assert.equal(crew.checked, true); assert.equal(task.checked, true); assert.equal(replacement.checked, true); assert.ok(button(document, 'Hide scheduling actions ↑')); assert.equal(schedulingTrigger.getAttribute('aria-expanded'), 'true');
+    assert.strictEqual(dialogWithTitle(document, manageLabel), editor); assert.equal(crew.checked, true); assert.equal(task.checked, true); assert.equal(replacement.checked, true);
     await act(async () => { pending.reply({ message: 'DEMO assignment conflict; review and retry.', code: 'CONFLICT' }, 409); });
     await waitFor(() => assignmentForm.textContent?.includes('DEMO assignment conflict') === true, 'visible assignment conflict');
-    assert.strictEqual(document.querySelector('.visit-editor'), editor); assert.equal(crew.checked, true); assert.equal(task.checked, true); assert.equal(replacement.checked, true); assert.equal(original.checked, false); assert.equal(schedulingTrigger.getAttribute('aria-expanded'), 'true');
-    await click(button(document, '↻ Refresh')); await waitFor(() => !button(document, '↻ Refresh').disabled, 'background delivery refresh');
-    assert.strictEqual(document.querySelector('.visit-editor'), editor); assert.equal(crew.checked, true); assert.equal(task.checked, true); assert.equal(replacement.checked, true); assert.ok(button(document, 'Hide scheduling actions ↑')); assert.equal(schedulingTrigger.getAttribute('aria-expanded'), 'true'); assert.strictEqual(document.getElementById(editorId), editor);
-    const retry = api.defer(path, 'POST'); await submit(assignmentForm, page); assert.equal(retry.called, true); assert.strictEqual(document.querySelector('.visit-editor'), editor, 'Retry stays open while its request is pending');
+    assert.strictEqual(dialogWithTitle(document, manageLabel), editor); assert.equal(crew.checked, true); assert.equal(task.checked, true); assert.equal(replacement.checked, true); assert.equal(original.checked, false);
+    const refreshed = api.defer(`/deliveries/${deliveryId}`);
+    await render(1);
+    assert.equal(refreshed.called, true);
+    await act(async () => { refreshed.reply(api.detail); });
+    await waitFor(() => !button(document, '↻ Refresh').disabled, 'background delivery refresh');
+    assert.strictEqual(dialogWithTitle(document, manageLabel), editor); assert.equal(crew.checked, true); assert.equal(task.checked, true); assert.equal(replacement.checked, true);
+    const retry = api.defer(path, 'POST'); await submit(assignmentForm, page); assert.equal(retry.called, true); assert.strictEqual(dialogWithTitle(document, manageLabel), editor, 'Retry stays open while its request is pending');
     const request = api.calls.filter((call) => call.pathname === path && call.method === 'POST').at(-1); assert.ok(request);
     assert.deepEqual(z.object({ crewIds: z.array(z.uuid()), templateIds: z.array(z.uuid()), staffing: z.array(z.object({ crewId: z.uuid(), participantIds: z.array(z.uuid()) })) }).passthrough().parse(request.body).staffing, [{ crewId: crewA, participantIds: [personC] }]);
     const assigned = appointmentSchema.parse({ ...appointment, assignments: [{ id: assignmentA, crewId: crewA, crewName: 'DEMO crew A', people: [{ id: personC, name: 'DEMO replacement', external: false }], tasks: [{ id: '60000000-0000-4000-8000-000000000041', templateId, title: template.title, severity: template.severity, order: template.order, checklist: [{ id: '60000000-0000-4000-8000-000000000042', label: 'DEMO collapse check', done: false, waiver: null }] }] }] });
     await act(async () => { retry.reply({ ...api.detail, delivery: { ...api.detail.delivery, version: 2, appointments: [assigned] }, progress: 'assigned', coverage: { assigned: 1, total: 1 } }); });
-    await waitFor(() => document.querySelector('.visit-editor') === null, 'confirmed assignment collapses scheduling actions');
-    assert.equal(schedulingTrigger.getAttribute('aria-expanded'), 'false'); assert.equal(visitsTab.getAttribute('aria-pressed'), 'true'); assert.strictEqual(document.activeElement, button(document, manageLabel), 'Successful assignment returns focus to the scheduling trigger'); const summary = document.querySelector('.visit-card .assignment'); assert.ok(summary); assert.match(summary.textContent ?? '', /DEMO crew A/); assert.match(summary.textContent ?? '', /DEMO replacement/); assert.match(summary.textContent ?? '', /DEMO collapse task/);
+    await waitFor(() => !editor.isConnected && document.activeElement === schedulingTrigger, 'confirmed assignment closes its dialog and restores focus');
+    assert.equal(visitsTab.getAttribute('aria-pressed'), 'true');
+    const checklist = Array.from(document.querySelectorAll('button[aria-expanded="false"]')).find((entry) => entry.textContent?.includes('Crew and checklist details'));
+    assert.ok(checklist instanceof page.dom.window.HTMLButtonElement, 'Checklist details are collapsed after assignment');
+    await click(checklist);
+    assert.equal(checklist.getAttribute('aria-expanded'), 'true');
+    const summary = document.querySelector('.visit-card .assignment'); assert.ok(summary); assert.match(summary.textContent ?? '', /DEMO crew A/); assert.match(summary.textContent ?? '', /DEMO replacement/); assert.match(summary.textContent ?? '', /DEMO collapse task/);
   } finally { await page.close(); }
 });
 
@@ -91,15 +103,17 @@ void test('participant creation sends full profile and synthetic credentials; le
     function input(name: string) { const node = form?.querySelector(`[name="${name}"]`); assert.ok(node instanceof page.dom.window.HTMLInputElement || node instanceof page.dom.window.HTMLTextAreaElement); return node; }
     input('firstName').value = 'DEMO Ada'; input('lastName').value = 'Synthetic'; input('preferredName').value = 'DEMO specialist'; input('phoneNumber').value = '+390000000100'; input('address').value = 'Synthetic Address'; input('login').value = 'demo-specialist';
     const password = input('password'); assert.ok(password instanceof page.dom.window.HTMLInputElement);
-    assert.equal(password.value, ''); assert.equal(password.minLength, 15); assert.equal(password.autocomplete, 'new-password');
+    assert.equal(password.value, ''); assert.equal(password.minLength, 5); assert.equal(password.maxLength, 256); assert.equal(password.autocomplete, 'new-password');
+    assert.match(form.textContent ?? '', /5–256 characters/);
     await submit(form, page);
     assert.match(form.textContent ?? '', /Set a new password/);
     assert.equal(api.calls.filter((call) => call.method !== 'GET').length, 0);
-    password.value = 'DEMO too short'; await submit(form, page); assert.match(form.textContent ?? '', /15 and 256/);
-    password.value = 'DEMO-synthetic-only-password';
+    password.value = 'D3m0'; await submit(form, page); assert.match(form.textContent ?? '', /5 and 256/);
+    assert.equal(api.calls.filter((call) => call.method !== 'GET').length, 0);
+    password.value = 'D3m0!';
     const pending = api.defer('/participants', 'POST'); await submit(form, page); assert.equal(pending.called, true);
     const call = api.calls.find((entry) => entry.method === 'POST'); assert.ok(call);
-    const body = z.object({ firstName: z.string(), lastName: z.string(), preferredName: z.string(), phoneNumber: z.string(), address: z.string(), login: z.string(), password: z.string().min(15), skillIds: z.array(z.uuid()), external: z.boolean(), enabled: z.boolean() }).strict().parse(call.body);
+    const body = z.object({ firstName: z.string(), lastName: z.string(), preferredName: z.string(), phoneNumber: z.string(), address: z.string(), login: z.string(), password: z.literal('D3m0!'), skillIds: z.array(z.uuid()), external: z.boolean(), enabled: z.boolean() }).strict().parse(call.body);
     assert.equal(body.firstName, 'DEMO Ada'); assert.equal(body.phoneNumber, '+390000000100'); assert.equal(body.enabled, true);
     await act(async () => { pending.reply({ ...person(personA, 'DEMO specialist'), ...body, hasPassword: true }); });
     await waitFor(() => saved !== undefined, 'participant save');
@@ -226,7 +240,35 @@ void test('staffing refresh keeps table, open staffing draft and stale-version g
     await click(button(document, 'Edit staff')); await waitFor(() => document.querySelector('input[name="reason"]') !== null, 'staffing form'); const reason = document.querySelector('input[name="reason"]'); assert.ok(reason instanceof page.dom.window.HTMLInputElement); reason.value = 'DEMO preserved staffing draft'; const form = reason.closest('form'); assert.ok(form);
     const listRead = api.defer('/calendar'); await click(button(document, '↻ Refresh staffing')); assert.equal(document.querySelector('.staffing-table'), table); assert.equal(reason.value, 'DEMO preserved staffing draft'); await act(async () => { listRead.reply({ message: 'DEMO staffing unavailable' }, 503); });
     await waitFor(() => document.body.textContent?.includes('DEMO staffing unavailable') === true, 'staffing stale data'); assert.equal(table.querySelector('tr'), row); assert.equal(reason.isConnected, true);
-    const refresh = api.defer(`/deliveries/${deliveryId}`); await click(button(document, '↻ Refresh visit')); const newer = { ...api.detail, delivery: { ...api.detail.delivery, version: 2 } }; await act(async () => { refresh.reply(newer); }); await waitFor(() => form.textContent?.includes('Use latest data') === true, 'stale staffing guard');
-    assert.equal(reason.isConnected, true); assert.equal(reason.value, 'DEMO preserved staffing draft'); await submit(form, page); assert.equal(api.calls.some((call) => call.method === 'PATCH'), false); assert.match(form.textContent ?? '', /record changed while this form was open/);
+    const replacement = form.querySelector(`input[data-participant-id="${personC}"]`);
+    assert.ok(replacement instanceof page.dom.window.HTMLInputElement);
+    await act(async () => { replacement.click(); });
+    assert.equal(replacement.checked, true);
+    const refresh = api.defer(`/deliveries/${deliveryId}`);
+    await click(button(document, '↻ Refresh visit'));
+    const newer = { ...api.detail, delivery: { ...api.detail.delivery, version: 2 } };
+    await act(async () => { refresh.reply(newer); });
+    await waitFor(() => !button(document, '↻ Refresh visit').disabled, 'unrelated update');
+    assert.doesNotMatch(form.textContent ?? '', /Use latest data/);
+    assert.equal(reason.value, 'DEMO preserved staffing draft');
+    const visitRefresh = api.defer(`/deliveries/${deliveryId}`);
+    await click(button(document, '↻ Refresh visit'));
+    const changed = { ...newer, delivery: { ...newer.delivery, version: 3, appointments: [{ ...appointment, endsAt: `${day}T11:00:00Z` }] } };
+    await act(async () => { visitRefresh.reply(changed); });
+    await waitFor(() => form.textContent?.includes('Use latest data') === true, 'stale staffing guard');
+    assert.equal(reason.isConnected, true);
+    await submit(form, page);
+    assert.equal(api.calls.some((call) => call.method === 'PATCH'), false);
+    assert.match(form.textContent ?? '', /record changed while this form was open/);
+    await click(button(form, 'Use latest data'));
+    assert.equal(reason.value, 'DEMO preserved staffing draft');
+    assert.equal(replacement.isConnected, true);
+    assert.equal(replacement.checked, true);
+    const save = api.defer(availabilityPath, 'PATCH');
+    await submit(form, page);
+    assert.equal(save.called, true);
+    const sent = api.calls.find((entry) => entry.method === 'PATCH' && entry.pathname === availabilityPath);
+    assert.deepEqual(z.object({ version: z.number(), reason: z.string() }).parse(sent?.body), { version: 3, reason: 'DEMO preserved staffing draft' });
+    await act(async () => { save.reply({ ...changed, delivery: { ...changed.delivery, version: 4 } }); });
   } finally { await page.close(); }
 });

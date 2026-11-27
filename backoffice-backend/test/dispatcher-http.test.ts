@@ -7,7 +7,10 @@ import { rows } from '../src/database/database';
 import { DeliverySchema } from '../src/domain/model';
 import { DispatcherDetailSchema, DispatcherListSchema, DispatcherOwnerSchema, type DispatcherCaseSchema } from '../src/dispatcher/contracts';
 import { deliveryDispatcherCases } from '../src/dispatcher/projections';
-import { DeliveryStore } from '../src/operations/store';
+import { DispatcherQueue } from '../src/dispatcher/service';
+import { DeliveryPoints } from '../src/operations/delivery-points';
+import { AddressGeocoding } from '../src/routing/geocoding';
+import { testDeliveryStore } from './support/delivery-store';
 import { EntranceResponseSchema } from '../src/routing/entrances';
 import { RouteOperationsSchema, RouteRevisionSchema } from '../src/routing/lifecycle-contracts';
 import { DeliveryDetail, ErrorCode, lifecycleFixture } from './support/route-lifecycle-fixture';
@@ -16,7 +19,7 @@ type Case = z.infer<typeof DispatcherCaseSchema>;
 
 void test('dispatcher queue derives exact cases and persists only authorized follow-up coordination', async (context) => {
   const h = await lifecycleFixture();
-  const store = new DeliveryStore(h.database);
+  const store = testDeliveryStore(h.database);
   async function list(query = '') { return DispatcherListSchema.parse(await h.ok(`/dispatcher/queue${query}`)); }
   async function detail(key: string) { return DispatcherDetailSchema.parse(await h.ok(`/dispatcher/queue/${key}`)); }
   const owners = z.array(DispatcherOwnerSchema).parse(await h.ok('/dispatcher/owners'));
@@ -55,6 +58,8 @@ void test('dispatcher queue derives exact cases and persists only authorized fol
       assert.equal((await h.request('/dispatcher/queue', { cookie: f.cookie })).status, 401);
       assert.equal((await h.request('/dispatcher/owners', { cookie: f.cookie })).status, 401);
       assert.equal((await h.request('/dispatcher/queue?pageSize=500')).status, 400);
+      assert.equal((await h.request(`/dispatcher/queue?search=${'x'.repeat(201)}`)).status, 400);
+      assert.equal((await h.request('/dispatcher/queue?view=urgent')).status, 400);
       const document = z.object({ paths: z.record(z.string(), z.object({ get: z.object({ parameters: z.array(z.object({ name: z.string(),
         schema: z.object({ pattern: z.string().optional() }) })) }).optional() })) }).parse(await h.ok('/openapi.json'));
       assert.equal(document.paths['/dispatcher/queue/{key}']?.get?.parameters.find(({ name }) => name === 'key')?.schema.pattern, '^[a-f0-9]{64}$');
@@ -196,6 +201,48 @@ void test('dispatcher queue derives exact cases and persists only authorized fol
       assert.equal((await detail(item.key)).item.status, 'resolved');
       assert.equal((await list('?kind=cargo')).items.find(({ origin }) => origin.routeId === published.id && origin.sourceLineId === 32)?.quantityMilli, 1000,
         'Receiving the same SKU from one order cannot receive the other order');
+    });
+
+    await context.test('search covers every order and customer while operational decisions precede address cleanup', async () => {
+      const f = await h.fixture({ count: 1 }); const first = f.deliveries[0]; assert.ok(first);
+      const delivery = structuredClone(first); delete delivery.routePoint;
+      delivery.source.customer.name = 'Àcireale Dispatcher Search Customer';
+      delivery.source.customer.address = 'Street example 84937';
+      await store.save(h.database.source.manager, delivery);
+      const secondOrder = delivery.source.salesOrders?.[1]; assert.ok(secondOrder);
+      const byOrder = await list(`?search=${encodeURIComponent(`  ${secondOrder.name.toLowerCase()}  `)}`);
+      const address = byOrder.items.find(({ kind }) => kind === 'address_review'); assert.ok(address);
+      assert.equal(address.origin.deliveryId, first.id);
+      assert.equal(address.orderName, null, 'Header cases must still be searchable by a secondary sales order');
+      assert.deepEqual(address.reasons, ['address_placeholder_address']);
+      assert.equal(address.title, 'Correct the placeholder address');
+      assert.match(address.description, /must not be geocoded/);
+      const changed = DeliveryDetail.parse(await h.ok(`/deliveries/${first.id}/issues`, { method: 'POST', body: {
+        version: delivery.version, type: 'access', description: 'Synthetic access decision for the search test', itemIds: [31] } })).delivery;
+      const all = await list('?search=acireale');
+      assert.equal(all.total, 2);
+      assert.deepEqual(all.items.map(({ kind }) => kind), ['issue', 'address_review']);
+      const operational = await list('?search=ACIREALE&view=operational');
+      assert.equal(operational.total, 1); assert.equal(operational.items[0]?.kind, 'issue');
+      const cleanup = await list('?search=acireale&view=data_quality&page=999');
+      assert.equal(cleanup.total, 1); assert.equal(cleanup.page, 1); assert.equal(cleanup.items[0]?.key, address.key);
+      assert.equal(cleanup.counts.open, all.counts.open, 'Summary counts remain queue-wide, independent of the search/view');
+      const byPicking = await list(`?search=${encodeURIComponent(first.source.pickingName.toLowerCase())}`);
+      assert.equal(byPicking.total, 2);
+      assert.equal((await list('?search=does-not-exist-84937')).total, 0);
+      let lookups = 0;
+      const readOnly = new DispatcherQueue(store, new DeliveryPoints(store), new AddressGeocoding(store, {
+        getSettings: () => Promise.resolve({ configured: true, dailyLimit: 100 }),
+        lookup: () => { lookups++; return Promise.reject(new Error('Queue reads must never call a geocoding provider')); },
+      }));
+      await readOnly.list({ search: 'acireale' }, { ...operator, role: 'operator' });
+      await readOnly.detail(address.key);
+      assert.equal(lookups, 0);
+      assert.deepEqual(await store.get(first.id), changed, 'Search and triage only read the underlying work');
+      const mixed = (await list()).items;
+      const firstAddress = mixed.findIndex(({ kind }) => kind === 'address_review');
+      assert.notEqual(mixed[0]?.kind, 'address_review', 'Operational decisions precede the address backlog');
+      if (firstAddress >= 0) assert.ok(mixed.slice(firstAddress).every(({ kind }) => kind === 'address_review'));
     });
   } finally { await h.close(); }
 });

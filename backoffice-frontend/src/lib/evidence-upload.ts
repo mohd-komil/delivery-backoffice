@@ -5,7 +5,12 @@ const MAX_INLINE_JSON_BYTES = 4_000_000;
 const prepareUploadSchema = z.strictObject({
   uploadId: z.uuid(),
   expiresAt: z.number().int().positive(),
-  url: z.url().refine((value) => value.startsWith('https://vercel.com/api/blob/?')),
+  url: z.url().refine((value) => {
+    if (!URL.canParse(value)) return false;
+    const url = new URL(value);
+    return url.origin === 'https://vercel.com' && !url.username && !url.password
+      && url.pathname === '/api/blob/' && url.search.length > 0;
+  }),
 });
 
 export async function evidenceUploadBody(deliveryId: string, input: object) {

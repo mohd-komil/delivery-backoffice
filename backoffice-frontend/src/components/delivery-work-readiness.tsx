@@ -15,7 +15,8 @@ export function DeliveryWorkReadiness({ delivery, release }: { delivery: Deliver
   return <section className="my-4 grid gap-3" aria-label={t('readiness')}><h3 className="font-semibold">{t('readiness')}</h3><p className="text-xs text-muted-foreground">{t('holdHelp')}</p>
     {lines.map((sourceLineId) => {
       const lineHolds = holds.filter((hold) => hold.sourceLineId === sourceLineId);
-      const blocked = lineHolds.some((hold) => !hold.release);
+      const activeHoldIds = lineHolds.filter((hold) => !hold.release).map((hold) => hold.id).sort();
+      const blocked = activeHoldIds.length > 0;
       const item = delivery.source.items.find((line) => line.sourceLineId === sourceLineId);
       return <article key={sourceLineId} className={`grid gap-2 rounded-md border p-3 ${blocked ? 'border-warning-foreground/30 bg-warning/40' : 'border-border'}`}>
         <h4 className="text-sm font-medium">{item ? sourceLineLabel(delivery.source, item, locale) : `#${sourceLineId}`}</h4>
@@ -24,7 +25,7 @@ export function DeliveryWorkReadiness({ delivery, release }: { delivery: Deliver
           {hold.issueId ? <a className="underline underline-offset-4" href={`#issue-${hold.issueId}`}>{t('linkedIssue', { id: hold.issueId.slice(0, 8) })}</a> : null}
           {hold.release ? <><p>{t('releaseRecord', { name: hold.release.by.name, date: formatDateTime(hold.release.at, locale) })}</p><p className="whitespace-pre-wrap break-words">{hold.release.note}</p></> : null}
         </div>)}
-        {blocked && release && !delivery.completedAt ? <ActionForm dataVersion={delivery.version} followLatestWhenUntouched submitLabel={t('release')} successMessage={t('releaseSaved')} onSubmit={async (data) => release(sourceLineId, textField(data, 'readinessNote'))}><Field label={t('releaseNote')}><textarea name="readinessNote" required minLength={1} maxLength={2000} rows={2} /></Field></ActionForm> : null}
+        {blocked && release && !delivery.completedAt ? <ActionForm dataVersion={delivery.version} dataScope={JSON.stringify([item?.name, activeHoldIds])} followLatestWhenUntouched submitLabel={t('release')} successMessage={t('releaseSaved')} onSubmit={async (data) => release(sourceLineId, textField(data, 'readinessNote'))}><Field label={t('releaseNote')}><textarea name="readinessNote" required minLength={1} maxLength={2000} rows={2} /></Field></ActionForm> : null}
       </article>;
     })}
   </section>;

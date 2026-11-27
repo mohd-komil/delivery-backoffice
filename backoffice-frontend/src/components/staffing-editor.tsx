@@ -5,7 +5,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { z } from 'zod';
 import { apiRequest, errorMessage, mutate } from '@/lib/api';
 import { appointmentParticipantsSchema, detailSchema, skillSchema, type Appointment, type AvailableParticipant, type DeliveryDetail, type Skill, type SkillSnapshot } from '@/lib/contracts';
-import { replaceStaffSelection, staffingAvailabilityProblems, staffingSelectionProblems, staffingSkillProblems, type CrewStaffSelection } from '@/lib/staffing';
+import { staffingAvailabilityProblems, staffingSelectionProblems, staffingSkillProblems, type CrewStaffSelection } from '@/lib/staffing';
 import { assignmentSkillRequirements } from '@/lib/skills';
 import { matchesParticipantChoiceFilter, participantChoiceStates, type ParticipantChoiceFilter, type ParticipantChoiceState } from '@/lib/participant-choice-filters';
 import { formatDateTime } from '@/lib/time';
@@ -130,13 +130,36 @@ export function StaffingEditor({ deliveryId, appointmentId, onClose, onChanged }
 function StaffingForm({ detail, appointment, skills, refreshKey, loadingVisit, onSave }: { detail: DeliveryDetail; appointment: Appointment; skills: Skill[]; refreshKey: number; loadingVisit: boolean; onSave: (version: number, rows: CrewStaffSelection[], reason: string) => Promise<number> }) {
   const t = useTranslations('directory');
   const locale = useLocale();
-  const [rows, setRows] = useState(() => fromAppointment(appointment));
+  const [edits, setEdits] = useState<Map<string, Map<string, boolean>>>(() => new Map());
+  const savedRows = fromAppointment(appointment);
+  const rows = savedRows.map((row) => {
+    const choices = edits.get(row.id);
+    if (!choices) return row;
+    const selected = new Set(row.participantIds);
+    for (const [id, checked] of choices) {
+      if (checked) selected.add(id);
+      else selected.delete(id);
+    }
+    return { ...row, participantIds: [...selected] };
+  });
+  function selectParticipant(assignmentId: string, participantId: string, checked: boolean) {
+    setEdits((previous) => {
+      const choices = new Map(previous.get(assignmentId)).set(participantId, checked);
+      return new Map(previous).set(assignmentId, choices);
+    });
+  }
   const availability = useVisitAvailability(detail.delivery.id, appointment, refreshKey);
   const requirements = new Map(appointment.assignments.map((assignment) => [assignment.id, assignmentSkillRequirements(assignment)]));
-  const problems = [...staffingSelectionProblems(rows, t), ...(availability.people ? [...staffingAvailabilityProblems(rows, availability.people, fromAppointment(appointment), t), ...staffingSkillProblems(rows, availability.people, requirements, skills, t)] : [])];
+  const problems = [...staffingSelectionProblems(rows, t), ...(availability.people ? [...staffingAvailabilityProblems(rows, availability.people, savedRows, t), ...staffingSkillProblems(rows, availability.people, requirements, skills, t)] : [])];
   const blocked = detail.delivery.completedAt !== null || appointment.status !== 'booked' || appointment.results.length > 0;
-  return <><p className="visit-time">{formatDateTime(appointment.startsAt, locale)} → {formatDateTime(appointment.endsAt, locale)}</p><p className="small muted">{t('staffingEditorIntro')}</p><div className="my-3 flex min-h-8 items-center justify-between gap-3 text-xs" role="status"><span className={availability.error ? 'text-destructive' : 'text-muted-foreground'}>{availability.error ?? (availability.loading ? t('checkingAvailability') : t('availabilityChecked'))}</span><button className="text-button" disabled={availability.loading} onClick={availability.refresh}>{t('refreshAvailability')}</button></div>{blocked ? <Notice>{t('staffingBlocked')}</Notice> : null}<ActionForm dataVersion={detail.delivery.version} onResetDraft={() => setRows(fromAppointment(appointment))} disabled={blocked || availability.people === null} submitDisabled={loadingVisit || availability.loading || availability.error !== null || problems.length > 0} submitLabel={t('saveVisitStaff')} onSubmit={async (data) => {
+  const dataScope = JSON.stringify([appointment.startsAt, appointment.endsAt, blocked, appointment.responsibleParticipant?.id,
+    savedRows.map(({ id, participantIds }) => [id, participantIds.toSorted(), requirements.get(id)?.map((skill) => skill.id).toSorted()]),
+  ]);
+  return <><p className="visit-time">{formatDateTime(appointment.startsAt, locale)} → {formatDateTime(appointment.endsAt, locale)}</p><p className="small muted">{t('staffingEditorIntro')}</p><div className="my-3 flex min-h-8 items-center justify-between gap-3 text-xs" role="status"><span className={availability.error ? 'text-destructive' : 'text-muted-foreground'}>{availability.error ?? (availability.loading ? t('checkingAvailability') : t('availabilityChecked'))}</span><button className="text-button" disabled={availability.loading} onClick={availability.refresh}>{t('refreshAvailability')}</button></div>{blocked ? <Notice>{t('staffingBlocked')}</Notice> : null}<ActionForm dataVersion={detail.delivery.version} dataScope={dataScope} disabled={blocked || availability.people === null} submitDisabled={loadingVisit || availability.loading || availability.error !== null || problems.length > 0} submitLabel={t('saveVisitStaff')} onSubmit={async (data) => {
     const currentProblems = staffingSelectionProblems(rows, t); if (currentProblems.length) throw new Error(currentProblems.join(' '));
-    const savedVersion = await onSave(detail.delivery.version, rows, textField(data, 'reason')); availability.refresh(); return savedVersion;
-  }}>{rows.map((row) => <section key={row.id} className="my-4 rounded-lg border border-border p-4"><h3>{row.crewName}</h3><RecordedSkillBadges skills={requirements.get(row.id)} />{availability.people ? <ParticipantChoices label={t('staffFor', { crew: row.crewName })} people={availability.people} skills={skills} requiredSkills={requirements.get(row.id) ?? []} selectedIds={row.participantIds} retainedIds={appointment.assignments.find((assignment) => assignment.id === row.id)?.people.map((person) => person.id) ?? []} duplicates={duplicateStaffIds(rows)} onChange={(id, selected) => setRows((current) => replaceStaffSelection(current, row.id, id, selected))} /> : <Pending>{t('loadingParticipants')}</Pending>}</section>)}{problems.length ? <Notice>{problems.join(' ')}</Notice> : null}<Field label={t('staffingReason')}><Input name="reason" required maxLength={2000} /></Field></ActionForm></>;
+    const savedVersion = await onSave(detail.delivery.version, rows, textField(data, 'reason'));
+    setEdits(new Map());
+    availability.refresh();
+    return savedVersion;
+  }}>{rows.map((row) => <section key={row.id} className="my-4 rounded-lg border border-border p-4"><h3>{row.crewName}</h3><RecordedSkillBadges skills={requirements.get(row.id)} />{availability.people ? <ParticipantChoices label={t('staffFor', { crew: row.crewName })} people={availability.people} skills={skills} requiredSkills={requirements.get(row.id) ?? []} selectedIds={row.participantIds} retainedIds={savedRows.find((saved) => saved.id === row.id)?.participantIds ?? []} duplicates={duplicateStaffIds(rows)} onChange={(id, selected) => selectParticipant(row.id, id, selected)} /> : <Pending>{t('loadingParticipants')}</Pending>}</section>)}{problems.length ? <Notice>{problems.join(' ')}</Notice> : null}<Field label={t('staffingReason')}><Input name="reason" required maxLength={2000} /></Field></ActionForm></>;
 }

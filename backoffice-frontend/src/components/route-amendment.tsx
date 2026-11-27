@@ -8,7 +8,7 @@ import { useLocale, useTranslations } from 'next-intl';
 import { toast } from 'sonner';
 import { ApiError, errorMessage, mutate } from '@/lib/api';
 import type { Crew, Participant, Vehicle } from '@/lib/contracts';
-import type { RouteDraftInput, RoutePoint } from '@/lib/route-drafts';
+import { routePlanningWithoutDriver, type RouteDraftInput, type RoutePoint } from '@/lib/route-drafts';
 import { routeAmendReviewInputSchema, routeAmendReviewSchema, type RouteAmendReview, type RouteAmendReviewInput, type RouteCommand, type RouteOperations } from '@/lib/route-operations';
 import { Field, Notice } from './ui';
 import { Button } from './ui/button';
@@ -21,7 +21,11 @@ import { RouteTimeline } from './route-planning-panels';
 type Catalogs = { participants: readonly Participant[]; crews: readonly Crew[]; vehicles: readonly Vehicle[]; points: readonly RoutePoint[] };
 
 function amendmentPlan(data: RouteOperations): RouteDraftInput {
-  return { ...data.draft, stops: data.draft.stops.map((stop) => ({ ...stop, appointmentId: data.stops.find((entry) => entry.deliveryId === stop.deliveryId)?.appointmentId })) };
+  return {
+    ...data.draft,
+    planning: data.draft.planning ? routePlanningWithoutDriver(data.draft.planning) : emptyRoutePlanning,
+    stops: data.draft.stops.map((stop) => ({ ...stop, appointmentId: data.stops.find((entry) => entry.deliveryId === stop.deliveryId)?.appointmentId })),
+  };
 }
 function responsibility(data: RouteOperations): Record<string, string> {
   return Object.fromEntries(data.stops.map((stop) => [stop.appointmentId, stop.responsibleParticipant?.id ?? '']));
@@ -37,7 +41,6 @@ export function RouteAmendment({ data, catalogs, revision, disabled, command }: 
   const [plan, setPlan] = useState(() => amendmentPlan(data));
   const [responsible, setResponsible] = useState(() => responsibility(data));
   const [baseVersion, setBaseVersion] = useState(data.version);
-  const [phone, setPhone] = useState(data.externalDriverPhone ?? '');
   const [reason, setReason] = useState('');
   const [attest, setAttest] = useState({ notDeparted: false, notLoaded: false });
   const [review, setReview] = useState<{ key: string; input: RouteAmendReviewInput; result: RouteAmendReview } | null>(null);
@@ -47,8 +50,7 @@ export function RouteAmendment({ data, catalogs, revision, disabled, command }: 
   const [resetCount, setResetCount] = useState(0);
   const busy = useRef(false);
   const input = routeAmendReviewInputSchema.safeParse({ version: baseVersion, reason, confirmNotDeparted: attest.notDeparted, confirmNotLoaded: attest.notLoaded, plan,
-    responsibleParticipants: data.stops.map((stop) => ({ appointmentId: stop.appointmentId, participantId: responsible[stop.appointmentId] ?? '' })),
-    ...(plan.planning?.driver.kind === 'external' ? { externalDriverPhone: phone } : {}) });
+    responsibleParticipants: data.stops.map((stop) => ({ appointmentId: stop.appointmentId, participantId: responsible[stop.appointmentId] ?? '' })) });
   const key = JSON.stringify([input.success ? input.data : null, revision, data.version]);
   const currentKey = useRef(key);
   useEffect(() => { currentKey.current = key; }, [key]);
@@ -58,7 +60,7 @@ export function RouteAmendment({ data, catalogs, revision, disabled, command }: 
   const responsibleValid = data.stops.every((stop) => actualPeople.some((person) => person.id === responsible[stop.appointmentId]));
 
   function reset() {
-    setPlan(amendmentPlan(data)); setResponsible(responsibility(data)); setBaseVersion(data.version); setPhone(data.externalDriverPhone ?? '');
+    setPlan(amendmentPlan(data)); setResponsible(responsibility(data)); setBaseVersion(data.version);
     setAttest({ notDeparted: false, notLoaded: false }); setReview(null); setAcknowledgedKey(null); setFailure(null); setResetCount((value) => value + 1);
   }
   function move(index: number, offset: -1 | 1) {
@@ -102,7 +104,6 @@ export function RouteAmendment({ data, catalogs, revision, disabled, command }: 
         <Field label={routes('returnWarehouse')}><Combobox required value={plan.endPointId} onChange={(event) => setPlan((value) => ({ ...value, endPointId: event.target.value }))}>{!catalogs.points.some((point) => point.id === plan.endPointId) ? <option disabled value={plan.endPointId}>{pointName(plan.endPointId)} · {routes('unavailable')}</option> : null}{catalogs.points.map((point) => <option key={point.id} value={point.id}>{point.name}</option>)}</Combobox></Field>
       </div>
       <RouteResourceFields value={plan.planning ?? emptyRoutePlanning} onChange={(planning) => setPlan((value) => ({ ...value, planning }))} participants={catalogs.participants} crew={catalogs.crews.find((crew) => crew.id === plan.crewId)} />
-      {plan.planning?.driver.kind === 'external' ? <Field label={pub('phone')}><Input type="tel" maxLength={200} value={phone} onChange={(event) => setPhone(event.target.value)} /></Field> : null}
       <ol className="grid gap-3">{plan.stops.map((stop, index) => {
         const live = data.stops.find((entry) => entry.deliveryId === stop.deliveryId);
         if (!live) return null;

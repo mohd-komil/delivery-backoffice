@@ -6,7 +6,7 @@ import { AppointmentSchema, createDelivery, type Delivery } from '../src/domain/
 import { planVisitWork } from '../src/domain/rules';
 import { CrewSchema, ParticipantSchema, VehicleSchema } from '../src/operations/contracts';
 import { calculateRouteTimeline } from '../src/routing/calculation';
-import { RouteDraftInputSchema, type RouteDraftInput } from '../src/routing/contracts';
+import { RouteDraftInputSchema, type RouteDraftInput, type RouteTravelEstimate } from '../src/routing/contracts';
 import { demoRouteAddressIds, getDemoRouteEstimates, routeDepots } from '../src/routing/demo-estimates';
 import { assessRoute, RouteFeasibilitySchema, type RouteResources, type RouteWorkAssessment } from '../src/routing/feasibility';
 import { routeJob } from '../src/routing/service';
@@ -43,7 +43,7 @@ function fixture() {
       workFingerprint: job.workFingerprint, customerWindow: { kind: 'unrestricted' } })),
     planning: { participantIds: [person.id], participantAvailability: [{ participantId: person.id,
       workingIntervals: [{ startsAt: '2026-11-12T07:00:00Z', endsAt: '2026-11-12T18:00:00Z' }], unavailableIntervals: [] }],
-    driver: { kind: 'participant', participantId: person.id }, vehicleAvailability: null, transferBufferMinutes: 0 },
+    driver: { kind: 'none' }, vehicleAvailability: null, transferBufferMinutes: 0 },
   });
   const resources: RouteResources = { participants: [person], crews: [crew], vehicles: [vehicle], busy: [] };
   const work: RouteWorkAssessment[] = jobs.map((job) => ({ deliveryId: job.deliveryId, source: 'manual', minutes: 30, fingerprint: job.workFingerprint, blockedReason: job.workReviewReason }));
@@ -110,13 +110,14 @@ void test('only exactly linked own appointment resources are excluded; another v
   assert.equal(data.evaluate(data.input, { ...data.resources, busy: [{ ...busy, appointmentId: randomUUID() }] }).status, 'conflict');
 });
 
-void test('external driver and vehicle need full interval confirmation and transfer buffer is explicit', () => {
+void test('an external vehicle still needs full interval confirmation and transfer buffer without a driver', () => {
   const data = fixture(); const planning = data.input.planning; assert.ok(planning);
   const resources = { ...data.resources, vehicles: [{ ...data.vehicle, ownership: 'external' as const, providerName: 'DEMO provider' }] };
-  const input: RouteDraftInput = { ...data.input, planning: { ...planning, driver: { kind: 'external', name: 'DEMO Paolo', availability: null } } };
-  const missing = data.evaluate(input, resources);
+  const missing = data.evaluate(data.input, resources);
   assert.ok(missing.findings.some(({ code }) => code === 'external_vehicle_unknown'));
-  assert.ok(missing.findings.some(({ code }) => code === 'external_driver_unknown'));
+  assert.equal(data.evaluate({ ...data.input, planning: { ...planning, vehicleAvailability: {
+    startsAt: '2026-11-12T06:00:00Z', endsAt: '2026-11-12T18:00:00Z',
+  } } }, resources).status, 'feasible_estimate');
   assert.ok(data.evaluate({ ...data.input, planning: { ...planning, transferBufferMinutes: null } }).findings.some(({ code }) => code === 'transfer_buffer_unknown'));
 });
 
@@ -144,4 +145,56 @@ void test('suggestion compares the same directed estimates, preserves work and n
   assert.equal(JSON.stringify(data.input), before);
   const incompleteManual = { ...data.input, manualEstimates: [{ fromPointId: 'warehouse-milano', toPointId: demoRouteAddressIds.monza, minutes: 100 }] };
   assert.equal(suggestRouteOrder(incompleteManual, 'travel_minutes', prepared).status, 'insufficient_data');
+});
+
+void test('suggestion rejects a road-cheaper order when it misses confirmed customer windows', () => {
+  const data = fixture();
+  const [first, second, third] = data.stops;
+  assert.ok(first && second && third);
+  const depot = data.input.startPointId;
+  const ids = [depot, first.deliveryId, second.deliveryId, third.deliveryId];
+  const directedMinutes = new Map([
+    [`${depot}:${first.deliveryId}`, 5], [`${first.deliveryId}:${second.deliveryId}`, 5],
+    [`${second.deliveryId}:${third.deliveryId}`, 5], [`${third.deliveryId}:${depot}`, 5],
+    [`${first.deliveryId}:${third.deliveryId}`, 1], [`${third.deliveryId}:${second.deliveryId}`, 1],
+    [`${second.deliveryId}:${depot}`, 1], [`${depot}:${second.deliveryId}`, 1],
+    [`${second.deliveryId}:${first.deliveryId}`, 1],
+  ]);
+  const matrix: RouteTravelEstimate[] = ids.flatMap((fromPointId) => ids.flatMap((toPointId) => fromPointId === toPointId ? [] : [{
+    fromPointId, toPointId, minutes: directedMinutes.get(`${fromPointId}:${toPointId}`) ?? 40, source: 'osrm' as const,
+  }]));
+  const prepare = (input: RouteDraftInput): PreparedRoute => {
+    const stops = input.stops.map((stop) => {
+      const window = stop.customerWindow;
+      return { ...stop, pointId: stop.deliveryId, windowKind: window?.kind,
+        windowStart: window?.kind === 'arrival' || window?.kind === 'work_end' ? window.startsAt : null,
+        windowEnd: window?.kind === 'arrival' || window?.kind === 'work_end' ? window.endsAt : null };
+    });
+    const timeline = calculateRouteTimeline({ ...input, stops, travelEstimates: matrix });
+    const feasibility = assessRoute(input, timeline, data.deliveries, data.resources, data.work);
+    return { preview: { timeline, jobs: data.jobs, pointContexts: [], warnings: [], feasibility }, stops,
+      selected: data.deliveries, resources: data.resources, work: data.work,
+      coordinates: new Map(), manualEstimates: [], extraFindings: [] };
+  };
+  const unrestricted = suggestRouteOrder(data.input, 'travel_minutes', prepare(data.input), matrix);
+  assert.equal(unrestricted.status, 'suggested');
+  assert.equal(unrestricted.current.timeline.travelMinutes, 20);
+  assert.equal(unrestricted.suggested?.timeline.travelMinutes, 8);
+  assert.deepEqual([...unrestricted.deliveryIds].sort(), [...data.input.stops.map(({ deliveryId }) => deliveryId)].sort());
+  assert.equal(unrestricted.suggested?.timeline.startPointId, depot);
+  assert.equal(unrestricted.suggested?.timeline.endPointId, depot);
+
+  const constrained = RouteDraftInputSchema.parse({ ...data.input, stops: data.input.stops.map((stop, index) => ({ ...stop,
+    customerWindow: index === 0 ? { kind: 'arrival', startsAt: '2026-11-12T08:05:00Z', endsAt: '2026-11-12T08:10:00Z' }
+      : index === 1 ? { kind: 'arrival', startsAt: '2026-11-12T08:35:00Z', endsAt: '2026-11-12T08:50:00Z' }
+        : { kind: 'arrival', startsAt: '2026-11-12T09:15:00Z', endsAt: '2026-11-12T09:20:00Z' },
+  })) });
+  const before = JSON.stringify(constrained);
+  const result = suggestRouteOrder(constrained, 'travel_minutes', prepare(constrained), matrix);
+  assert.equal(result.current.feasibility.status, 'feasible_estimate');
+  assert.equal(result.current.timeline.returnAt, '2026-11-12T09:50:00.000Z');
+  assert.equal(result.status, 'no_improvement_found');
+  assert.equal(result.suggested, null);
+  assert.deepEqual(result.deliveryIds, constrained.stops.map(({ deliveryId }) => deliveryId));
+  assert.equal(JSON.stringify(constrained), before);
 });

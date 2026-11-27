@@ -7,6 +7,7 @@ import { getCrewLocale } from '@/shared/i18n/request';
 import { messagesForLocale } from '@/shared/i18n/messages';
 import { Providers } from '@/shared/ui/providers';
 import { RegisterWorker } from '@/shared/pwa/register-worker';
+import { crewInstallBrand } from '@/shared/pwa/install-brand';
 import './globals.css';
 
 export const viewport: Viewport = {
@@ -19,7 +20,13 @@ export const viewport: Viewport = {
 export async function generateMetadata(): Promise<Metadata> {
   const locale = await getCrewLocale();
   const t = createTranslator({ locale, messages: messagesForLocale(locale), namespace: 'crew' });
-  return { title: t('brand'), description: t('metadataDescription'), robots: { index: false, follow: false } };
+  return {
+    title: crewInstallBrand.name,
+    description: t('metadataDescription'),
+    applicationName: crewInstallBrand.name,
+    appleWebApp: { capable: true, title: crewInstallBrand.name },
+    robots: { index: false, follow: false },
+  };
 }
 
 export default async function RootLayout({ children }: { children: ReactNode }) {

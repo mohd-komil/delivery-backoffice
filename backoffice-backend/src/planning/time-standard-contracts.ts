@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { IdSchema, InstantSchema, OperatorSnapshotSchema, ServiceTypeSchema, SourceItemSchema, WorkTimeRatesSchema } from '../domain/model';
 import { requiredWork } from '../domain/rules';
+import { PlanningDeletionStateSchema } from './catalogue-deletion';
 
 const Explanation = z.string().trim().max(2000);
 export const TimeStandardFieldsSchema = z.object({
@@ -29,6 +30,7 @@ export const TimeStandardFieldsSchema = z.object({
 });
 export const TimeStandardSchema = TimeStandardFieldsSchema.safeExtend({
   id: IdSchema, version: z.number().int().positive(), updatedAt: InstantSchema, updatedBy: OperatorSnapshotSchema,
+  deletedAt: InstantSchema.optional(),
 });
 export type TimeStandard = z.infer<typeof TimeStandardSchema>;
 export const CreateTimeStandardSchema = TimeStandardFieldsSchema.safeExtend({ requestId: IdSchema.toLowerCase(), reason: Explanation.min(1) });
@@ -37,7 +39,7 @@ export const TimeStandardEventSchema = z.object({
   version: z.number().int().positive(), at: InstantSchema, actor: OperatorSnapshotSchema,
   reason: Explanation.min(1), before: TimeStandardSchema.nullable(), after: TimeStandardSchema,
 }).strict();
-export const TimeStandardDetailSchema = z.object({ item: TimeStandardSchema, history: z.array(TimeStandardEventSchema).max(1000) }).strict();
+export const TimeStandardDetailSchema = PlanningDeletionStateSchema.extend({ item: TimeStandardSchema, history: z.array(TimeStandardEventSchema).max(1000) }).strict();
 export const ApplyTimeStandardSchema = z.object({
   version: z.number().int().positive(), requestId: IdSchema.toLowerCase(), sourceLineId: SourceItemSchema.shape.sourceLineId,
   standardId: IdSchema.toLowerCase(), standardVersion: z.number().int().positive(), reason: Explanation.min(1),

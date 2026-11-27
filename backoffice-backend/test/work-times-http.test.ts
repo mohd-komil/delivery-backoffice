@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { LineWorkTimeStatusSchema, type WorkTimeRates } from '../src/domain/model';
 import { estimateWorkMinutes } from '../src/domain/rules';
 import { DeliveryListSchema } from '../src/operations/delivery-list';
-import { DeliveryStore } from '../src/operations/store';
+import { testDeliveryStore } from './support/delivery-store';
 import { RouteJobsSchema, RoutePreviewSchema } from '../src/routing/http-contracts';
 import { RouteOperationsSchema, RouteRevisionSchema } from '../src/routing/lifecycle-contracts';
 import { routeJob } from '../src/routing/service';
@@ -106,7 +106,7 @@ void test('local work times use authenticated versioned commands and the shared 
     await context.test('unknown service, source review and closure remain explicit edit boundaries', async () => {
       const f = await h.fixture({ count: 1 });
       const first = f.deliveries[0]; assert.ok(first);
-      const store = new DeliveryStore(h.database);
+      const store = testDeliveryStore(h.database);
       const unknown = { ...first, servicePlan: { defaultService: null, overrides: [] }, source: { ...first.source, serviceType: null, estimatedMinutes: null } };
       await store.save(h.database.source.manager, unknown);
       const path = `/deliveries/${first.id}/work-times`;

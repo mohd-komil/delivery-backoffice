@@ -6,13 +6,14 @@ import { mountEntranceLeafletMap } from '@/lib/entrance-leaflet-map';
 import type { EntrancePoint } from '@/lib/delivery-entrance';
 import { Button } from './ui/button';
 
-export function EntranceLocationMap({ entrance = null, reference, referenceLabel, disabled = false, onPlace, label }: {
+export function EntranceLocationMap({ entrance = null, reference, referenceLabel, disabled = false, onPlace, label, demoLabel }: {
   entrance?: EntrancePoint | null;
   reference: EntrancePoint | null;
   referenceLabel: string;
   disabled?: boolean;
   onPlace?: (point: EntrancePoint) => void;
   label?: string;
+  demoLabel?: string | null;
 }) {
   const t = useTranslations('entranceReview');
   const canvas = useRef<HTMLDivElement>(null);
@@ -33,12 +34,12 @@ export function EntranceLocationMap({ entrance = null, reference, referenceLabel
     }).catch(() => { if (active) setFailure(true); });
     return () => { active = false; mounted?.destroy(); };
   }, [revision]);
-  const entranceTitle = t('ownEntrance');
+  const entranceTitle = demoLabel || t('ownEntrance');
   const editable = !!onPlace && !disabled;
   useEffect(() => {
-    map?.update(entrance ? { point: entrance, title: entranceTitle } : null,
+    map?.update(entrance ? { point: entrance, title: entranceTitle, demo: !!demoLabel } : null,
       reference ? { point: reference, title: referenceLabel } : null, editable);
-  }, [editable, entrance, entranceTitle, map, reference, referenceLabel]);
+  }, [demoLabel, editable, entrance, entranceTitle, map, reference, referenceLabel]);
   const loading = !map && !failure;
   return <div className="space-y-2">
     <div className="relative min-w-0 overflow-hidden rounded-md border border-border bg-muted/40">
@@ -46,7 +47,7 @@ export function EntranceLocationMap({ entrance = null, reference, referenceLabel
         <Button type="button" variant="outline" size="sm" aria-label={t('zoomIn')} disabled={loading || failure} onClick={() => map?.zoomIn()}>+</Button>
         <Button type="button" variant="outline" size="sm" aria-label={t('zoomOut')} disabled={loading || failure} onClick={() => map?.zoomOut()}>−</Button>
       </div>
-      <div ref={canvas} role="region" aria-label={label ?? t('mapLabel')} inert={loading || failure} className="entrance-leaflet-map h-56 w-full sm:h-72" />
+      <div ref={canvas} role="region" aria-label={label ?? t(demoLabel ? 'demoTitle' : 'mapLabel')} inert={loading || failure} className="entrance-leaflet-map h-56 w-full sm:h-72" />
       {loading || failure ? <div className="absolute inset-0 grid place-content-center gap-2 bg-muted/95 p-4 text-center">
         <p role={failure ? 'alert' : 'status'} className="text-sm">{t(failure ? 'mapUnavailable' : 'mapLoading')}</p>
         {failure ? <Button type="button" variant="outline" size="sm" onClick={() => {
@@ -55,10 +56,10 @@ export function EntranceLocationMap({ entrance = null, reference, referenceLabel
       </div> : null}
     </div>
     {tileFailure ? <p role="status" className="text-xs text-destructive">{t('tilesUnavailable')}</p> : null}
-    {!failure && !loading && onPlace ? <p className="text-xs text-muted-foreground">{t('mapInstructions')}</p> : null}
+    {!failure && !loading && onPlace ? <p className="text-xs text-muted-foreground">{t(demoLabel ? 'demoMapInstructions' : 'mapInstructions')}</p> : null}
     {reference || entrance ? <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
       {reference ? <li><span aria-hidden="true" className="mr-1 text-foreground">●</span>{t('suggestionReference')} · {referenceLabel}</li> : null}
-      {entrance ? <li><span aria-hidden="true" className="mr-1 text-foreground">✓</span>{entranceTitle}</li> : null}
+      {entrance ? <li><span aria-hidden="true" className="mr-1 text-foreground">{demoLabel ? '●' : '✓'}</span>{entranceTitle}</li> : null}
     </ul> : null}
   </div>;
 }

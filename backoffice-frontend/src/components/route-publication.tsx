@@ -78,7 +78,6 @@ function PublicationForm({ route, dirty, revision, participants, onPublished, on
   const [loadError, setLoadError] = useState<unknown>(null);
   const [retry, setRetry] = useState(0);
   const [selections, setSelections] = useState<Record<string, Selection>>({});
-  const [phone, setPhone] = useState('');
   const [failure, setFailure] = useState<unknown>(null);
   const [pending, setPending] = useState<'review' | 'publish' | null>(null);
   const [review, setReview] = useState<{ key: string; input: PublicationRequest; result: PublicationReview } | null>(null);
@@ -148,8 +147,7 @@ function PublicationForm({ route, dirty, revision, participants, onPublished, on
           ...(selection.returnRequestId ? { returnRequestId: selection.returnRequestId } : {}) });
       }
     }
-    const parsed = publicationRequestSchema.safeParse({ version: route.version, stops,
-      ...(route.planning?.driver.kind === 'external' ? { externalDriverPhone: phone } : {}) });
+    const parsed = publicationRequestSchema.safeParse({ version: route.version, stops });
     return parsed.success ? { input: parsed.data, message: null } : { input: null, message: t('invalid') };
   }
 
@@ -219,7 +217,6 @@ function PublicationForm({ route, dirty, revision, participants, onPublished, on
             </>}
           </section>;
         })}
-        {route.planning?.driver.kind === 'external' ? <Field label={t('phone')}><Input type="tel" value={phone} maxLength={200} onChange={(event) => setPhone(event.target.value)} /></Field> : null}
       </fieldset>
       {inputResult.message ? <p className="text-sm text-warning-foreground">{inputResult.message}</p> : null}
       <div><Button type="button" variant="outline" disabled={pending !== null || dirty || !dataReady || !inputResult.input} onClick={() => { void check(); }}>{t(pending === 'review' ? 'reviewing' : 'review')}</Button></div>
@@ -231,7 +228,7 @@ function PublicationForm({ route, dirty, revision, participants, onPublished, on
       <p className="text-xs font-medium text-info-foreground">{t('estimate')}</p>
       <dl className="grid gap-2 text-sm sm:grid-cols-2"><div><dt className="text-muted-foreground">{t('departure')}</dt><dd className="font-mono text-xs">{formatDateTime(review.result.timeline.departAt, locale)}</dd></div><div><dt className="text-muted-foreground">{t('return')}</dt><dd className="font-mono text-xs">{review.result.timeline.returnAt ? formatDateTime(review.result.timeline.returnAt, locale) : '—'}</dd></div></dl>
       <p className="text-sm">{t('resources')}: {selectedPeople.map((person) => person.name).join(', ')}</p>
-      <dl className="grid gap-2 text-sm sm:grid-cols-2"><div><dt className="text-muted-foreground">{routeText('vehicle')}</dt><dd>{vehicleName ?? routeText('unassigned')}</dd></div><div><dt className="text-muted-foreground">{routeChecks('driver')}</dt><dd>{route.planning?.driver.kind === 'external' ? `${route.planning.driver.name} · ${phone}` : route.planning?.driver.kind === 'participant' ? selectedPeople.find((person) => route.planning?.driver.kind === 'participant' && person.id === route.planning.driver.participantId)?.name : '—'}</dd></div></dl>
+      <dl className="text-sm"><div><dt className="text-muted-foreground">{routeText('vehicle')}</dt><dd>{vehicleName ?? routeText('unassigned')}</dd></div></dl>
       <p className="text-xs text-muted-foreground">{t('routeBuffer', { minutes: route.planning?.transferBufferMinutes ?? 0 })}</p>
       {review.result.feasibility.findings.length ? <ul className="grid gap-1 text-sm text-warning-foreground">{review.result.feasibility.findings.map((finding, index) => <li key={`${finding.code}:${index}`}>{finding.message}</li>)}</ul> : null}
       <ol className="grid gap-3">{review.result.stops.map((stop, index) => <li key={stop.deliveryId} className="rounded-md border bg-background p-3">

@@ -8,20 +8,21 @@ import { useLocale, useTranslations } from 'next-intl';
 import { z } from 'zod';
 import { apiRequest, errorMessage, mutate } from '@/lib/api';
 import { crewSchema, participantSchema, vehicleSchema, type Crew, type Participant, type Vehicle } from '@/lib/contracts';
-import { nearestRoutePoint, parseRoutePin, routeWorkMinutes, routeDraftInputSchema, routeDraftSchema, routeJobsSchema, routeListSchema, routePreviewSchema, type RouteDraft, type RouteJob, type RouteList, type RouteManualContext, type RoutePinFields, type RoutePreview } from '@/lib/route-drafts';
-import { formatDateTime } from '@/lib/time';
+import { nearestRoutePoint, parseRoutePin, routeWorkMinutes, routeJobHasStoredPoint, routeDraftInputSchema, routeDraftSchema, routeJobsSchema, routeListSchema, routePlanningWithoutDriver, routePreviewSchema, type RouteDraft, type RouteJob, type RouteList, type RouteManualContext, type RoutePinFields, type RoutePreview } from '@/lib/route-drafts';
 import type { EntranceReviewData } from '@/lib/delivery-entrance';
 import { DateTimeInput } from './date-time-fields';
 import { NearbyWork, RouteStops, RouteTimeline } from './route-planning-panels';
-import { RouteMap, type RouteMapPoint } from './route-map';
+import type { RouteCanvasPoint } from '@/lib/route-leaflet-map';
+import { RouteWorkspace } from './route-workspace';
 import { PageHeadingTitle } from './page-help';
 import { ActionForm, Empty, Field, Notice, Pending } from './ui';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Input } from './ui/input';
 import { emptyRoutePlanning, RouteFeasibility, RouteResourceFields } from './route-planning-controls';
-import { RouteOrderSuggestion } from './route-order-suggestion';
+import { RouteOrderSuggestion, type RouteComparison } from './route-order-suggestion';
 import { RoutePublication } from './route-publication';
+import { RouteDraftSelect } from './route-draft-select';
 import type { RoutePlanning, RouteWindow } from '@/lib/route-drafts';
 
 type Catalogs = { list: RouteList; jobs: RouteJob[]; crews: Crew[]; vehicles: Vehicle[]; participants: Participant[] };
@@ -43,6 +44,11 @@ function legKey(from: string, to: string) {
   return JSON.stringify([from, to]);
 }
 
+function jobWithEntrance(job: RouteJob, entrance: NonNullable<EntranceReviewData['entrance']>): RouteJob {
+  return { ...job, point: entrance.point, entranceConfirmed: !entrance.demoLabel, demoLabel: entrance.demoLabel ?? null, geocoding: undefined,
+    pointSource: entrance.demoLabel ? 'public_demo' : 'confirmed_entrance' };
+}
+
 function draftFields(catalogs: Catalogs, draft?: RouteDraft): RouteFields {
   const warehouse = catalogs.list.points[0]?.id ?? '';
   return {
@@ -58,11 +64,13 @@ function draftFields(catalogs: Catalogs, draft?: RouteDraft): RouteFields {
       ...(pin ? { pin: { latitude: String(pin.latitude), longitude: String(pin.longitude), addressKey: pin.addressKey } } : {}),
     })) ?? [],
     estimates: draft?.manualEstimates.map((leg) => ({ ...leg, minutes: String(leg.minutes) })) ?? [],
-    planning: draft?.planning ?? emptyRoutePlanning,
+    planning: draft?.planning ? routePlanningWithoutDriver(draft.planning) : emptyRoutePlanning,
   };
 }
 
-export function RouteDrafts({ initialDraftId = '', onOpenDelivery }: { initialDraftId?: string; onOpenDelivery?: (deliveryId: string) => void } = {}) {
+type RouteDraftsProps = { initialDraftId?: string; onOpenDelivery?: (deliveryId: string) => void };
+
+export function RouteDrafts({ initialDraftId = '', onOpenDelivery }: RouteDraftsProps) {
   const t = useTranslations('routes');
   const locale = useLocale();
   const [catalogs, setCatalogs] = useState<Catalogs | null>(null);
@@ -127,7 +135,7 @@ export function RouteDrafts({ initialDraftId = '', onOpenDelivery }: { initialDr
     const { entrance, addressKey } = value;
     if (!entrance) return;
     const useEntrance = (job: RouteJob): RouteJob => job.deliveryId === deliveryId && job.addressKey === addressKey
-      ? { ...job, point: entrance.point, entranceConfirmed: true } : job;
+      ? jobWithEntrance(job, entrance) : job;
     setCatalogs((previous) => previous && { ...previous, jobs: previous.jobs.map(useEntrance) });
     setLoadedDraft((previous) => previous?.value
       ? { ...previous, value: { ...previous.value, jobs: previous.value.jobs.map(useEntrance) } }
@@ -143,10 +151,10 @@ export function RouteDrafts({ initialDraftId = '', onOpenDelivery }: { initialDr
     {catalogs ? <>
       <Card className="mb-4 flex flex-wrap items-end gap-3 p-4 [&_.field]:my-0">
         <div className="min-w-0 flex-1"><Field label={t('draft')}>
-          <Combobox value={selectedId} onChange={(event) => { setSelectedId(event.target.value); setEditorKey((value) => value + 1); }}>
-            <option value="">{t('unsavedDraft')}</option>
-            {catalogs.list.drafts.map((draft) => <option key={draft.id} value={draft.id}>{t('draftOption', { name: draft.name, count: draft.stopCount })} · {formatDateTime(draft.departAt, locale)}</option>)}
-          </Combobox>
+          <RouteDraftSelect value={selectedId} revision={revision} selectedDraft={catalogs.list.drafts.find((draft) => draft.id === selectedId) ?? (current?.value ? {
+            ...current.value, stopCount: current.value.stops.length,
+          } : undefined)}
+            onChange={(id) => { setSelectedId(id); setEditorKey((value) => value + 1); }} />
         </Field></div>
         <Button type="button" variant="outline" onClick={() => { setSelectedId(''); setEditorKey((value) => value + 1); }}>{t('newDraft')}</Button>
       </Card>
@@ -167,8 +175,9 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
   const t = useTranslations('routes');
   const [fields, setFields] = useState(() => draftFields(catalogs, route));
   const [addedJobs, setAddedJobs] = useState<RouteJob[]>([]);
-  const [roadRetry, setRoadRetry] = useState(0);
-  const [googleRequested, setGoogleRequested] = useState(false);
+  const [comparison, setComparison] = useState<RouteComparison | null>(null);
+  const [proposed, setProposed] = useState(false);
+  const [selectedPoint, setSelectedPoint] = useState<string>('');
   const [published, setPublished] = useState(false);
   const markPublished = useCallback(() => setPublished(true), []);
   const pointsChosen = useRef(Boolean(route));
@@ -177,10 +186,10 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
     fields.startPointId, fields.endPointId,
     ...fields.stops.map(({ deliveryId, pin }) => [deliveryId, pin]),
   ]);
-  const [previewState, setPreviewState] = useState<{ key: string; geometryKey: string; revision: number; roadRetry: number; value?: RoutePreview; error?: unknown }>(
-    () => ({ key: '', geometryKey, revision, roadRetry, value: route }),
+  const [previewState, setPreviewState] = useState<{ key: string; geometryKey: string; revision: number; value?: RoutePreview; error?: unknown; errorKey?: string; errorRevision?: number }>(
+    () => ({ key: '', geometryKey, revision, value: route }),
   );
-  const latestPreviewJobs = previewState.revision === revision ? previewState.value?.jobs ?? [] : [];
+  const latestPreviewJobs = previewState.revision === revision && !previewState.error ? previewState.value?.jobs ?? [] : [];
   const jobs = new Map([...addedJobs, ...(route?.jobs ?? []), ...catalogs.jobs, ...latestPreviewJobs].map((job) => [job.deliveryId, job]));
   // Retain the selected visit's work while Refresh updates the catalog and its coordinates.
   // Otherwise the unbound catalog briefly replaces it and collapses the open work details.
@@ -204,7 +213,7 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
     .map((leg) => ({ ...leg, minutes: Number(leg.minutes) }));
   const stopPins = new Map(fields.stops.map(({ deliveryId, pin }) => {
     const job = jobs.get(deliveryId);
-    const superseded = job?.entranceConfirmed || (job?.addressKey && pin?.addressKey !== job.addressKey);
+    const superseded = routeJobHasStoredPoint(job) || (job?.addressKey && pin?.addressKey !== job.addressKey);
     return [deliveryId, parseRoutePin(superseded ? undefined : pin)];
   }));
   const input = routeDraftInputSchema.safeParse({
@@ -215,49 +224,60 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
     }), manualEstimates,
   });
   const inputValid = input.success && [...stopPins.values()].every(({ success }) => success);
-  const useGoogleRoads = googleRequested && catalogs.list.roadRoutingEnabled === true && !!catalogs.list.googleMaps;
   const saveKey = input.success && inputValid ? JSON.stringify(input.data) : '';
-  const previewKey = input.success && inputValid
-    ? JSON.stringify(useGoogleRoads ? { ...input.data, useGoogleRoads: true } : input.data) : '';
+  const previewKey = saveKey;
   useEffect(() => {
     if (!previewKey || published) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void apiRequest('/routes/preview', routePreviewSchema, { method: 'POST', body: previewKey, signal: controller.signal }).then((value) => {
-        if (!controller.signal.aborted) setPreviewState({ key: previewKey, geometryKey, revision, roadRetry, value });
+        if (!controller.signal.aborted) setPreviewState({ key: previewKey, geometryKey, revision, value });
       }, (error: unknown) => {
-        if (!controller.signal.aborted) setPreviewState((previous) => ({ ...previous, key: previewKey, revision, roadRetry, error }));
+        if (!controller.signal.aborted) setPreviewState((previous) => ({ ...previous, errorKey: previewKey, errorRevision: revision, error }));
       });
-    }, useGoogleRoads ? 550 : 180);
+    }, 180);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [previewKey, geometryKey, revision, roadRetry, useGoogleRoads, published]);
+  }, [previewKey, geometryKey, revision, published]);
 
   const pointName = (id: string) => {
     const job = jobs.get(id);
     return points.find((point) => point.id === id)?.name ?? referencePoints.find((point) => point?.id === id)?.name ?? (job ? [job.customerName, job.pickingName].filter(Boolean).join(' · ') : t('unknownStop'));
   };
-  const mapPoints: RouteMapPoint[] = [
-    { id: fields.startPointId, label: pointName(fields.startPointId), point: points.find(({ id }) => id === fields.startPointId) ?? null, kind: 'start' },
-    ...fields.stops.map(({ deliveryId }): RouteMapPoint => {
+  const previewCurrent = !!previewKey && previewState.key === previewKey && previewState.revision === revision;
+  const previewFailureCurrent = previewState.errorKey === previewKey && previewState.errorRevision === revision;
+  const comparisonCurrent = comparison?.inputKey === saveKey && comparison.revision === revision
+    && comparison.previewFingerprint === previewState.value?.feasibility?.fingerprint && previewCurrent && !previewState.error
+    && comparison.result.deliveryIds.length === fields.stops.length && new Set(comparison.result.deliveryIds).size === fields.stops.length
+    && comparison.result.deliveryIds.every((id) => fields.stops.some(({ deliveryId }) => deliveryId === id));
+  const showingProposed = proposed && comparisonCurrent && !!comparison.result.suggested;
+  const workspacePreview = showingProposed ? comparison.result.suggested ?? undefined : previewState.value;
+  const workspaceIds = showingProposed ? comparison.result.deliveryIds : fields.stops.map(({ deliveryId }) => deliveryId);
+  const pointContextsCurrent = previewCurrent && !previewState.error && inputValid && previewState.geometryKey === geometryKey;
+  const effectivePoints = new Map((pointContextsCurrent ? workspacePreview?.pointContexts ?? [] : []).map(({ pointId, point }) => [pointId, point]));
+  const locationPoint = (kind: 'start' | 'end', id: string) => {
+    const location = pointContextsCurrent ? workspacePreview?.locations?.[kind] : undefined;
+    return effectivePoints.has(id) ? effectivePoints.get(id) ?? null : location?.unloadingEntrance?.point ?? location?.point ?? points.find((point) => point.id === id) ?? null;
+  };
+  const mapPoints: RouteCanvasPoint[] = [
+    { key: 'start', pointId: fields.startPointId, badge: 'S', label: pointName(fields.startPointId), point: locationPoint('start', fields.startPointId), kind: 'start' },
+    ...workspaceIds.map((deliveryId, index): RouteCanvasPoint => {
       const job = jobs.get(deliveryId);
       const parsed = stopPins.get(deliveryId);
       const pin = parsed?.success && parsed.data?.addressKey === job?.addressKey ? parsed.data : undefined;
-      const point = job?.entranceConfirmed ? job.point : pin ?? job?.point ?? null;
-      return { id: deliveryId, label: job?.pickingName ?? t('unknownStop'), point, kind: 'stop' };
+      const point = routeJobHasStoredPoint(job) ? job?.point ?? null : pin ?? job?.point ?? null;
+      return { key: deliveryId, pointId: deliveryId, badge: String(index + 1), label: [`${index + 1}. ${job?.customerName ?? t('unknownStop')} · ${job?.pickingName ?? ''}`, job?.demoLabel].filter(Boolean).join(' · '), demoLabel: job?.demoLabel,
+        point: effectivePoints.has(deliveryId) ? effectivePoints.get(deliveryId) ?? null : point, kind: 'stop' };
     }),
-    { id: fields.endPointId, label: pointName(fields.endPointId), point: points.find(({ id }) => id === fields.endPointId) ?? null, kind: 'return' },
+    { key: 'return', pointId: fields.endPointId, badge: 'R', label: pointName(fields.endPointId), point: locationPoint('end', fields.endPointId), kind: 'return' },
   ];
-  const previewCurrent = !!previewKey && previewState.key === previewKey && previewState.revision === revision && previewState.roadRetry === roadRetry;
-  const road = previewCurrent && !previewState.error ? previewState.value?.road : undefined;
   const previewJobs = new Map(previewState.value?.jobs.map((job) => [job.deliveryId, job]));
   const matchingGeometry = previewState.geometryKey === geometryKey && fields.stops.every(({ deliveryId }) => {
     const previous = previewJobs.get(deliveryId);
     const current = jobs.get(deliveryId);
     return previous?.addressKey === current?.addressKey
-      && Boolean(previous?.entranceConfirmed) === Boolean(current?.entranceConfirmed)
+      && routeJobHasStoredPoint(previous) === routeJobHasStoredPoint(current)
       && previous?.point?.latitude === current?.point?.latitude && previous?.point?.longitude === current?.point?.longitude;
   });
-  const mapRoad = matchingGeometry && useGoogleRoads && inputValid ? previewState.value?.road : undefined;
   const manualContextReady = matchingGeometry && previewState.revision === revision;
 
   function updateManual(from: string, to: string, minutes: string) {
@@ -297,6 +317,17 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
     update('stops', stops);
   }
 
+  function reorderStop(fromId: string, toId: string) {
+    setFields((previous) => {
+      const from = previous.stops.findIndex(({ deliveryId }) => deliveryId === fromId);
+      const to = previous.stops.findIndex(({ deliveryId }) => deliveryId === toId);
+      const item = previous.stops[from];
+      if (!item || to < 0 || from === to) return previous;
+      const stops = [...previous.stops]; stops.splice(from, 1); stops.splice(to, 0, item);
+      return { ...previous, stops };
+    });
+  }
+
   function changeAppointment(deliveryId: string, appointmentId: string) {
     const job = jobs.get(deliveryId);
     const option = job?.appointmentOptions?.find(({ id }) => id === appointmentId);
@@ -326,7 +357,7 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
     const { entrance, addressKey } = value;
     if (!entrance) return;
     setAddedJobs((previous) => previous.map((job) => job.deliveryId === deliveryId && job.addressKey === addressKey
-      ? { ...job, point: entrance.point, entranceConfirmed: true } : job));
+      ? jobWithEntrance(job, entrance) : job));
     setPreviewState((previous) => ({ ...previous, geometryKey: '', value: undefined }));
     onEntranceChanged(deliveryId, value);
   }
@@ -337,7 +368,7 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
     const result = route
       ? await mutate(`/routes/${route.id}`, routeDraftSchema, { ...input.data, version: route.version }, 'PATCH')
       : await mutate('/routes', routeDraftSchema, { ...input.data, requestId: requestId.current.id });
-    if (!useGoogleRoads) setPreviewState({ key: previewKey, geometryKey, revision, roadRetry, value: result });
+    setPreviewState({ key: previewKey, geometryKey, revision, value: result });
     onSaved(result);
     return result.version;
   }
@@ -345,12 +376,26 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
   const selectedIds = fields.stops.map((stop) => stop.deliveryId);
   const visiblePreview = previewState.value;
   const previewStale = !previewCurrent || !inputValid || !!previewState.error;
-  const savedInput = route ? routeDraftInputSchema.safeParse(route) : null;
+  const savedInput = route ? routeDraftInputSchema.safeParse({
+    ...route,
+    planning: route.planning ? routePlanningWithoutDriver(route.planning) : undefined,
+  }) : null;
   const publicationDirty = !inputValid || !savedInput?.success || JSON.stringify(savedInput.data) !== saveKey;
+  const localRoadMode = catalogs.list.roadRoutingProvider === 'osrm' || previewState.value?.road?.provider === 'osrm';
+  const selectedKey = mapPoints.some(({ key }) => key === selectedPoint) ? selectedPoint : fields.stops[0]?.deliveryId ?? 'start';
   return <><div hidden={published}><ActionForm disabled={published} dataVersion={route?.version} onResetDraft={() => setFields(draftFields(catalogs, route))} submitLabel={t('save')} successMessage={t('saved')} submitDisabled={!inputValid} onSubmit={save}>
-    <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] [&_.field]:my-0">
-      <div className="grid min-w-0 content-start gap-4">
-        <Card className="grid gap-4 p-4 sm:p-5">
+    <RouteWorkspace name={fields.name} resources={[catalogs.crews.find(({ id }) => id === fields.crewId)?.name ?? t('unassigned'), catalogs.vehicles.find(({ id }) => id === fields.vehicleId)?.name ?? t('unassigned')].join(' · ')}
+    points={mapPoints} jobs={jobs} preview={workspacePreview} stale={previewStale} proposed={showingProposed} canCompare={!!comparisonCurrent && !!comparison?.result.suggested}
+    roadLoading={!!previewKey && !previewCurrent && !previewFailureCurrent}
+    onProposed={setProposed} selectedKey={selectedKey} onSelect={setSelectedPoint} onMove={moveStop} onReorder={reorderStop} onOpenDelivery={onOpenDelivery} />
+    <div className="mb-5"><RouteOrderSuggestion input={input.success && inputValid ? input.data : null} revision={revision} preview={visiblePreview} previewStale={previewStale} pointName={pointName} onComparison={(value) => { setComparison(value); setProposed(false); }} onApply={(ids) => {
+      const stopsById = new Map(fields.stops.map((stop) => [stop.deliveryId, stop]));
+      const reordered = ids.flatMap((id) => { const stop = stopsById.get(id); return stop ? [stop] : []; });
+      if (reordered.length === fields.stops.length) { update('stops', reordered); setProposed(false); }
+    }} /></div>
+    <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] [&_.field]:my-0 [&_.field]:min-w-0">
+      <div className="grid min-w-0 grid-cols-1 content-start gap-4">
+        <Card className="grid min-w-0 grid-cols-1 gap-4 p-4 sm:p-5">
           <h2 className="text-base font-semibold">{t('setup')}</h2>
           <Field label={t('name')}><Input value={fields.name} maxLength={120} required onChange={(event) => update('name', event.target.value)} /></Field>
           <DateTimeInput name="departAt" label={t('departure')} initialInstant={route?.departAt} onInstantChange={(value) => update('departAt', value)} />
@@ -362,11 +407,10 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
           </div>
           <p className="text-xs text-muted-foreground">{t('pointHelp')}</p>
           <div className="grid gap-2 rounded-md border border-info-foreground/30 bg-info p-3">
-            <label className="flex cursor-pointer items-start gap-2 text-sm font-medium"><Input className="mt-0.5" type="checkbox" checked={fields.useLocalEstimates} onChange={(event) => update('useLocalEstimates', event.target.checked)} />{t('localEstimates')}</label>
-            <p className="text-xs text-muted-foreground">{t('localEstimateHelp')}</p>
+            {localRoadMode ? <p className="text-xs text-muted-foreground">{t('roadModeInfo')}</p> : <><label className="flex cursor-pointer items-start gap-2 text-sm font-medium"><Input className="mt-0.5" type="checkbox" checked={fields.useLocalEstimates} onChange={(event) => update('useLocalEstimates', event.target.checked)} />{t('localEstimates')}</label>
+              <p className="text-xs text-muted-foreground">{t('localEstimateHelp')}</p></>}
             <p className="text-xs text-muted-foreground">{t('draftOnly')}</p>
           </div>
-          {catalogs.list.googleMaps && catalogs.list.roadRoutingEnabled ? <label className="flex cursor-pointer items-start gap-2 text-xs text-muted-foreground"><Input type="checkbox" checked={googleRequested} onChange={(event) => setGoogleRequested(event.target.checked)} />{t('googleOptIn')}</label> : null}
         </Card>
         <RouteResourceFields value={fields.planning} onChange={(value) => update('planning', value)} participants={catalogs.participants} crew={catalogs.crews.find((crew) => crew.id === fields.crewId)} />
         <RouteStops stops={fields.stops} jobs={jobs} onMove={moveStop} onAppointment={changeAppointment} onCoordinate={changeCoordinate} onEntranceSaved={entranceSaved}
@@ -389,21 +433,14 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
           })}</div>
         </details></Card> : null}
       </div>
-      <div className="grid min-w-0 content-start gap-4">
+      <div className="grid min-w-0 grid-cols-1 content-start gap-4">
         <RouteFeasibility preview={visiblePreview} stale={previewStale} pointName={pointName} />
-        <RouteOrderSuggestion input={input.success && inputValid ? input.data : null} revision={revision} preview={visiblePreview} previewStale={previewStale} pointName={pointName} onApply={(ids) => {
-          const stopsById = new Map(fields.stops.map((stop) => [stop.deliveryId, stop]));
-          const reordered = ids.flatMap((id) => { const stop = stopsById.get(id); return stop ? [stop] : []; });
-          if (reordered.length === fields.stops.length) update('stops', reordered);
-        }} />
         <RouteTimeline preview={visiblePreview} pointName={pointName} stale={previewStale}
-          loading={!!previewKey && !previewCurrent}
-          roadLoading={useGoogleRoads}
-          roadStatus={road?.status}
-          onRoadRetry={() => setRoadRetry((value) => value + 1)}
-          error={previewCurrent ? previewState.error : undefined}
+          loading={!!previewKey && !previewCurrent && !previewFailureCurrent}
+          roadLoading={false}
+          onRoadRetry={() => undefined}
+          error={previewFailureCurrent ? previewState.error : undefined}
         />
-        {useGoogleRoads ? <RouteMap config={catalogs.list.googleMaps ?? null} points={mapPoints} encodedPolyline={mapRoad?.status === 'ready' ? mapRoad.encodedPolyline : null} /> : null}
         <NearbyWork jobs={catalogs.jobs} revision={revision} selectedIds={selectedIds} onAdd={addStop} />
       </div>
     </div>

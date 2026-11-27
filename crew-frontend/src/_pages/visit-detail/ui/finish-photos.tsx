@@ -16,9 +16,16 @@ export type FinishPhoto = { file: File; previewUrl: string; sourceLineId?: numbe
 
 export function usePhotoPreviews() {
   const previewUrls = useRef(new Set<string>());
+  const lifecycle = useRef({ generation: 0 });
   useEffect(() => {
+    const state = lifecycle.current;
+    const activeGeneration = ++state.generation;
     const owned = previewUrls.current;
-    return () => { for (const url of owned) URL.revokeObjectURL(url); owned.clear(); };
+    return () => { queueMicrotask(() => {
+      // Strict Mode immediately re-runs effects; keep restored previews during that probe.
+      if (state.generation !== activeGeneration) return;
+      for (const url of owned) URL.revokeObjectURL(url); owned.clear();
+    }); };
   }, []);
   return {
     create(file:File) { const url=URL.createObjectURL(file); previewUrls.current.add(url); return url; },

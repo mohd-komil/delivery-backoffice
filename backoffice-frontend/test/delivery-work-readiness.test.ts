@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { createElement } from 'react';
 import test from 'node:test';
 import type { Delivery } from '../src/lib/contracts';
-import { ApiFixture, button, click, domHarness, editInput, hasToast, user } from './refresh-fixtures';
+import { ApiFixture, button, click, domHarness, editInput, hasToast, user, waitFor } from './refresh-fixtures';
 
 function heldDelivery():Delivery {
   const delivery=new ApiFixture().detail.delivery;
@@ -39,15 +39,16 @@ void test('readiness preserves same-SKU order identity and requires an explicit 
     await editInput(note,'  Replacement arrived and its finish was checked.  ');
     await click(submit);
     assert.deepEqual(released,[{sourceLineId:10,note:'Replacement arrived and its finish was checked.'}]);
-    assert.ok(hasToast(page.dom.window.document,'Readiness recorded'));
+    await waitFor(()=>hasToast(page.dom.window.document,'Readiness recorded'),'readiness success notification');
     assert.match(page.container.textContent??'',/Resolving an Issue does not release it/);
   }finally{await page.close();}
 });
 
-void test('readiness refresh retains the note but refuses an obsolete delivery version; history is read-only',async()=>{
+void test('readiness refresh ignores unrelated updates and keeps the note when acknowledging a new hold',async()=>{
   const delivery=heldDelivery();
-  let commands=0;
-  const release=async()=>{commands+=1;return 2;};
+  const activeHold=delivery.workHolds?.find((hold)=>!hold.release);assert.ok(activeHold);
+  const commands:Array<{sourceLineId:number;note:string}>=[];
+  const release=async(sourceLineId:number,note:string)=>{commands.push({sourceLineId,note});return delivery.version+3;};
   const page=await domHarness(new ApiFixture());
   try{
     const {DeliveryWorkReadiness}=await import('../src/components/delivery-work-readiness');
@@ -57,12 +58,20 @@ void test('readiness refresh retains the note but refuses an obsolete delivery v
     await page.render(createElement(DeliveryWorkReadiness,{delivery:{...delivery,version:delivery.version+1},release}));
     assert.equal(page.container.querySelector('textarea'),note);
     assert.equal(note.value,'Inspected by warehouse');
+    assert.doesNotMatch(page.container.textContent??'',/Use latest data/);
+    await page.render(createElement(DeliveryWorkReadiness,{delivery:{...delivery,version:delivery.version+2,workHolds:[...(delivery.workHolds??[]),{...activeHold,id:randomUUID()}]},release}));
+    assert.match(page.container.textContent??'',/Use latest data/);
     await click(button(page.container,'Ready for repeat visit'));
-    assert.equal(commands,0);
+    assert.deepEqual(commands,[]);
+    await click(button(page.container,'Use latest data'));
+    assert.equal(page.container.querySelector('textarea'),note);
+    assert.equal(note.value,'Inspected by warehouse');
+    await click(button(page.container,'Ready for repeat visit'));
+    assert.deepEqual(commands,[{sourceLineId:10,note:'Inspected by warehouse'}]);
     await page.render(createElement(DeliveryWorkReadiness,{delivery}));
     assert.equal(page.container.querySelector('form'),null,'History has no mutation callback.');
     await page.render(createElement(DeliveryWorkReadiness,{delivery:{...delivery,completedAt:'2026-11-11T10:00:00Z'},release}));
     assert.equal(page.container.querySelector('form'),null,'Closed deliveries cannot release readiness holds.');
-    assert.equal(commands,0);
+    assert.equal(commands.length,1);
   }finally{await page.close();}
 });

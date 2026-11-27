@@ -168,7 +168,6 @@ export class GeoapifyClient {
   }
 
   private async settings(): Promise<z.infer<typeof SettingsSchema> | null> {
-    if (process.env['BACKOFFICE_RUNTIME'] === 'vercel') return null;
     let value: unknown;
     if (this.options) value = this.options.settings;
     else {

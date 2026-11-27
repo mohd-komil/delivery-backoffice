@@ -4,15 +4,17 @@ import { defaultLocale, resolveLocale } from '@/i18n/config';
 import { workPlanErrorMessage } from '@/i18n/work-plan';
 import { sourceReviewErrorMessage } from '@/i18n/source-review';
 import * as signatureRefusal from '@/i18n/messages/signature-refusal';
+import * as planningMessages from '@/i18n/messages/planning';
 
 const rawApiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:3001/api';
 function apiBaseUrl(value: string): string {
   if (value === '/api') return value;
-  const parsed = new URL(z.url().parse(value));
-  if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) {
+  const parsed = z.url().parse(value);
+  const url = new URL(parsed);
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
     throw new Error('NEXT_PUBLIC_API_URL must be /api or an HTTP URL without credentials.');
   }
-  return value.replace(/\/$/, '');
+  return parsed.replace(/\/$/, '');
 }
 export const API_URL = apiBaseUrl(rawApiUrl);
 
@@ -77,6 +79,8 @@ export function errorMessage(error: unknown, language: string = defaultLocale): 
   const locale = resolveLocale(language);
   const t = commonTranslations(locale);
   if (!(error instanceof Error)) return t('actionFailed');
+  if (error instanceof ApiError && error.code === 'PLANNING_REFERENCE_IN_USE') return planningMessages[locale].deleteReferenced;
+  if (error instanceof ApiError && error.code === 'PLANNING_REFERENCE_DELETED') return planningMessages[locale].alreadyDeleted;
   if (locale === defaultLocale) return error.message;
   if (error instanceof z.ZodError) return t('invalidInput');
   if (error instanceof TypeError && /fetch|network|load failed/i.test(error.message)) return t('network');

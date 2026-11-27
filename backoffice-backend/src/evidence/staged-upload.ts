@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { CREW_FINISH_JSON_MAX_BYTES } from '../crew/contracts';
 import { IdSchema } from '../domain/model';
 import { usesPrivateBlob } from './blob-storage';
+import { DOCUMENT_UPLOAD_JSON_MAX_BYTES } from './files';
 
 export const StagedUploadRequest = z.strictObject({ size: z.number().int().positive() });
 export const StagedUploadReference = z.strictObject({ uploadId: IdSchema, expiresAt: z.number().int().positive() });
@@ -15,6 +16,7 @@ type UploadScope = { action: 'delivery-file' | 'crew-issue' | 'crew-finish'; act
 type AuthorizeUpload = () => Promise<unknown>;
 
 function limit(scope: UploadScope) {
+  if (scope.action === 'delivery-file') return DOCUMENT_UPLOAD_JSON_MAX_BYTES;
   return scope.action === 'crew-finish' ? CREW_FINISH_JSON_MAX_BYTES : 8 * 1024 * 1024;
 }
 

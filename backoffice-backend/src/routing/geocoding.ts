@@ -71,13 +71,13 @@ export class AddressGeocoding {
   }
 
   /** Read cache state in one bounded query; this never requests coordinates. */
-  async getMany(deliveries: readonly Delivery[]): Promise<Map<string, GeocodingResponse>> {
+  async getMany(deliveries: readonly Delivery[], manager: EntityManager = this.store.db.source.manager): Promise<Map<string, GeocodingResponse>> {
     if (deliveries.length > 5000) throw new Error('Geocoding status scan exceeds the local delivery limit');
     if (deliveries.length === 0) return new Map();
     const settings = await this.provider.getSettings();
     const requested = deliveries.map((delivery) => ({ delivery_id: delivery.id, delivery_version: delivery.version,
       address_key: destinationAddressKey(delivery.source.customer) }));
-    const records = await rows(this.store.db.source.manager, RecordSchema.extend({ deliveryId: IdSchema }), `
+    const records = await rows(manager, RecordSchema.extend({ deliveryId: IdSchema }), `
       SELECT requested.delivery_id AS "deliveryId",record.*
       FROM jsonb_to_recordset($1::jsonb) AS requested(delivery_id uuid,delivery_version integer,address_key text)
       JOIN delivery d ON d.id=requested.delivery_id AND d.version=requested.delivery_version

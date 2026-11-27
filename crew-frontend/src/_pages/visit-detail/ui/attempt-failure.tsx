@@ -4,21 +4,29 @@ import { motion, useReducedMotion } from 'motion/react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import type { VisitDetail } from '@/shared/api/contracts';
+import { createRequestId } from '@/shared/lib/request-id';
+import type { AttemptFormDraft, FormDraft } from '@/shared/offline/form-drafts';
 import { formatVisitDate } from '@/shared/lib/visit-display';
 import { Button } from '@/shared/ui/button';
 import { Icon } from '@/shared/ui/icon';
 import { recordFailedAttempt } from '../api/commands';
 import type { VisitActions } from '../model/actions';
+import { useFormDraft } from '../model/form-draft';
+import { FormDraftStatus } from './form-draft-status';
+
+const emptyDraft: AttemptFormDraft = { kind: 'attemptFailure', reason: '' };
+function selectDraft(draft: FormDraft): AttemptFormDraft | null { return draft.kind === 'attemptFailure' ? draft : null; }
 
 export function AttemptFailureForm({ visit, actions }: { visit: VisitDetail; actions: VisitActions }) {
   const t = useTranslations('crew');
   const id = useId();
   const attempt = useRef<{ reason: string; version: number; requestId: string } | null>(null);
   const [missingReason, setMissingReason] = useState(false);
+  const localDraft = useFormDraft(visit.id, emptyDraft, selectDraft);
 
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!visit.canFinish || visit.status !== 'in_progress' || actions.busy) return;
+    if (!visit.canFinish || visit.status !== 'in_progress' || actions.busy || !localDraft.ready) return;
 
     const form = event.currentTarget;
     const value = new FormData(form).get('reason');
@@ -31,24 +39,30 @@ export function AttemptFailureForm({ visit, actions }: { visit: VisitDetail; act
 
     const { version } = visit;
     const previous = attempt.current;
-    const requestId = previous?.reason === reason && previous.version === version ? previous.requestId : crypto.randomUUID();
+    const requestId = previous?.reason === reason && previous.version === version ? previous.requestId : createRequestId();
     attempt.current = { reason, version, requestId };
     setMissingReason(false);
-    void actions.run('attemptFailure', () => recordFailedAttempt(visit.id, { reason, version, requestId }));
+    const saved = await actions.run('attemptFailure', async () => {
+      await localDraft.markPending(requestId);
+      return recordFailedAttempt(visit.id, { reason, version, requestId });
+    });
+    if (saved) { attempt.current = null; await localDraft.clear(); }
   }
 
-  return <form className="grid gap-3" onSubmit={submit} aria-busy={actions.busy === 'attemptFailure'}>
+  return <form className="grid gap-3" onSubmit={(event) => void submit(event)} aria-busy={actions.busy === 'attemptFailure'}>
     <p id={`${id}-hint`} className="text-muted">{t('attemptFailureHint')}</p>
     <label className="field" htmlFor={`${id}-reason`}>
       <span>{t('attemptFailureReason')}</span>
-      <textarea id={`${id}-reason`} name="reason" required maxLength={2000} rows={3} disabled={actions.busy !== null}
+      <textarea id={`${id}-reason`} name="reason" required maxLength={2000} rows={3} disabled={actions.busy !== null || !localDraft.ready}
         aria-invalid={missingReason || undefined} aria-describedby={missingReason ? `${id}-hint ${id}-error` : `${id}-hint`}
-        onChange={() => setMissingReason(false)} />
+        value={localDraft.value.reason}
+        onChange={(event) => { setMissingReason(false); localDraft.update({ ...localDraft.value, reason: event.currentTarget.value }); }} />
     </label>
     {missingReason ? <p id={`${id}-error`} className="field-error" role="alert">{t('attemptFailureReasonRequired')}</p> : null}
-    <Button type="submit" variant="secondary" className="justify-self-start" disabled={actions.busy !== null} aria-describedby={`${id}-hint`}>
+    <Button type="submit" variant="secondary" className="justify-self-start" disabled={actions.busy !== null || !localDraft.ready} aria-describedby={`${id}-hint`}>
       {actions.busy === 'attemptFailure' ? t('attemptFailureSending') : t('attemptFailureSubmit')}
     </Button>
+    <FormDraftStatus status={localDraft.status} />
   </form>;
 }
 

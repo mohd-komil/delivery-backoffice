@@ -1,6 +1,8 @@
 import { z } from 'zod';
-import { AppointmentSchema, AssignmentSchema, DocumentSnapshotSchema, IdSchema, InstantSchema, InstructionsSchema, PersonSnapshotSchema, PriorWorkRevisionSchema, RequiredWorkInputSchema, ServiceTypeSchema, SignatureRefusalReviewDecisionSchema, SkillIdsSchema, SkillNameSchema, SourceItemSchema, TaskTemplateSchema, TextSchema, VehicleNameSchema, VehicleOperationalStatusSchema, VehicleOwnershipSchema, VehiclePlateSchema, WorkLinesInputSchema, WorkTimeRatesSchema } from '../domain/model';
+import { AppointmentSchema, AssignmentSchema, DocumentationReadinessStatusSchema, DocumentProvenanceSchema, DocumentSnapshotSchema, IdSchema, InstantSchema, InstructionsSchema, PersonSnapshotSchema, PriorWorkRevisionSchema, RequiredWorkInputSchema, ServiceTypeSchema, SignatureRefusalReviewDecisionSchema, SkillIdsSchema, SkillNameSchema, SourceItemSchema, TaskTemplateSchema, TextSchema, VehicleNameSchema, VehicleOperationalStatusSchema, VehicleOwnershipSchema, VehiclePlateSchema, WorkLinesInputSchema, WorkTimeAdjustmentFieldsSchema, WorkTimeRatesSchema } from '../domain/model';
 export const VersionSchema = z.object({version:z.number().int().positive()});
+export const DocumentationReadinessInput = VersionSchema.extend({ requestId: IdSchema.toLowerCase(), status: DocumentationReadinessStatusSchema }).strict();
+export const RemoveDocumentInput = VersionSchema.extend({ requestId: IdSchema.toLowerCase(), reason: TextSchema }).strict();
 const SignatureRefusalReviewCommandFields = VersionSchema.extend({ requestId: IdSchema.toLowerCase() }).shape;
 export const SignatureRefusalReviewInput = z.discriminatedUnion('decision', [
   SignatureRefusalReviewDecisionSchema.options[0].extend(SignatureRefusalReviewCommandFields),
@@ -12,6 +14,8 @@ export const ChangeServiceInput = z.union([
   VersionSchema.extend({ sourceLineId: SourceItemSchema.shape.sourceLineId, service: ServiceTypeSchema.nullable() }).strict(),
 ]);
 export const ChangeWorkTimesInput = WorkTimeRatesSchema.extend({ version: z.number().int().positive(), sourceLineId: SourceItemSchema.shape.sourceLineId }).strict();
+export const ChangeWorkTimeAdjustmentsInput = WorkTimeAdjustmentFieldsSchema.extend({ version: z.number().int().positive(),
+  requestId: IdSchema.toLowerCase(), reason: TextSchema }).strict();
 export const ChangeWorkQuantitiesInput = RequiredWorkInputSchema.extend(VersionSchema.shape).strict();
 export const ConfirmPriorWorkInput = PriorWorkRevisionSchema.pick({ sourceLineId: true, deliveredMilli: true, installedMilli: true,
   collectedMilli: true, sourceReference: true, reason: true, acknowledgeCurrentPicking: true })
@@ -85,7 +89,7 @@ export const ParticipantCalendarSchema=z.object({
 export const CreateParticipantInput=z.object({
   firstName:ProfileName,lastName:ProfileName,preferredName:ProfileName.nullable().default(null),
   phoneNumber:OptionalProfileText.default(null),address:OptionalProfileText.default(null),login:LoginSchema.default(null),
-  external:z.boolean().default(false),enabled:z.boolean().default(true),password:z.string().min(15).max(256).optional(),
+  external:z.boolean().default(false),enabled:z.boolean().default(true),password:z.string().min(5).max(256).optional(),
   skillIds:SkillIdsSchema.optional(),
 }).strict();
 export const UpdateParticipantInput=CreateParticipantInput.extend({
@@ -113,6 +117,11 @@ export const WorkReadinessInput = VersionSchema.extend({ note: TextSchema }).str
 export const FileSchema = DocumentSnapshotSchema.strip().extend({
   deliveryId:IdSchema,size:z.number(),kind:z.enum(['document','photo','evidence']),
   appointmentId:IdSchema.nullable(),issueId:IdSchema.nullable(),status:z.enum(['pending','ready','failed']),
+  documentProvenance: DocumentProvenanceSchema.nullable().default(null),
+  removedAt: InstantSchema.nullable(),
+  removedBy: z.object({ id: IdSchema, name: z.string() }).nullable(),
+  removalReason: TextSchema.nullable(),
+  sourceWithdrawn: z.boolean(),
 });
 export const AuditSchema = z.object({id:IdSchema,actorId:IdSchema,actorName:z.string(),action:z.string(),at:z.string(),details:z.unknown()});
 export const ImportSchema = z.object({id:IdSchema,status:z.string(),startedAt:z.string(),finishedAt:z.string().nullable(),processed:z.number(),error:z.string().nullable(),details:z.array(z.string())});

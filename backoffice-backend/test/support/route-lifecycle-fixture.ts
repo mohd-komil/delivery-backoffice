@@ -23,6 +23,7 @@ import { PublicationReviewSchema, PublicationSummarySchema } from '../../src/rou
 import { GoogleRoads } from '../../src/routing/google-maps';
 import { routeJob } from '../../src/routing/service';
 import { CrewVisitDetailSchema } from '../../src/crew/contracts';
+import { RoadRouting } from '../../src/routing/roads';
 
 class LifecycleDatabase extends Database {
   override readonly source: DataSource;
@@ -40,10 +41,17 @@ class LifecycleFiles extends Files {
 
 export const DeliveryDetail = z.object({ delivery: DeliverySchema, lineServices: z.array(LineServiceStatusSchema), history: z.array(AuditSchema) });
 export const ErrorCode = z.object({ code: z.string() });
-type RequestOptions = { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown; cookie?: string; origin?: string };
+type RequestOptions = {
+  method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  rawBody?: string;
+  cookie?: string;
+  origin?: string;
+  expectedParticipant?: string;
+};
 type Quantity = z.infer<typeof QuantityResultSchema>;
 
-export async function lifecycleFixture() {
+export async function lifecycleFixture(options?: { roads: RoadRouting }) {
   const schema = `route_lifecycle_${randomUUID().replaceAll('-', '')}`;
   assert.match(schema, /^route_lifecycle_[0-9a-f]{32}$/);
   const control = makeDataSource(true);
@@ -73,9 +81,13 @@ export async function lifecycleFixture() {
     if (previousGate === undefined) delete process.env['ROUTE_PUBLICATION_ENABLED']; else process.env['ROUTE_PUBLICATION_ENABLED'] = previousGate;
   }
   async function request(path: string, options: RequestOptions = {}) {
-    const { method = 'GET', body, cookie = operatorCookie, origin = path.startsWith('/crew/') ? config().CREW_FRONTEND_ORIGIN : config().FRONTEND_ORIGIN } = options;
-    const response = await fetch(`${base}/api${path}`, { method, headers: { Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    const { method = 'GET', body, rawBody, cookie = operatorCookie, expectedParticipant,
+      origin = path.startsWith('/crew/') ? config().CREW_FRONTEND_ORIGIN : config().FRONTEND_ORIGIN } = options;
+    const requestBody = rawBody ?? JSON.stringify(body);
+    const headers = new Headers({ Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' });
+    if (expectedParticipant) headers.set('X-Crew-Participant-Id', expectedParticipant);
+    const response = await fetch(`${base}/api${path}`, { method, headers,
+      ...(requestBody === undefined ? {} : { body: requestBody }) });
     const data: unknown = await response.json();
     return { status: response.status, data, headers: response.headers };
   }
@@ -199,9 +211,11 @@ export async function lifecycleFixture() {
     for (const role of ['admin', 'operator']) await database.source.query('INSERT INTO app_user(id,email,name,role,password_hash) VALUES($1,$2,$3,$4,$5)',
       [randomUUID(), `${role}@lifecycle.example.test`, `DEMO ${role}`, role, await hashPassword(password)]);
     await database.source.destroy();
-    const module = await Test.createTestingModule({ imports: [AppModule] }).overrideProvider(Database).useValue(database)
+    const builder = Test.createTestingModule({ imports: [AppModule] }).overrideProvider(Database).useValue(database)
       .overrideProvider(Files).useFactory({ factory: (store: DeliveryStore) => new LifecycleFiles(store, directory), inject: [DeliveryStore] })
-      .overrideProvider(GoogleRoads).useValue(new GoogleRoads({ settings: undefined, compute: () => { throw new Error('No road provider is permitted'); } })).compile();
+      .overrideProvider(GoogleRoads).useValue(new GoogleRoads({ settings: undefined, compute: () => { throw new Error('No road provider is permitted'); } }));
+    if (options) builder.overrideProvider(RoadRouting).useValue(options.roads);
+    const module = await builder.compile();
     app = module.createNestApplication<NestExpressApplication>({ logger: false, bodyParser: false });
     configureApplication(app); await app.listen(0, '127.0.0.1'); base = await app.getUrl();
     for (const role of ['admin', 'operator']) {
@@ -212,7 +226,10 @@ export async function lifecycleFixture() {
     function downloadEvidence(deliveryId: string, fileId: string, cookie = operatorCookie) {
       return fetch(`${base}/api/deliveries/${deliveryId}/files/${fileId}`, { headers: { Cookie: cookie } });
     }
-    return { schema, database, request, ok, person, fixture, publish, confirm, detail, start, finish, login, close, adminCookie, operatorCookie, downloadEvidence };
+    function downloadCrewDocument(appointmentId: string, fileId: string, cookie: string) {
+      return fetch(`${base}/api/crew/visits/${appointmentId}/documents/${fileId}`, { headers: { Cookie: cookie } });
+    }
+    return { schema, database, request, ok, person, fixture, publish, confirm, detail, start, finish, login, close, adminCookie, operatorCookie, downloadEvidence, downloadCrewDocument };
   } catch (error: unknown) { await close(); throw error; }
 }
 

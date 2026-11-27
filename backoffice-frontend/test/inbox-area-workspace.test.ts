@@ -17,7 +17,7 @@ function listData(area: InboxMapArea | null = null) {
 
 function mapData(area: InboxMapArea | null = null) {
   return {
-    total: 1, mappedCount: 1, missingCount: 0,
+    total: 1, mappedCount: 1, missingCount: 0, missingPage: 1, missingPageSize: 10, missingTotal: 0,
     markers: [{ deliveryId, pickingName: 'DEMO/AREA/01', orderNames: ['SO/AREA'], customerName: 'Synthetic customer', address: 'Synthetic Street 1',
       geography: { city: 'Catania', province: 'CT', postalCode: '95121', source: 'synthetic_fixture' },
       point: { latitude: 37.5, longitude: 15.08 }, pointSource: 'reference' }],

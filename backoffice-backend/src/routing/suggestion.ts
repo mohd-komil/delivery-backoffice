@@ -24,7 +24,8 @@ export type PreparedRoute = {
 };
 
 /** Bounded pair-swap search over the same directed matrix. Never mutates or saves a draft. */
-export function suggestRouteOrder(input: RouteDraftInput, objective: 'travel_minutes' | 'return_time', prepared: PreparedRoute) {
+export function suggestRouteOrder(input: RouteDraftInput, objective: 'travel_minutes' | 'return_time', prepared: PreparedRoute,
+  roadMatrix?: RouteTravelEstimate[] | null) {
   const points = [...new Set([input.startPointId, ...input.stops.map(({ deliveryId }) => deliveryId), input.endPointId])];
   const matrix: RouteTravelEstimate[] = [];
   // Mixing a manually entered current route with coordinate-only candidate legs would invent savings.
@@ -35,7 +36,8 @@ export function suggestRouteOrder(input: RouteDraftInput, objective: 'travel_min
     if (manualOnly) {
       const estimate = manual.get(directedRoutePair(from, to));
       if (estimate) matrix.push(estimate);
-    } else matrix.push(...(input.useLocalEstimates ? getLocalDemoRouteEstimates([from, to], prepared.coordinates) : getDemoRouteEstimates([from, to], prepared.coordinates)));
+    } else if (roadMatrix !== undefined) matrix.push(...(roadMatrix ?? []).filter((leg) => leg.fromPointId === from && leg.toPointId === to));
+    else matrix.push(...(input.useLocalEstimates ? getLocalDemoRouteEstimates([from, to], prepared.coordinates) : getDemoRouteEstimates([from, to], prepared.coordinates)));
   }
   const assess = (stops: RouteTimelineInput['stops']): Preview => {
     const byId = new Map(input.stops.map((stop) => [stop.deliveryId, stop]));

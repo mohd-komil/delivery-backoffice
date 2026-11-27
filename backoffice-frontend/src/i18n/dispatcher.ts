@@ -2,6 +2,23 @@ import * as content from './messages/dispatcher-content';
 import type { Locale } from './config';
 
 const fixedText = new Map<string, keyof typeof content.en>([
+  ["Correct the placeholder address", 'titlePlaceholderAddress'],
+  ["Complete the delivery address", 'titleIncompleteAddress'],
+  ["Wait for the address lookup", 'titlePendingAddress'],
+  ["Review the suggested map point", 'titleReviewAddress'],
+  ["Verify an address that was not found", 'titleNotFoundAddress'],
+  ["Retry the address lookup", 'titleFailedAddress'],
+  ["Configure address lookup", 'titleUnconfiguredAddress'],
+  ["Review the source address", 'titleSourceAddress'],
+  ["Ask for a real delivery address in the source workflow. Placeholder addresses must not be geocoded.", 'descriptionPlaceholderAddress'],
+  ["Confirm the missing street, city or country in the source workflow before locating this destination.", 'descriptionIncompleteAddress'],
+  ["Locate the current address, then confirm the destination and unloading entrance in the delivery.", 'descriptionNotRequestedAddress'],
+  ["An address lookup is already running. Refresh its status before requesting another lookup.", 'descriptionPendingAddress'],
+  ["Review the suggested point or confirm the unloading entrance in the delivery before planning on the map.", 'descriptionReviewAddress'],
+  ["Check the address spelling and postal code in the source workflow, then retry lookup or confirm the unloading entrance.", 'descriptionNotFoundAddress'],
+  ["Review the lookup failure and retry when allowed, or confirm the unloading entrance in the delivery.", 'descriptionFailedAddress'],
+  ["Ask an administrator to configure address lookup, or confirm a known unloading entrance in the delivery.", 'descriptionUnconfiguredAddress'],
+  ["Resolve the pending source review before locating or confirming the current delivery address.", 'descriptionSourceAddress'],
   ['Review customer signature refusal', 'titleRefusal'],
   ['Review the report and evidence in History before closing the delivery.', 'descriptionRefusal'],
   ['Review source and accepted work', 'titleSource'], ['Locate the delivery address', 'titleAddress'], ['Review problem and repeat readiness', 'titleReadiness'], ['Resolve the reported problem', 'titleIssue'], ['Confirm readiness for another visit', 'titleHold'], ['Review completion evidence', 'titleEvidence'], ['Record warehouse receipt', 'titleReceipt'], ['Review returned cargo', 'titleCargo'],

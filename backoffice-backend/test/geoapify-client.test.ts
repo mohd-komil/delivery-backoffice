@@ -33,7 +33,7 @@ void test('Geoapify sends only address components to the fixed HTTPS endpoint an
     assert.ok(init.signal instanceof AbortSignal && !init.signal.aborted);
     return Promise.resolve(Response.json({ results: [{ ...building, name: 'Must not be propagated' }] }));
   } });
-  const sourceCustomer = { ...destination, name: 'Private customer', phone: 'private phone', email: 'private@example.test', id: 12345 };
+  const sourceCustomer = { ...destination, name: 'Private customer', phone: 'private phone', email: 'private@example.test', id: 233774 };
   const result = await provider.lookup(sourceCustomer);
   assert.equal(result.status, 'accepted');
   assert.equal(result.reason, null);

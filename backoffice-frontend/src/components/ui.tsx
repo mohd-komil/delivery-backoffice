@@ -27,7 +27,9 @@ export function ChoiceGroup({ label, children }: { label: string; children: Reac
   return <fieldset className="field"><legend>{label}</legend>{children}</fieldset>;
 }
 
-export function ActionForm({ onSubmit, children, submitLabel, successMessage, secondary = false, disabled = false, submitDisabled = false, dataVersion, onResetDraft, followLatestWhenUntouched = false }: {
+type FormSnapshot = string | number | undefined;
+
+export function ActionForm({ onSubmit, children, submitLabel, successMessage, secondary = false, disabled = false, submitDisabled = false, dataVersion, dataScope, onResetDraft, onRebaseDraft, followLatestWhenUntouched = false, resetAfterSave = false }: {
   onSubmit: (data: FormData) => Promise<void | number>;
   children: ReactNode;
   submitLabel: string;
@@ -36,7 +38,11 @@ export function ActionForm({ onSubmit, children, submitLabel, successMessage, se
   disabled?: boolean;
   submitDisabled?: boolean;
   dataVersion?: number;
+  /** Saved values and constraints that are relevant to this form. */
+  dataScope?: string;
   onResetDraft?: () => void;
+  onRebaseDraft?: () => void;
+  resetAfterSave?: boolean;
   /** Safe for drafts captured by field change events. */
   followLatestWhenUntouched?: boolean;
 }) {
@@ -44,14 +50,34 @@ export function ActionForm({ onSubmit, children, submitLabel, successMessage, se
   const locale = useLocale();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<{ kind: 'stale' } | { kind: 'submission'; failure: unknown } | null>(null);
-  const [draftVersion, setDraftVersion] = useState(followLatestWhenUntouched ? undefined : dataVersion);
+  const currentSnapshot = dataScope ?? dataVersion;
+  const [draft, setDraft] = useState<{ snapshot: FormSnapshot; savedVersion?: number }>(() => ({
+    snapshot: followLatestWhenUntouched ? undefined : currentSnapshot,
+  }));
   const [resetCount, setResetCount] = useState(0);
   const submitting = useRef(false);
-  const formVersion = followLatestWhenUntouched ? draftVersion ?? dataVersion : draftVersion;
-  const stale = dataVersion !== undefined && formVersion !== dataVersion;
+  const acceptedSave = draft.savedVersion !== undefined && dataVersion === draft.savedVersion;
+  const formSnapshot = followLatestWhenUntouched ? draft.snapshot ?? currentSnapshot : draft.snapshot;
+  const stale = currentSnapshot !== undefined && !acceptedSave && formSnapshot !== currentSnapshot;
+  if (acceptedSave) {
+    setDraft({ snapshot: followLatestWhenUntouched ? undefined : currentSnapshot });
+  }
 
-  function retainDraftVersion() {
-    setDraftVersion((version) => version ?? dataVersion);
+  function retainDraftSnapshot() {
+    setDraft((previous) => previous.snapshot === undefined ? { snapshot: currentSnapshot } : previous);
+  }
+
+  function useLatest() {
+    if (submitting.current) return;
+    if (dataScope !== undefined) {
+      onRebaseDraft?.();
+      setDraft({ snapshot: currentSnapshot });
+    } else {
+      onResetDraft?.();
+      setDraft({ snapshot: followLatestWhenUntouched ? undefined : currentSnapshot });
+      setResetCount((value) => value + 1);
+    }
+    setError(null);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -64,8 +90,11 @@ export function ActionForm({ onSubmit, children, submitLabel, successMessage, se
     setSaving(true); setError(null);
     try {
       const savedVersion = await onSubmit(data);
-      if (followLatestWhenUntouched) setDraftVersion(undefined);
-      else if (typeof savedVersion === 'number') setDraftVersion(savedVersion);
+      if (dataScope !== undefined && typeof savedVersion === 'number') {
+        setDraft((previous) => ({ ...previous, savedVersion }));
+      } else if (followLatestWhenUntouched) setDraft({ snapshot: undefined });
+      else if (typeof savedVersion === 'number') setDraft({ snapshot: savedVersion });
+      if (resetAfterSave) setResetCount((value) => value + 1);
       toast.success(successMessage ?? t('saved'));
     } catch (failure) {
       if (failure instanceof TypeError || (failure instanceof ApiError && ![400, 401, 409, 422].includes(failure.status))) {
@@ -78,10 +107,11 @@ export function ActionForm({ onSubmit, children, submitLabel, successMessage, se
       setSaving(false);
     }
   }
+  const fieldKey = dataScope === undefined && followLatestWhenUntouched ? `${resetCount}:${formSnapshot}` : resetCount;
   return <form onSubmit={(event) => { void submit(event); }} className="action-form">
-    <fieldset key={followLatestWhenUntouched ? `${resetCount}:${formVersion}` : resetCount} disabled={saving || disabled}
-      onChangeCapture={followLatestWhenUntouched ? retainDraftVersion : undefined}>{children}</fieldset>
-    {stale ? <Notice>{t('newerRecord')} <Button type="button" variant="outline" disabled={saving} onClick={() => { if (submitting.current) return; onResetDraft?.(); setDraftVersion(followLatestWhenUntouched ? undefined : dataVersion); setResetCount((value) => value + 1); setError(null); }}>{t('latestData')}</Button></Notice> : null}
+    <fieldset key={fieldKey} disabled={saving || disabled}
+      onChangeCapture={followLatestWhenUntouched ? retainDraftSnapshot : undefined}>{children}</fieldset>
+    {stale ? <Notice>{t('newerRecord')} <Button type="button" variant="outline" disabled={saving} onClick={useLatest}>{t('latestData')}</Button></Notice> : null}
     {error ? <Notice tone="error">{error.kind === 'stale' ? t('changedBeforeSave') : errorMessage(error.failure, locale)}</Notice> : null}
     <div className="form-actions"><Button variant={secondary ? 'outline' : 'default'} disabled={saving || disabled || submitDisabled} type="submit">{saving ? t('saving') : submitLabel}</Button></div>
   </form>;

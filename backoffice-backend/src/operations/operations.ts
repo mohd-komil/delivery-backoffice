@@ -5,25 +5,27 @@ import { z } from 'zod';
 import { rows } from '../database/database';
 import { DeliveryStore } from './store';
 import { AssignInput, AvailabilitySchema, BookInput, CALENDAR_MAX_DAYS, CalendarQuerySchema, ChangeServiceInput, InstructionsInput, MoveInput, ParticipantCalendarProfileSchema, ParticipantCalendarSchema, ReasonInput, ResolveInput, ResponsibleParticipantInput, StaffingInput, TaskTemplateUpdateInput, TransportCancelInput, TransportCreateInput, TransportReplaceInput, VersionSchema, WorkReadinessInput, WorkScopeInput } from './contracts';
-import { AppointmentSchema, IdSchema, IssueSchema, NullableTextSchema, TaskTemplateSchema, TextSchema, ViewSchema, type Appointment, type Delivery, type OperatorActor, type PriorWorkRevision, type Signature } from '../domain/model';
-import { assignedParticipant, changeServicePlan, completeDelivery, confirmCustomerVisit, deriveViews, DomainError, effectiveResults, hasRemainingLineWork, planVisitWork, raiseIssue, raiseReturnRequest, releaseDamagedWork, reopenDelivery, reviewSignatureRefusal, validateInterval, waiveChecklist } from '../domain/rules';
+import { AppointmentSchema, IdSchema, IssueSchema, NullableTextSchema, TaskTemplateSchema, TextSchema, type Appointment, type Delivery, type OperatorActor, type PriorWorkRevision, type Signature } from '../domain/model';
+import { assignedParticipant, changeServicePlan, completeDelivery, confirmCustomerVisit, DomainError, effectiveResults, hasRemainingLineWork, planVisitWork, raiseIssue, raiseReturnRequest, releaseDamagedWork, reopenDelivery, reviewSignatureRefusal, validateInterval, waiveChecklist } from '../domain/rules';
 import { Files, validateFileContent } from '../evidence/files';
 import { distinctParticipants, Participants } from './participants';
 import { Skills, validateSkillSelection } from './skills';
 import { activeTransport, Vehicles } from './vehicles';
-import { deliveryPlanning, DeliveryListQuerySchema, geographyFacets, matchingGeographyFacets, operationalGeographyFacets, selectDeliveryList } from './delivery-list';
+import { deliveryPlanning, DeliveryListQuerySchema } from './delivery-list';
+import { DeliveryListScan } from './delivery-list-scan';
 import { areaBounds } from './delivery-area';
 import { DeliveryPoints } from './delivery-points';
 import { deleteDirectoryEntry, type DeletableDirectory } from './directory-deletion';
 import { assertSignatureRefusalCorrectionPreservesCargo, assertStandaloneAppointment } from './route-reservations';
 import { assertPlanningReady, retainWorkServiceDefault } from './planning';
 import { instantiateAssignment } from './assignment-snapshot';
-import { ChangeWorkQuantitiesInput, ChangeWorkTimesInput, ConfirmPriorWorkInput, SignatureRefusalReviewInput } from './contracts';
+import { ChangeWorkQuantitiesInput, ChangeWorkTimeAdjustmentsInput, ChangeWorkTimesInput, ConfirmPriorWorkInput, SignatureRefusalReviewInput } from './contracts';
 import { confirmPriorWork } from '../domain/rules';
 import { latestPriorWork } from '../domain/prior-work';
-import { changeRequiredWork, changeWorkTimes, lineServiceStatuses } from '../domain/rules';
+import { changeRequiredWork, changeWorkTimeAdjustments, changeWorkTimes, lineServiceStatuses } from '../domain/rules';
 import { deliveryGeography } from '../domain/delivery-geography';
 import { calendarDestinationOptions, CalendarFilterCrewSchema, CalendarGeographyRowSchema } from './calendar-filters';
+import { DocumentationReadinessInput } from './contracts';
 
 const DataRow=z.object({data:z.unknown()});
 function calendarRange(input:unknown) {
@@ -62,33 +64,74 @@ function requiredQuantities(delivery: Delivery, sourceLineId: number) {
     collectionMilli: line.totalCollectionMilli,
   } : null;
 }
+
+async function reviewBookedLineWork(manager: EntityManager, delivery: Delivery, sourceLineId: number,
+  affects: (line: NonNullable<Appointment['workScope']>['lines'][number]) => boolean) {
+  const affected = delivery.appointments.filter((appointment) => appointment.status === 'booked'
+    && appointment.workScope?.lines.some((line) => line.sourceLineId === sourceLineId && affects(line)));
+  for (const appointment of affected) await assertStandaloneAppointment(manager, appointment.id);
+  return affected.map((appointment) => {
+    const previousCustomerConfirmation = appointment.customerConfirmation ?? null;
+    delete appointment.customerConfirmation;
+    appointment.lineWorkReviewRequired = true;
+    return { appointmentId: appointment.id, previousCustomerConfirmation };
+  });
+}
 @Injectable()
 export class Operations {
   constructor(@Inject(DeliveryStore) readonly store:DeliveryStore,@Inject(Files) private readonly files:Files,@Inject(Participants) private readonly directory:Participants,@Inject(Skills) private readonly skillCatalogue:Skills,@Inject(Vehicles) private readonly transport:Vehicles,@Inject(DeliveryPoints) private readonly points:DeliveryPoints) {}
   async list(input:unknown) {
     const query=DeliveryListQuerySchema.parse(input);
     const operationalView = query.view !== undefined && query.view !== 'inbox';
-    const [all, crews] = await Promise.all([this.store.all(), operationalView && query.view !== 'planned' ? this.filterCrews() : []]);
-    const counts=Object.fromEntries(ViewSchema.options.map((view)=>[view,all.filter((delivery)=>deriveViews(delivery).includes(view)).length]));
-    const points=areaBounds(query)?await this.points.effectiveFor(all):undefined;
-    const {filtered,area,facetGeographies,filterFacets}=selectDeliveryList(all,query,points,crews);
-    const geographyCatalogue = operationalView ? all.map(deliveryGeography) : facetGeographies;
-    const items = filtered.slice((query.page-1)*10, query.page*10).map(({delivery,geography}) => ({
-      ...delivery, geography, planning:deliveryPlanning(delivery), appointments: delivery.appointments.map(appointmentOverview),
-    }));
-    return {items,total:filtered.length,page:query.page,pageSize:10,counts,area,filterFacets,
-      geographyFacets: operationalView ? operationalGeographyFacets(geographyCatalogue, facetGeographies, query) : geographyFacets(facetGeographies, query),
-      matchingGeographyFacets: matchingGeographyFacets(geographyCatalogue, query)};
+    return this.store.readSnapshot(async (manager) => {
+      const crews = operationalView && query.view !== 'planned' ? await this.filterCrews(manager) : [];
+      const scan = new DeliveryListScan(query, crews);
+      await this.store.scan(manager, async (batch) => {
+        const points = areaBounds(query) ? await this.points.effectiveFor(batch, manager) : undefined;
+        scan.add(batch, points);
+      });
+      const { selected, ...result } = scan.result();
+      const items = selected.map(({ delivery, geography }) => ({
+        ...delivery, geography, planning: deliveryPlanning(delivery), appointments: delivery.appointments.map(appointmentOverview),
+      }));
+      return { ...result, items };
+    });
   }
   async instructions(id:string,input:unknown,principal:OperatorActor) {
     const {version,...instructions}=InstructionsInput.parse(input);
     await this.store.mutate(id,version,principal,'instructions.updated',(delivery)=>{delivery.instructions=instructions;return delivery;});
     return this.store.detail(id);
   }
+  async documentationReadiness(id: string, input: unknown, principal: OperatorActor) {
+    const command = DocumentationReadinessInput.parse(input);
+    let previous: Delivery['documentationReadiness'];
+    await this.store.mutate(id, command.version, principal, { name: 'documentation.readiness_updated',
+      details: (delivery) => ({ previous: previous ?? null, current: delivery.documentationReadiness }) }, (delivery) => {
+      open(delivery);
+      previous = delivery.documentationReadiness;
+      delivery.documentationReadiness = { status: command.status, revision: (previous?.revision ?? 0) + 1,
+        updatedAt: new Date().toISOString(), updatedBy: { id: principal.id, name: principal.name } };
+      return delivery;
+    }, { id: command.requestId, input: { ...command, actorId: principal.id } });
+    return this.store.detail(id);
+  }
   async services(id: string, input: unknown, principal: OperatorActor) {
     const { version, ...change } = ChangeServiceInput.parse(input);
-    await this.store.mutate(id, version, principal, { name: 'services.updated', details: () => change },
-      (delivery) => changeServicePlan(delivery, change));
+    let affectedVisits: Awaited<ReturnType<typeof reviewBookedLineWork>> = [];
+    let previousService: ReturnType<typeof lineServiceStatuses>[number]['service'] | undefined;
+    await this.store.mutate(id, version, principal, { name: 'services.updated', details: () => ({ ...change, previousService, affectedVisits }) },
+      async (delivery, manager) => {
+        const updated = changeServicePlan(delivery, change);
+        if ('sourceLineId' in change) {
+          const sourceLineId = change.sourceLineId;
+          previousService = lineServiceStatuses(delivery).find((line) => line.sourceLineId === sourceLineId)?.service;
+          const nextService = lineServiceStatuses(updated).find((line) => line.sourceLineId === sourceLineId)?.service;
+          if (previousService !== nextService) {
+            affectedVisits = await reviewBookedLineWork(manager, updated, sourceLineId, () => true);
+          }
+        }
+        return updated;
+      });
     return this.store.detail(id);
   }
   async workTimes(id: string, input: unknown, principal: OperatorActor) {
@@ -98,15 +141,36 @@ export class Operations {
     }) }, (delivery) => changeWorkTimes(delivery, change, principal, new Date().toISOString()));
     return this.store.detail(id);
   }
+  async workTimeAdjustments(id: string, input: unknown, principal: OperatorActor) {
+    const command = ChangeWorkTimeAdjustmentsInput.parse(input);
+    const { version, requestId, reason, ...fields } = command;
+    await this.store.mutate(id, version, principal, { name: 'work_times.adjustments_updated', details: (delivery) => ({
+      reason, saved: delivery.workTimeAdjustments,
+    }) }, (delivery) => changeWorkTimeAdjustments(delivery, fields, principal, new Date().toISOString()),
+    { id: requestId, input: { ...command, actorId: principal.id } });
+    return this.store.detail(id);
+  }
   async workQuantities(id: string, input: unknown, principal: OperatorActor) {
     const { version, ...change } = ChangeWorkQuantitiesInput.parse(input);
     let previous: ReturnType<typeof requiredQuantities> = null;
+    let affectedVisits: Awaited<ReturnType<typeof reviewBookedLineWork>> = [];
     await this.store.mutate(id, version, principal, { name: 'work_quantities.updated', details: (delivery) => ({
-      sourceLineId: change.sourceLineId, reason: change.reason, previous, current: requiredQuantities(delivery, change.sourceLineId),
+      sourceLineId: change.sourceLineId, reason: change.reason, previous, current: requiredQuantities(delivery, change.sourceLineId), affectedVisits,
       sourceItem: delivery.source.items.find(({ sourceLineId }) => sourceLineId === change.sourceLineId) ?? null,
-    }) }, (delivery) => {
+    }) }, async (delivery, manager) => {
       const updated = changeRequiredWork(delivery, change, principal, new Date().toISOString());
       previous = requiredQuantities(delivery, change.sourceLineId);
+      const line = lineServiceStatuses(updated).find(({ sourceLineId }) => sourceLineId === change.sourceLineId);
+      if (line) {
+        const deliveryOverReserved = line.reservedDeliveryMilli > line.remainingDeliveryMilli;
+        const installationOverReserved = line.reservedInstallationMilli > line.remainingInstallationMilli;
+        const collectionOverReserved = line.reservedCollectionMilli > line.remainingCollectionMilli;
+        if (deliveryOverReserved || installationOverReserved || collectionOverReserved) {
+          affectedVisits = await reviewBookedLineWork(manager, updated, change.sourceLineId, (planned) =>
+            (deliveryOverReserved && planned.deliveryMilli > 0) || (installationOverReserved && planned.installationMilli > 0)
+            || (collectionOverReserved && planned.collectionMilli > 0));
+        }
+      }
       return updated;
     });
     return this.store.detail(id);
@@ -162,6 +226,7 @@ export class Operations {
       previousScope=appointment.workScope;
       previousConfirmation=appointment.customerConfirmation;
       appointment.workScope=scope;
+      delete appointment.lineWorkReviewRequired;
       if(appointment.status==='booked') delete appointment.customerConfirmation;
       return delivery;
     },{id:command.requestId,input:{appointmentId,...command}});
@@ -536,12 +601,12 @@ export class Operations {
     ]);
     return { destinations: calendarDestinationOptions(deliveries.map((delivery) => ({ ...delivery, addressGeography: delivery.addressGeography ?? undefined }))), crews };
   }
-  private filterCrews() {
-    return rows(this.store.db.source.manager, CalendarFilterCrewSchema, 'SELECT id,name,enabled FROM crew ORDER BY lower(name),id');
+  private filterCrews(manager: EntityManager = this.store.db.source.manager) {
+    return rows(manager, CalendarFilterCrewSchema, 'SELECT id,name,enabled FROM crew ORDER BY lower(name),id');
   }
   async calendar(input:unknown) {
     const query=calendarRange(input);
-    return (await this.store.all()).flatMap((delivery) => delivery.appointments
+    return (await this.store.calendarDeliveries(query.from, query.to)).flatMap((delivery) => delivery.appointments
       .filter((appointment) => Date.parse(appointment.startsAt) < Date.parse(query.to) && Date.parse(appointment.endsAt) > Date.parse(query.from))
       .map((appointment) => ({ deliveryId: delivery.id, pickingName: delivery.source.pickingName,
         customerName: delivery.source.customer.name, geography: deliveryGeography(delivery), appointment: appointmentOverview(appointment) })));
@@ -552,7 +617,7 @@ export class Operations {
     const [profile]=await this.directory.selected(this.store.db.source.manager,[participantId]);
     // This schema is an explicit public projection; credential metadata is deliberately discarded.
     const participant=ParticipantCalendarProfileSchema.strip().parse(profile);
-    const entries=(await this.store.all()).flatMap((delivery)=>delivery.appointments
+    const entries=(await this.store.calendarDeliveries(query.from, query.to, participantId)).flatMap((delivery)=>delivery.appointments
       .filter((appointment)=>Date.parse(appointment.startsAt)<Date.parse(query.to)&&Date.parse(appointment.endsAt)>Date.parse(query.from))
       .flatMap((appointment)=>appointment.assignments.filter((assignment)=>assignment.people.some((person)=>person.id.toLowerCase()===participantId)).map((assignment)=>({
         deliveryId:delivery.id,pickingName:delivery.source.pickingName,customerName:delivery.source.customer.name,

@@ -289,6 +289,36 @@ export const LineWorkTimeSchema = WorkTimeRatesSchema.extend({
   timeStandard: WorkTimeStandardSnapshotSchema.optional(),
 }).strict();
 export type LineWorkTime = z.infer<typeof LineWorkTimeSchema>;
+export const WorkTimeAdjustmentFieldsSchema = z.object({
+  factorPercent: z.number().int().min(1).max(1000).nullable(),
+  visitMinutes: z.number().int().min(0).max(1440).nullable(),
+  deliveryMinutes: z.number().int().min(0).max(1440).nullable(),
+  installationMinutes: z.number().int().min(0).max(1440).nullable(),
+  collectionMinutes: z.number().int().min(0).max(1440).nullable(),
+  sourceEstimateExcludesAdjustments: z.boolean().default(false),
+  sourceReference: TextSchema,
+  assumptions: TextSchema,
+}).strict();
+export const WorkTimeAdjustmentsSchema = WorkTimeAdjustmentFieldsSchema.extend({
+  version: z.number().int().positive(),
+  contextFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  updatedAt: InstantSchema,
+  updatedBy: OperatorSnapshotSchema,
+}).strict();
+export type WorkTimeAdjustments = z.infer<typeof WorkTimeAdjustmentsSchema>;
+export const WorkTimeAdjustmentFieldSchema = z.enum([
+  'factorPercent', 'visitMinutes', 'deliveryMinutes', 'installationMinutes', 'collectionMinutes', 'sourceEstimateExcludesAdjustments',
+]);
+export const WorkTimeCalculationSchema = z.object({
+  algorithmVersion: z.literal('remaining_work_v2'),
+  baseMinutes: z.number().int().nonnegative().safe().nullable(),
+  factorPercent: z.number().int().min(1).max(1000).nullable(),
+  fixedMinutes: z.number().int().nonnegative().max(5760).nullable(),
+  adjustmentVersion: z.number().int().positive().nullable(),
+  adjustmentStatus: z.enum(['not_configured', 'current', 'needs_review', 'incomplete']),
+  missingFields: z.array(WorkTimeAdjustmentFieldSchema).optional(),
+}).strict();
+export type WorkTimeCalculation = z.infer<typeof WorkTimeCalculationSchema>;
 export const ServicePlanSchema = z.object({
   defaultService: ServiceTypeSchema.nullable(),
   defaultOrigin: z.enum(['source', 'local']).optional(),
@@ -306,6 +336,7 @@ export const LineServiceStatusSchema = z.object({
   serviceOrigin: z.enum(['source', 'local', 'unknown']).optional(),
   inherited: z.boolean(),
   locked: z.boolean(),
+  canEditService: z.boolean().optional(),
   requiredQuantitiesCustomized: z.boolean().optional(),
   canEditRequiredQuantities: z.boolean().optional(),
   deliveredMilli: z.number().int().nonnegative(),
@@ -349,6 +380,7 @@ export const RemainingWorkEstimateSchema = z.object({
   missingSourceLineIds: z.array(z.number().int().positive()).optional(),
   staleSourceLineIds: z.array(z.number().int().positive()).optional(),
   exceedsLimit: z.boolean().optional(),
+  calculation: WorkTimeCalculationSchema.optional(),
 }).strict();
 export type RemainingWorkEstimate = z.infer<typeof RemainingWorkEstimateSchema>;
 export const LineWorkTimeStatusSchema = WorkTimeRatesSchema.extend({
@@ -387,6 +419,19 @@ export const SignatureRefusalReviewSchema = z.discriminatedUnion('decision', [
   CorrectedSignatureRefusalSchema.extend(SignatureRefusalReviewMetadata.shape),
 ]);
 export type SignatureRefusalReviewDecision = z.infer<typeof SignatureRefusalReviewDecisionSchema>;
+export const MAX_CURRENT_DOCUMENTS = 200;
+export const DocumentProvenanceSchema = z.object({
+  sourceInstance: z.string().min(1).max(120),
+  productId: z.number().int().positive(),
+  configurationId: z.number().int().positive(),
+  attachmentId: z.number().int().positive(),
+  sourceLineId: z.number().int().positive(),
+  applicability: z.enum(['sale_configuration', 'product_configuration']),
+  name: z.string().min(1).max(500),
+  // A validated CDN path, never a signed URL or credentials.
+  key: z.string().min(1).max(2048),
+  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+}).strict();
 export const DocumentSnapshotSchema = z.object({
   id: IdSchema,
   name: z.string(),
@@ -395,7 +440,9 @@ export const DocumentSnapshotSchema = z.object({
   createdAt: z.string(),
   documentPurpose: z.enum(['general', 'instruction', 'drawing']).nullable(),
   documentVersion: z.number().int().positive().nullable(),
-  documentSource: z.literal('local_upload').nullable(),
+  documentSource: z.enum(['local_upload', 'odoo_import']).nullable(),
+  // Crew and immutable report snapshots need attribution, not the private source locator.
+  documentProvenance: DocumentProvenanceSchema.omit({ key: true }).strip().nullable().default(null),
   supersedesFileId: IdSchema.nullable(),
   uploadedBy: z.object({ id: IdSchema, name: z.string() }).nullable(),
 }).strict();
@@ -417,7 +464,7 @@ export const VisitResultSchema = z.object({
   incompleteWork: IncompleteWorkSchema.optional(),
   // Generated from validated checks; old signed results retain their historical representation.
   issueLinks: ResultIssueLinksSchema.optional(),
-  documentSnapshot: z.array(DocumentSnapshotSchema).max(200).optional(),
+  documentSnapshot: z.array(DocumentSnapshotSchema).max(MAX_CURRENT_DOCUMENTS).optional(),
   completedChecklistIds: z.array(IdSchema).max(1000),
   evidence: z.array(EvidenceReferenceSchema).max(MAX_VISIT_EVIDENCE),
   customerSignature: SignatureSchema.nullable(),
@@ -433,10 +480,17 @@ export const VisitResultSchema = z.object({
 }).strict();
 export type VisitResult = z.infer<typeof VisitResultSchema>;
 
-export const CustomerConfirmationSchema = z.object({
+const ManualCustomerConfirmationSchema = z.object({
   confirmedAt: InstantSchema,
   confirmedBy: OperatorSnapshotSchema,
 }).strict();
+export const CustomerConfirmationSchema = z.union([
+  ManualCustomerConfirmationSchema,
+  z.object({
+    confirmedAt: InstantSchema, source: z.literal('email_link'), invitationId: IdSchema,
+    confirmedBy: z.object({ email: z.string().email(), name: TextSchema }).strict(),
+  }).strict(),
+]);
 
 export const ResponsibleParticipantSchema = PersonSnapshotSchema.pick({ id: true, name: true });
 
@@ -456,6 +510,7 @@ export const AppointmentSchema = z.object({
   assignments: z.array(AssignmentSchema).max(30),
   results: z.array(VisitResultSchema).max(100),
   workScope: VisitWorkScopeSchema.optional(),
+  lineWorkReviewRequired: z.literal(true).optional(),
   responsibleParticipant: ResponsibleParticipantSchema.optional(),
   actualStartedAt: InstantSchema.optional(),
   failedAttempt: FailedAttemptSchema.optional().describe('A customer-absent attempt with no goods handed over or work completed.'),
@@ -527,6 +582,13 @@ export const WorkHoldSchema = z.object({
   createdBy: OperatorSnapshotSchema,
   release: z.object({ at: InstantSchema, by: OperatorSnapshotSchema, note: TextSchema }).strict().optional(),
 }).strict();
+export const DocumentationReadinessStatusSchema = z.enum(['to_upload', 'ready']);
+export const DocumentationReadinessSchema = z.object({
+  status: DocumentationReadinessStatusSchema,
+  revision: z.number().int().positive(),
+  updatedAt: InstantSchema,
+  updatedBy: OperatorSnapshotSchema,
+}).strict();
 export const DeliverySchema = z.object({
   id: IdSchema,
   version: z.number().int().positive(),
@@ -536,10 +598,12 @@ export const DeliverySchema = z.object({
   sourceImport: SourceImportStateSchema.optional(),
   sourceWarnings: z.array(TextSchema).max(100),
   servicePlan: ServicePlanSchema.optional(),
+  workTimeAdjustments: WorkTimeAdjustmentsSchema.optional(),
   priorWorkRevisions: z.array(PriorWorkRevisionSchema).max(5000).optional(),
   routePoint: GeoPointSchema.optional(),
   addressGeography: AddressGeographySchema.optional(),
   instructions: InstructionsSchema,
+  documentationReadiness: DocumentationReadinessSchema.optional(),
   appointments: z.array(AppointmentSchema).max(500),
   issues: z.array(IssueSchema).max(500),
   workHolds: z.array(WorkHoldSchema).max(1500).optional(),
@@ -561,7 +625,7 @@ export const ExecutionInputSchema = z.object({
   quantities: z.array(QuantityResultSchema).max(500),
   itemChecks: ItemChecksSchema.optional(),
   incompleteWork: IncompleteWorkSchema.optional(),
-  documentSnapshot: z.array(DocumentSnapshotSchema).max(200).optional(),
+  documentSnapshot: z.array(DocumentSnapshotSchema).max(MAX_CURRENT_DOCUMENTS).optional(),
   completedChecklistIds: z.array(IdSchema).max(1000),
   evidence: z.array(EvidenceReferenceSchema).max(MAX_VISIT_EVIDENCE),
   customerSignature: SignatureSchema.nullable(),

@@ -39,9 +39,10 @@ export type DispatcherUpdate = z.infer<typeof dispatcherUpdateSchema>;
 export type DispatcherChange = Omit<DispatcherUpdate, 'requestId'>;
 export type DispatcherFacts = z.infer<typeof dispatcherFactsSchema>;
 export const dispatcherFiltersSchema = z.object({ status: z.enum(['open', 'resolved', 'all']), kind: dispatcherKindSchema.or(z.literal('all')),
-  owner: z.union([z.enum(['all', 'unassigned', 'mine']), z.uuid()]), page: z.number().int().positive().max(100000) });
+  owner: z.union([z.enum(['all', 'unassigned', 'mine']), z.uuid()]), page: z.number().int().positive().max(100000),
+  search: z.string().trim().max(200).default(''), view: z.enum(['all', 'operational', 'data_quality']).default('all') });
 export type DispatcherFilters = z.infer<typeof dispatcherFiltersSchema>;
-export function dispatcherQuery(filters: DispatcherFilters): string {
+export function dispatcherQuery(filters: z.input<typeof dispatcherFiltersSchema>): string {
   const valid = dispatcherFiltersSchema.parse(filters);
-  return new URLSearchParams({ status: valid.status, kind: valid.kind, owner: valid.owner, page: String(valid.page) }).toString();
+  return new URLSearchParams({ status: valid.status, kind: valid.kind, owner: valid.owner, page: String(valid.page), search: valid.search, view: valid.view }).toString();
 }

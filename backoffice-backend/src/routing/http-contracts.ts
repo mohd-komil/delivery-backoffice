@@ -5,12 +5,23 @@ import { RouteFeasibilitySchema } from './feasibility';
 import { GeocodingMetadataSchema } from './geocoding-contracts';
 import { RouteLocationsSchema } from '../planning/location-contracts';
 import { RouteCalendarSchema } from '../planning/calendar-contracts';
+import { RouteRoadSchema } from './road-contracts';
+import { DestinationDemoLabelSchema } from '../domain/destination-address';
+export { RouteRoadSchema, type RouteRoad } from './road-contracts';
 
 export const RouteJobsQuerySchema = z.object({
   search: z.string().trim().max(100).optional(),
   anchorId: IdSchema.optional(),
   radiusKm: z.string().regex(/^\d{1,2}(?:\.\d{1,2})?$/).refine((value) => Number(value) >= 1 && Number(value) <= 50).optional(),
 }).strict().refine(({ radiusKm, anchorId }) => radiusKm === undefined || anchorId !== undefined, 'A radius requires an anchor');
+
+const PositiveQueryIntegerSchema = z.string().regex(/^[1-9]\d{0,15}$/).transform(Number)
+  .pipe(z.number().int().positive().max(Number.MAX_SAFE_INTEGER));
+export const RouteCatalogueQuerySchema = z.object({
+  page: PositiveQueryIntegerSchema.default(1),
+  pageSize: PositiveQueryIntegerSchema.pipe(z.number().max(50)).default(10),
+  search: z.string().trim().max(120).default(''),
+}).strict();
 
 const RouteStopWorkSchema = z.object({
   sourceLineId: z.number().int().positive(),
@@ -41,6 +52,8 @@ export const RouteJobSchema = z.object({
   city: z.string().nullable(),
   point: GeoPointSchema.nullable(),
   entranceConfirmed: z.boolean(),
+  pointSource: z.enum(['confirmed_entrance', 'public_demo', 'geocoded', 'reference', 'missing']).optional(),
+  demoLabel: DestinationDemoLabelSchema.nullable().optional(),
   geocoding: GeocodingMetadataSchema.optional(),
   addressKey: RouteAddressKeySchema,
   distanceKm: z.number().nonnegative().nullable(),
@@ -61,11 +74,6 @@ export const RouteJobsSchema = z.object({
   anchorJob: RouteJobSchema.nullable(),
   anchorHasCoordinates: z.boolean().nullable(),
 });
-export const RouteRoadSchema = z.discriminatedUnion('status', [
-  z.object({ status: z.literal('ready'), encodedPolyline: z.string().min(1).max(500_000) }),
-  z.object({ status: z.enum(['unconfigured', 'missing_coordinates', 'too_many_stops', 'unavailable']) }),
-]);
-export type RouteRoad = z.infer<typeof RouteRoadSchema>;
 export const RouteWarningSchema = z.object({
   code: z.enum(['manual_estimate_stale', 'manual_estimate_unverified']),
   fromPointId: RoutePointIdSchema, toPointId: RoutePointIdSchema,
@@ -95,11 +103,21 @@ const DraftMetadataSchema = z.object({
   updatedAt: InstantSchema,
 });
 export const RouteDetailSchema = RouteDraftInputSchema.extend({ ...DraftMetadataSchema.shape, ...RoutePreviewSchema.shape });
+export const RouteDraftSummarySchema = DraftMetadataSchema.omit({ createdAt: true }).extend({
+  name: z.string(), departAt: InstantSchema, stopCount: z.number().int().nonnegative(),
+});
 export const RouteDraftListSchema = z.object({
-  drafts: z.array(DraftMetadataSchema.omit({ createdAt: true }).extend({
-    name: z.string(), departAt: InstantSchema, stopCount: z.number().int().nonnegative(),
-  })),
+  drafts: z.array(RouteDraftSummarySchema),
   points: z.array(GeoPointSchema.extend({ id: RoutePointIdSchema, name: z.string() })),
   googleMaps: z.object({ key: z.string(), mapId: z.string().optional() }).nullable(),
   roadRoutingEnabled: z.boolean(),
+  roadRoutingProvider: z.enum(['osrm', 'google']).nullable().optional(),
+});
+export const RouteCatalogueSchema = z.object({
+  drafts: z.array(RouteDraftSummarySchema).max(50),
+  pagination: z.object({
+    page: z.number().int().positive(), pageSize: z.number().int().min(1).max(50),
+    total: z.number().int().nonnegative(), totalPages: z.number().int().positive(),
+  }),
+  totalDrafts: z.number().int().nonnegative(),
 });

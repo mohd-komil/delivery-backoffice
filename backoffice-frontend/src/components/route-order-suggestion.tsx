@@ -10,9 +10,12 @@ import { Card } from './ui/card';
 import { Button } from './ui/button';
 import { Notice } from './ui';
 
-export function RouteOrderSuggestion({ input, revision, preview, previewStale, pointName, onApply }: {
+export type RouteComparison = { inputKey: string; revision: number; previewFingerprint?: string; result: RouteSuggestion };
+
+export function RouteOrderSuggestion({ input, revision, preview, previewStale, pointName, onApply, onComparison }: {
   input: RouteDraftInput | null; revision: number; preview?: RoutePreview; previewStale: boolean;
   pointName: (id: string) => string; onApply: (ids: string[]) => void;
+  onComparison?: (comparison: RouteComparison) => void;
 }) {
   const t = useTranslations('routeChecks');
   const locale = useLocale();
@@ -30,6 +33,7 @@ export function RouteOrderSuggestion({ input, revision, preview, previewStale, p
     try {
       const result = await apiRequest('/routes/suggest-order', routeSuggestionSchema, { method: 'POST', body: JSON.stringify({ ...input, objective: 'travel_minutes' }) });
       setRecord({ key, result });
+      if (currentKey.current === key) onComparison?.({ inputKey: JSON.stringify(input), revision, previewFingerprint: preview?.feasibility?.fingerprint, result });
     } catch (error: unknown) { setFailure(error); } finally { setPending(false); }
   }
   async function apply() {
@@ -48,6 +52,7 @@ export function RouteOrderSuggestion({ input, revision, preview, previewStale, p
   }
   const canUndo = undo && input && undo.appliedIds.length === input.stops.length && undo.appliedIds.every((id, index) => input.stops[index]?.deliveryId === id);
   const result = record?.result;
+  const hasRoadComparison = result ? result.current.road?.status === 'ready' && (!result.suggested || result.suggested.road?.status === 'ready') : preview?.road?.status === 'ready';
   return <Card className="grid gap-3 p-4 sm:p-5"><h2 className="text-base font-semibold">{t('comparison')}</h2><p className="text-xs text-muted-foreground">{t('objective')}</p>
     <div className="flex flex-wrap gap-2"><Button type="button" disabled={!input || input.stops.length < 2 || pending || previewStale} onClick={() => { void suggest(); }}>{t(pending ? 'proposing' : 'suggest')}</Button>{canUndo ? <Button type="button" variant="outline" disabled={pending} onClick={() => { onApply(undo.ids); setUndo(null); setRecord(null); toast.success(t('undone')); }}>{t('undo')}</Button> : null}</div>
     {failure ? <Notice tone="error">{errorMessage(failure, locale)}</Notice> : null}
@@ -56,7 +61,7 @@ export function RouteOrderSuggestion({ input, revision, preview, previewStale, p
       <p className="text-xs text-muted-foreground">{t('orders', { count: result.evaluatedOrders })}{result.travelMinutesSaved !== null ? ` · ${t('saved', { minutes: result.travelMinutesSaved })}` : ''}</p>
       <div className="grid gap-3 2xl:grid-cols-2"><OrderColumn label={t('current')} preview={result.current} pointName={pointName} />{result.suggested ? <OrderColumn label={t('proposed')} preview={result.suggested} pointName={pointName} /> : null}</div>
       {result.suggested ? <Button type="button" disabled={stale || pending || result.status !== 'suggested'} onClick={() => { void apply(); }}>{t('apply')}</Button> : null}
-    </> : null}<p className="text-xs text-muted-foreground">{t('estimated')}</p>
+    </> : null}<p className="text-xs text-muted-foreground">{t(hasRoadComparison ? 'roadEstimated' : 'estimated')}</p>
   </Card>;
 }
 

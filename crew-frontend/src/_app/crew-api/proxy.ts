@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { crewApiBasePath, crewApiPath } from '../../shared/lib/crew-path';
 
 const authCookie = 'crew_session';
+const sessionPath = '/api/crew/auth/me';
 const noStore = { 'Cache-Control': 'private, no-store' };
 const backendOrigin = z.enum([
   'http://127.0.0.1:3001', 'http://localhost:3001',
@@ -14,7 +15,7 @@ const finishBodyLimit = 32 * 1024 * 1024; // Base64 for 20 MiB of photos, plus l
 const issueBodyLimit = 7 * 1024 * 1024; // A 5 MiB photo encoded as base64 plus report fields.
 const documentTypes = new Set(['application/pdf', 'image/jpeg', 'image/png', 'text/plain']);
 
-type CrewEndpoint = { path: string; bodyLimit?: number; document?: true };
+type CrewEndpoint = { path: string; bodyLimit?: number; document?: true; authorizeBeforeBody?: true };
 
 function problem(status: number, message: string): Response {
   return Response.json({ statusCode: status, message }, { status, headers: noStore });
@@ -27,17 +28,17 @@ function backendBaseUrl(cloud: boolean): URL | null {
     return local.success ? new URL(local.data) : null;
   }
 
-  // BACKEND_URL is injected into this service by its Vercel binding at runtime.
+  // BACKEND_URL comes from the deployment's private service binding.
   const url = URL.parse(process.env.BACKEND_URL ?? '');
   if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return null;
   if (!url.pathname.endsWith('/')) url.pathname += '/';
   return url;
 }
 
-function endpoint(method: string, segments: string[]): CrewEndpoint | undefined {
+function endpoint(method: string, segments: string[], cloud: boolean): CrewEndpoint | undefined {
   const [resource, key, action, item] = segments;
   if (resource === 'auth' && segments.length === 2) {
-    if (method === 'GET' && key === 'me') return { path: '/api/crew/auth/me' };
+    if (method === 'GET' && key === 'me') return { path: sessionPath };
     if (method === 'POST' && (key === 'login' || key === 'logout')) {
       return { path: `/api/crew/auth/${key}`, bodyLimit: commandBodyLimit };
     }
@@ -60,14 +61,14 @@ function endpoint(method: string, segments: string[]): CrewEndpoint | undefined 
   if (method === 'GET' && segments.length === 4 && action === 'documents' && z.uuid().safeParse(item).success) {
     return { path: `${visit}/documents/${item}`, document: true };
   }
-  if (method === 'POST' && segments.length === 4 && item === 'upload' && (action === 'finish' || action === 'issues')) {
-    return { path: `${visit}/${action}/upload`, bodyLimit: commandBodyLimit };
+  if (cloud && method === 'POST' && segments.length === 4 && item === 'upload' && (action === 'finish' || action === 'issues')) {
+    return { path: `${visit}/${action}/upload`, bodyLimit: commandBodyLimit, authorizeBeforeBody: true };
   }
   if (method === 'POST' && segments.length === 3) {
     if (action === 'start') return { path: `${visit}/start`, bodyLimit: commandBodyLimit };
     if (action === 'attempt-failure') return { path: `${visit}/attempt-failure`, bodyLimit: attemptFailureBodyLimit };
-    if (action === 'finish') return { path: `${visit}/finish`, bodyLimit: finishBodyLimit };
-    if (action === 'issues') return { path: `${visit}/issues`, bodyLimit: issueBodyLimit };
+    if (action === 'finish') return { path: `${visit}/finish`, bodyLimit: finishBodyLimit, authorizeBeforeBody: true };
+    if (action === 'issues') return { path: `${visit}/issues`, bodyLimit: issueBodyLimit, authorizeBeforeBody: true };
   }
   if (method === 'PATCH' && segments.length === 4 && action === 'checklist' && z.uuid().safeParse(item).success) {
     return { path: `${visit}/checklist/${item}`, bodyLimit: commandBodyLimit };
@@ -75,10 +76,14 @@ function endpoint(method: string, segments: string[]): CrewEndpoint | undefined 
   return undefined;
 }
 
-async function readJsonBody(request: Request, maxBodyBytes: number): Promise<string | Response> {
+function checkJsonBodyHeaders(request: Request, maxBodyBytes: number): Response | undefined {
   const mediaType = request.headers.get('content-type')?.split(';', 1)[0]?.trim().toLowerCase();
   if (mediaType !== 'application/json') return problem(415, 'JSON is required.');
   if (Number(request.headers.get('content-length')) > maxBodyBytes) return problem(413, 'Request body is too large.');
+  return undefined;
+}
+
+async function readJsonBody(request: Request, maxBodyBytes: number): Promise<string | Response> {
   const reader = request.body?.getReader();
   if (!reader) return problem(400, 'A JSON body is required.');
   const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -103,55 +108,78 @@ async function readJsonBody(request: Request, maxBodyBytes: number): Promise<str
 }
 
 export async function proxyCrewRequest(request: Request, segments: string[]): Promise<Response> {
-  const target = endpoint(request.method, segments);
-  if (!target) return problem(404, 'Crew endpoint not found.');
   const browserCookiePath = crewApiPath();
-  const base = backendBaseUrl(browserCookiePath !== crewApiBasePath);
+  const cloud = browserCookiePath !== crewApiBasePath;
+  const target = endpoint(request.method, segments, cloud);
+  if (!target) return problem(404, 'Crew endpoint not found.');
+  const base = backendBaseUrl(cloud);
   if (!base) return problem(503, 'Crew API is unavailable.');
 
   const headers = new Headers({ Accept: target.document ? '*/*' : 'application/json' });
+  const expectedParticipant = request.headers.get('x-crew-participant-id');
+  if (expectedParticipant !== null) {
+    if (!z.uuid().safeParse(expectedParticipant).success) return problem(400, 'Invalid Crew participant.');
+    headers.set('X-Crew-Participant-Id', expectedParticipant);
+  }
   const origin = request.headers.get('origin');
   if (origin) headers.set('Origin', origin);
   const cookie = request.headers.get('cookie')?.split(';').map(part => part.trim())
     .find(part => part.startsWith(`${authCookie}=`));
   if (cookie) headers.set('Cookie', cookie);
 
-  let body: string | undefined;
   if (target.bodyLimit !== undefined) {
-    const read = await readJsonBody(request, target.bodyLimit);
-    if (read instanceof Response) return read;
-    body = read;
-    headers.set('Content-Type', 'application/json');
+    const rejected = checkJsonBodyHeaders(request, target.bodyLimit);
+    if (rejected) return rejected;
   }
 
   try {
-    const result = await fetch(new URL(target.path.slice(1), base), {
-      method: request.method, headers, body, cache: 'no-store', redirect: 'error',
+    const send = (path: string, method: string, body?: string) => fetch(new URL(path.slice(1), base), {
+      method, headers, body, cache: 'no-store', redirect: 'error',
       signal: AbortSignal.timeout(10_000),
     });
-    const outgoing = new Headers(noStore);
-    const contentType = result.headers.get('content-type');
-    if (contentType) outgoing.set('Content-Type', contentType);
-    if (target.document) {
-      const mediaType = contentType?.split(';', 1)[0]?.trim().toLowerCase();
-      outgoing.set('X-Content-Type-Options', 'nosniff');
-      outgoing.set('Cross-Origin-Resource-Policy', 'same-origin');
-      if (result.ok) {
-        if (!mediaType || !documentTypes.has(mediaType)) return problem(502, 'Unsupported document type.');
-        const disposition = result.headers.get('content-disposition');
-        outgoing.set('Content-Disposition', disposition?.startsWith('attachment;') ? disposition : 'attachment');
-      } else if (mediaType !== 'application/json') return problem(result.status, 'Document unavailable.');
+    if (target.authorizeBeforeBody) {
+      // The session endpoint accepts requests without an Origin, but the upload does not.
+      if (!origin) return problem(403, 'Request origin is not allowed');
+      if (!cookie) return problem(401, 'Crew login required');
+      const authorization = await send(sessionPath, 'GET');
+      if (!authorization.ok) return forwardResponse(authorization, target, browserCookiePath);
+      void authorization.body?.cancel().catch(() => undefined);
     }
-    const retryAfter = result.headers.get('retry-after');
-    if (retryAfter) outgoing.set('Retry-After', retryAfter);
-    for (const value of result.headers.getSetCookie()) {
-      if (!value.startsWith(`${authCookie}=`)) continue;
-      const cookie = browserCookiePath === crewApiBasePath ? value : value.replace(/(;\s*)Path=([^;]+)/i,
-        (attribute: string, separator: string, path: string) => path === crewApiBasePath ? `${separator}Path=${browserCookiePath}` : attribute);
-      outgoing.append('Set-Cookie', cookie);
+
+    let body: string | undefined;
+    if (target.bodyLimit !== undefined) {
+      const read = await readJsonBody(request, target.bodyLimit);
+      if (read instanceof Response) return read;
+      body = read;
+      headers.set('Content-Type', 'application/json');
     }
-    return new Response(result.body, { status: result.status, headers: outgoing });
+    return forwardResponse(await send(target.path, request.method, body), target, browserCookiePath);
   } catch {
     return problem(502, 'Crew API could not be reached.');
   }
+}
+
+function forwardResponse(result: Response, target: CrewEndpoint, browserCookiePath: string): Response {
+  const outgoing = new Headers(noStore);
+  const contentType = result.headers.get('content-type');
+  if (contentType) outgoing.set('Content-Type', contentType);
+  if (target.document) {
+    const mediaType = contentType?.split(';', 1)[0]?.trim().toLowerCase();
+    outgoing.set('X-Content-Type-Options', 'nosniff');
+    outgoing.set('Cross-Origin-Resource-Policy', 'same-origin');
+    if (result.ok) {
+      if (!mediaType || !documentTypes.has(mediaType)) return problem(502, 'Unsupported document type.');
+      const disposition = result.headers.get('content-disposition');
+      outgoing.set('Content-Disposition', disposition?.startsWith('attachment;') ? disposition : 'attachment');
+    } else if (mediaType !== 'application/json') return problem(result.status, 'Document unavailable.');
+  }
+  const retryAfter = result.headers.get('retry-after');
+  if (retryAfter) outgoing.set('Retry-After', retryAfter);
+  for (const value of result.headers.getSetCookie()) {
+    if (!value.startsWith(`${authCookie}=`)) continue;
+    const cookie = browserCookiePath === crewApiBasePath ? value : value.replace(/(;\s*)Path=([^;]+)/i,
+      (attribute: string, separator: string, path: string) => path === crewApiBasePath ? `${separator}Path=${browserCookiePath}` : attribute);
+    outgoing.append('Set-Cookie', cookie);
+  }
+  return new Response(result.body, { status: result.status, headers: outgoing });
 }

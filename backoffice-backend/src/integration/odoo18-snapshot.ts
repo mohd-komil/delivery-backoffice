@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { rows, type Executor } from '../database/database';
 import { SourceSchema, type SourceSnapshot } from '../domain/model';
 import { SourceEvidenceReader, type SourceRead } from './source-evidence';
+import { OdooInstructionsReader } from './odoo-instructions';
 
 const PAGE_SIZE = 100;
 const MAX_PICKINGS = 5000;
@@ -45,7 +46,18 @@ const MoveRow = z.object({
 /** Odoo 18 mapping; the caller owns the repeatable-read, read-only transaction. */
 export class Odoo18Snapshot {
   private readonly evidenceReader: SourceEvidenceReader;
-  constructor(private readonly executor: Executor) { this.evidenceReader = new SourceEvidenceReader(executor, 'odoo18'); }
+  private readonly instructionsReader: OdooInstructionsReader;
+  constructor(private readonly executor: Executor) {
+    this.evidenceReader = new SourceEvidenceReader(executor, 'odoo18');
+    this.instructionsReader = new OdooInstructionsReader(executor);
+  }
+
+  assemblyInstructions(pickingId: number) { return this.instructionsReader.forPicking(pickingId); }
+  assemblyInstructionPickingIds(pickingIds: readonly number[]) { return this.instructionsReader.candidatePickings(pickingIds); }
+
+  async limitStatementTime(milliseconds: number): Promise<void> {
+    await this.executor.query("SELECT set_config('statement_timeout',$1,true)", [`${z.number().int().min(1).max(15000).parse(milliseconds)}ms`]);
+  }
 
   async readPicking(id: number): Promise<SourceRead> {
     const source = await this.picking(id);

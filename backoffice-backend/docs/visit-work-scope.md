@@ -6,7 +6,7 @@ An appointment now reserves explicit operations and quantities from the remainin
 
 ## Product-line service and identity
 
-Supported services are `delivery_only`, `delivery_installation`, `installation_only` and `collection_only`. The delivery default applies to each inheriting product line; an operator may override an individual line before it has planned or recorded work. Changing the default preserves explicit overrides and the effective service of lines with planned or recorded work.
+Supported services are `delivery_only`, `delivery_installation`, `installation_only` and `collection_only`. The delivery default applies to each inheriting product line. An operator may override an individual line on an unstarted standalone booking. Changing the default preserves explicit overrides and the effective service of lines with planned or recorded work.
 
 Each line is identified by `sourceLineId` and retains its sales order. A product ID or SKU is not a work-accounting key: two orders containing the same chair have independent quantities, reservations, reports and evidence.
 
@@ -40,6 +40,8 @@ Authenticated Backoffice admin/operator commands use the delivery version and th
 Each `workLines` entry contains `sourceLineId`, `deliveryMilli`, `installationMilli`, `collectionMilli` and optional `customerStockConfirmed`. Send 1–500 distinct source lines, with at least one positive operation on each selected line. All quantities are nonnegative integers bounded by the available work. Unselected lines are omitted. Unknown lines, unsupported operations and excessive quantities are rejected.
 
 The stored `workScope` includes a revision, the confirming operator and time, a material-source fingerprint, and snapshots of each selected source line and service. Rescoping a booked visit requires a reason and clears customer confirmation, because the agreed work has changed. History retains both plans and the previous confirmation. Assignment, responsibility, transport and confirmation remain separate existing commands.
+
+An individual service edit or a required-quantity reduction below a booking marks affected standalone visits for review in the same transaction. The active reservation and previous scope remain until the dispatcher saves reviewed work or cancels the visit. The change records the previous confirmation, revokes its invitation and blocks confirmation and start until the new scope is saved. A quantity reduction must cover performed work. If a visit has already started work on that line, all booked quantities for the line remain protected during execution. Published route membership uses the existing route guard.
 
 ## Existing visits and source changes
 

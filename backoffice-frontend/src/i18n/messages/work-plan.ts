@@ -1,4 +1,6 @@
 export const en = {
+  bookedServiceReview: 'After changing this service, review the work and duration of the affected visits. Ask the customer to confirm again.',
+  bookedLineWorkReview: 'The service or required quantities changed. Review the planned quantities and duration before confirming this visit again.',
   required: 'Required', reservedShort: 'Reserved',
   prior_work_review: 'Review previously completed work before planning this line.',
   damage_hold: "Damaged product: confirm readiness in Issues before repeat work.",
@@ -15,6 +17,8 @@ export const en = {
   selectedCount: '{count, plural, one {# product line selected} other {# product lines selected}}', auditScope: 'Visit work confirmed',
 };
 export const it = {
+  bookedServiceReview: 'Dopo aver modificato il servizio, verifica i lavori e la durata delle visite interessate. Chiedi una nuova conferma al cliente.',
+  bookedLineWorkReview: 'Il servizio o le quantità richieste sono cambiati. Verifica quantità e durata prima di confermare di nuovo la visita.',
   required: 'Richiesto', reservedShort: 'Prenotato',
   prior_work_review: 'Verifica il lavoro già completato prima di pianificare questa riga.',
   damage_hold: "Prodotto danneggiato: conferma la disponibilità in Problemi prima del prossimo intervento.",
@@ -31,6 +35,8 @@ export const it = {
   selectedCount: '{count, plural, one {# riga prodotto selezionata} other {# righe prodotto selezionate}}', auditScope: 'Lavori della visita confermati',
 } satisfies Record<keyof typeof en, string>;
 export const ru = {
+  bookedServiceReview: 'После изменения услуги проверьте работы и длительность затронутых визитов и согласуйте их с клиентом снова.',
+  bookedLineWorkReview: 'Услуга или общий объём изменились. Проверьте количество работ и длительность перед повторным подтверждением визита.',
   required: 'Требуется', reservedShort: 'Забронировано',
   prior_work_review: 'Проверьте ранее выполненные работы перед планированием этой строки.',
   damage_hold: "Товар повреждён: подтвердите готовность в Issues перед повторными работами.",
@@ -47,6 +53,8 @@ export const ru = {
   selectedCount: '{count, plural, one {Выбрана # товарная строка} few {Выбраны # товарные строки} many {Выбрано # товарных строк} other {Выбрано # товарной строки}}', auditScope: 'Работы визита подтверждены',
 } satisfies Record<keyof typeof en, string>;
 export const uz = {
+  bookedServiceReview: 'Xizmatni o‘zgartirgach, ta’sirlangan tashriflarning ishlari va davomiyligini tekshiring. Mijozdan qayta tasdiq oling.',
+  bookedLineWorkReview: 'Xizmat yoki kerakli miqdorlar o‘zgardi. Tashrifni qayta tasdiqlashdan oldin miqdorlar va davomiylikni tekshiring.',
   required: 'Kerakli', reservedShort: 'Band qilingan',
   prior_work_review: 'Bu qatorni rejalashtirishdan oldin ilgari bajarilgan ishlarni tekshiring.',
   damage_hold: "Mahsulot shikastlangan: qayta ish uchun Muammolar bo‘limida tayyorlikni tasdiqlang.",

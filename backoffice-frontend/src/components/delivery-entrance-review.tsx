@@ -10,6 +10,7 @@ import { coordinateFromText, mapCoordinatesSchema } from '@/lib/map-coordinates'
 import { formatDateTime } from '@/lib/time';
 import { EntranceLocationMap } from './entrance-location-map';
 import { GeocodingAttribution } from './delivery-geocoding';
+import { DemoPointLabel } from './demo-point-label';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle, useDialogState } from './ui/dialog';
 import { Input } from './ui/input';
@@ -139,7 +140,7 @@ function EntranceReviewEditor({ load, suggest, find, save, onClose }: ReviewActi
     setSaveState({ pending: true });
     try {
       await save({ addressKey: data.addressKey, deliveryVersion: data.deliveryVersion, version: saved?.version ?? null, point, confirmed: true });
-      toast.success(t('savedToast'));
+      toast.success(t(saved?.demoLabel ? 'demoSavedToast' : 'savedToast'));
       onClose();
     } catch (cause: unknown) {
       setSaveState({ pending: false, failure: { cause } });
@@ -159,8 +160,8 @@ function EntranceReviewEditor({ load, suggest, find, save, onClose }: ReviewActi
     onInteractOutside={(event) => { if (savingRef.current) event.preventDefault(); }}
   >
     <div className="mb-4 space-y-1">
-      <DialogTitle asChild><h2 ref={title} tabIndex={-1} className="text-lg font-semibold">{t('title')}</h2></DialogTitle>
-      <DialogPrimitive.Description className="text-sm text-muted-foreground">{t('description')}</DialogPrimitive.Description>
+      <DialogTitle asChild><h2 ref={title} tabIndex={-1} className="text-lg font-semibold">{t(saved?.demoLabel ? 'demoTitle' : 'title')}</h2></DialogTitle>
+      <DialogPrimitive.Description className="text-sm text-muted-foreground">{t(saved?.demoLabel ? 'demoHelp' : 'description')}</DialogPrimitive.Description>
     </div>
     {loading ? <Pending>{t('loading')}</Pending> : null}
     {!loading && loaded?.failed ? <Notice tone="error"><div className="flex flex-wrap items-center justify-between gap-2"><span>{t('loadFailed')}</span><Button type="button" variant="outline" size="sm" onClick={refresh}>{t('retry')}</Button></div></Notice> : null}
@@ -168,8 +169,8 @@ function EntranceReviewEditor({ load, suggest, find, save, onClose }: ReviewActi
       <section aria-label={t('sourceAddress')} className="rounded-md border border-border bg-muted/40 p-3">
         <p className="text-xs font-medium text-muted-foreground">{t('sourceAddress')}</p>
         <p className="mt-1 text-sm font-medium">{[data.address.street, data.address.city, data.address.country].filter(Boolean).join(', ') || t('suggestionMissingAddress')}</p>
-        <p className={`mt-1 text-xs ${saved ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>{t(saved ? 'saved' : data.stale ? 'stale' : 'noSaved')}</p>
-        {saved ? <p className="mt-1 text-xs text-muted-foreground">{t('savedAt', { date: formatDateTime(saved.confirmedAt, locale), name: saved.confirmedBy.name })}</p> : null}
+        {saved?.demoLabel ? <DemoPointLabel label={saved.demoLabel} /> : <p className={`mt-1 text-xs ${saved ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>{t(saved ? 'saved' : data.stale ? 'stale' : 'noSaved')}</p>}
+        {saved ? <p className="mt-1 text-xs text-muted-foreground">{t(saved.demoLabel ? 'demoSavedAt' : 'savedAt', { date: formatDateTime(saved.confirmedAt, locale), name: saved.confirmedBy.name })}</p> : null}
       </section>
       {draft && !activeDraft ? <Notice>{t('addressChanged')}</Notice> : null}
       <div className="space-y-2">
@@ -183,7 +184,7 @@ function EntranceReviewEditor({ load, suggest, find, save, onClose }: ReviewActi
           >{t('suggest')}</Button> : null}
         </div>
         <EntranceLocationMap
-          entrance={point} reference={reference} referenceLabel={referenceLabel}
+          entrance={point} reference={reference} referenceLabel={referenceLabel} demoLabel={saved?.demoLabel}
           disabled={saveState.pending || loading}
           onPlace={(next) => updateDraft({ latitude: next.latitude.toFixed(7), longitude: next.longitude.toFixed(7) })}
         />
@@ -201,14 +202,14 @@ function EntranceReviewEditor({ load, suggest, find, save, onClose }: ReviewActi
             onChange={(event) => updateDraft({ longitude: event.target.value })}
           /></Field>
         </div>
-        <p id={helpId} className="text-xs text-muted-foreground">{t('coordinatesHelp')}</p>
+        <p id={helpId} className="text-xs text-muted-foreground">{t(saved?.demoLabel ? 'demoCoordinatesHelp' : 'coordinatesHelp')}</p>
         {invalid ? <p id={errorId} role="status" className="text-xs text-destructive">{t('invalidCoordinates')}</p> : null}
         <label className="flex items-start gap-2 rounded-md border border-border bg-muted/40 p-3 text-sm">
           <Input type="checkbox" className="mt-0.5" disabled={!completeAddress || !point || !changed || conflict}
             checked={activeDraft?.confirmed ?? false}
             onChange={(event) => updateDraft({ confirmed: event.target.checked })}
           />
-          <span>{t('confirmation')}</span>
+          <span>{t(saved?.demoLabel ? 'demoConfirmation' : 'confirmation')}</span>
         </label>
       </fieldset>
       {saveState.failure ? <Notice tone="error"><div className="flex flex-wrap items-center justify-between gap-2">
@@ -218,7 +219,7 @@ function EntranceReviewEditor({ load, suggest, find, save, onClose }: ReviewActi
     </div> : null}
     <div className="mt-5 flex flex-wrap justify-end gap-2">
       <Button type="button" variant="outline" disabled={saveState.pending} onClick={onClose}>{t('cancel')}</Button>
-      <Button type="button" disabled={!canSave || saveState.pending} onClick={() => { void confirm(); }}>{t(saveState.pending ? 'saving' : 'save')}</Button>
+      <Button type="button" disabled={!canSave || saveState.pending} onClick={() => { void confirm(); }}>{t(saveState.pending ? 'saving' : saved?.demoLabel ? 'demoSave' : 'save')}</Button>
     </div>
   </DialogContent>;
 }

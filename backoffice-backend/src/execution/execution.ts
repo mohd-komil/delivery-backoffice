@@ -168,7 +168,7 @@ export class Execution {
       await this.store.audit(manager, authorized.actor, 'evidence.demo_upload_started', { id, appointmentId: authorized.appointmentId }, delivery.id);
     });
     try {
-      await this.files.writeStoredFile(id, file);
+      await this.files.writeValidatedDocument(id, file);
       await this.store.db.source.transaction(async (manager) => {
         await manager.query('SELECT pg_advisory_xact_lock(7041001)');
         const delivery = await this.store.get(authorized.deliveryId, manager, true);

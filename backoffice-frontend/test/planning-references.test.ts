@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { act, createElement, useState } from 'react';
 import { z } from 'zod';
-import { en } from '../src/i18n/messages/planning';
+import { en, it, ru, uz } from '../src/i18n/messages/planning';
+import { ApiError, errorMessage } from '../src/lib/api';
 import { participantSchema, detailSchema, type DeliveryDetail } from '../src/lib/contracts';
 import { planningCalendarDetailSchema, planningCalendarEntrySchema, planningCalendarFieldsSchema } from '../src/lib/planning-calendar';
 import { planningLocationDetailSchema, planningLocationFieldsSchema, planningLocationSchema, type PlanningLocation } from '../src/lib/planning-locations';
@@ -11,6 +12,8 @@ import { applyTimeStandardSchema, timeStandardDetailSchema, timeStandardFieldsSc
 import { routePlanningSchema, type RoutePlanning } from '../src/lib/route-drafts';
 import { lineWorkTimeSchema, workTimeStandardSnapshotSchema } from '../src/lib/work-times';
 import { ApiFixture, button, click, detailFixture, domHarness, editInput, hasToast, user, waitFor } from './refresh-fixtures';
+
+const deleteCommandSchema = z.object({ version: z.number().int().positive(), requestId: z.uuid(), reason: z.string().min(1) }).strict();
 
 function input(scope: ParentNode, name: string): HTMLInputElement {
   const item = scope.querySelector(`input[name="${name}"]`); assert.ok(item instanceof HTMLInputElement); return item;
@@ -55,6 +58,10 @@ function standard(overrides: Partial<TimeStandard> = {}) {
     rates: { deliveryMinutesPerUnit: 25, installationMinutesPerUnit: null, collectionMinutesPerUnit: null }, basis: 'elapsed_team_minutes',
     assumptions: 'Two-person team, ground floor', exclusions: 'Assembly excluded', examples: 'DEMO reviewed table visit', sourceReference: 'Francesca example A',
     status: 'confirmed', enabled: true, updatedAt: '2026-11-13T09:00:00Z', updatedBy: { id: user.id, name: user.name }, ...overrides });
+}
+function standardDetail(item: TimeStandard, canDelete = true) {
+  return timeStandardDetailSchema.parse({ item, canDelete, deleteBlockers: canDelete ? [] : ['referenced'], history: [{ version: item.version,
+    at: item.updatedAt, actor: item.updatedBy, reason: 'Reviewed company time standard', before: null, after: item }] });
 }
 function identicalProducts(): DeliveryDetail {
   const detail = detailFixture(); const item = detail.delivery.source.items[0]; const line = detail.lineServices?.[0]; assert.ok(item && line);
@@ -305,5 +312,157 @@ void test('location creation validates coordinates and sends independent address
     const saved = location({ ...fields, id: requestId }); api.defer('/planning/locations').reply({ locations: [saved] });
     await act(async () => { pending.reply(locationDetail(saved)); });
     await waitFor(() => page.dom.window.document.querySelector('[role="dialog"]') === null, 'location created');
+  } finally { await page.close(); }
+});
+
+void test('reference View reads details and history without exposing editable inputs or sending a mutation', async () => {
+  const api = new ApiFixture(); const item = location(); const endpoint = `/planning/locations/${item.id}`;
+  api.defer('/planning/locations').reply({ locations: [item] }); api.defer(endpoint).reply(locationDetail(item));
+  const page = await domHarness(api);
+  try {
+    const { PlanningLocations } = await import('../src/components/planning-locations');
+    await page.render(createElement(PlanningLocations, { active: true }));
+    await waitFor(() => page.container.textContent?.includes(item.name) === true, 'location actions');
+    await click(button(page.container, en.view)); const box = dialog(page.dom.window.document);
+    await waitFor(() => box.textContent?.includes(en.history) === true, 'read-only history');
+    assert.equal(box.querySelector('form, input, textarea, select'), null);
+    assert.ok(box.textContent?.includes(item.address.street)); assert.ok(box.textContent?.includes('Verified the unloading point'));
+    assert.equal(api.calls.some(({ method }) => method !== 'GET'), false);
+    await click(button(box, en.edit)); assert.ok(box.querySelector('input[name="name"]'));
+    assert.equal(api.calls.some(({ method }) => method !== 'GET'), false, 'Entering Edit also does not submit');
+  } finally { await page.close(); }
+});
+
+void test('unused standard deletion confirms its reason, preserves the draft on Refresh and retries the same command after an uncertain response', async () => {
+  const api = new ApiFixture(); const item = standard(); const endpoint = `/planning/time-standards/${item.id}`;
+  api.defer('/planning/time-standards').reply([item]); api.defer(endpoint).reply(standardDetail(item));
+  const page = await domHarness(api);
+  try {
+    const { PlanningTimeStandards } = await import('../src/components/planning-time-standards');
+    await page.render(createElement(PlanningTimeStandards, { active: true }));
+    await waitFor(() => page.container.textContent?.includes(item.name) === true, 'standard actions');
+    await click(button(page.container, en.delete)); const box = dialog(page.dom.window.document);
+    await waitFor(() => box.textContent?.includes(en.confirmDelete) === true, 'fresh deletion capability');
+    const reason = textarea(box, 'reason'); await write(reason, 'Unused duplicate agreed with Francesca');
+    const refreshed = api.defer(endpoint); await click(button(box, en.refresh));
+    await act(async () => { refreshed.reply(standardDetail(item)); });
+    await waitFor(() => !button(box, en.confirmDelete).disabled, 'delete detail refresh');
+    assert.equal(textarea(box, 'reason'), reason); assert.equal(reason.value, 'Unused duplicate agreed with Francesca');
+    const pending = api.defer(endpoint, 'DELETE'); await submit(box); await submit(box);
+    assert.equal(api.calls.filter(({ method }) => method === 'DELETE').length, 1);
+    const first = deleteCommandSchema.parse(api.calls.find(({ method }) => method === 'DELETE')?.body);
+    assert.equal(first.version, item.version); assert.equal(first.reason, reason.value);
+    await act(async () => { pending.reply({ message: 'Response unavailable' }, 503); });
+    await waitFor(() => !button(box, en.confirmDelete).disabled, 'uncertain response retry');
+    const retry = api.defer(endpoint, 'DELETE'); await submit(box);
+    assert.deepEqual(api.calls.filter(({ method }) => method === 'DELETE')[1]?.body, first);
+    api.defer('/planning/time-standards').reply([]);
+    await act(async () => { retry.reply({ id: item.id, version: 2, deleted: true }); });
+    await waitFor(() => page.dom.window.document.querySelector('[role="dialog"]') === null, 'deleted reference dialog closed');
+    await waitFor(() => page.container.textContent?.includes(en.noResults) === true, 'deleted reference removed from list');
+    assert.ok(hasToast(page.dom.window.document, en.deletedSuccess));
+  } finally { await page.close(); }
+});
+
+void test('a changed standard must be reviewed before deletion can use the newer version', async () => {
+  const api = new ApiFixture(); const item = standard(); const endpoint = `/planning/time-standards/${item.id}`;
+  api.defer('/planning/time-standards').reply([item]); api.defer(endpoint).reply(standardDetail(item));
+  const page = await domHarness(api);
+  try {
+    const { PlanningTimeStandards } = await import('../src/components/planning-time-standards');
+    await page.render(createElement(PlanningTimeStandards, { active: true }));
+    await waitFor(() => page.container.textContent?.includes(item.name) === true, 'standard list');
+    await click(button(page.container, en.delete)); const box = dialog(page.dom.window.document);
+    await waitFor(() => box.querySelector('textarea') !== null, 'delete reason');
+    await write(textarea(box, 'reason'), 'Original deletion reason');
+    const newest = standard({ ...item, version: 2, name: 'Updated standard after review' });
+    api.defer(endpoint).reply(standardDetail(newest)); await click(button(box, en.refresh));
+    await waitFor(() => box.textContent?.includes('The record has newer data') === true, 'newer delete version warning');
+    await submit(box); assert.equal(api.calls.some(({ method }) => method === 'DELETE'), false);
+    assert.equal(textarea(box, 'reason').value, 'Original deletion reason');
+    await click(button(box, 'Use latest data')); assert.equal(textarea(box, 'reason').value, '');
+    await write(textarea(box, 'reason'), 'Reviewed the updated standard before removing it');
+    api.defer(endpoint, 'DELETE').reply({ id: item.id, version: 3, deleted: true }); api.defer('/planning/time-standards').reply([]);
+    await submit(box);
+    assert.equal(deleteCommandSchema.parse(api.calls.find(({ method }) => method === 'DELETE')?.body).version, 2);
+  } finally { await page.close(); }
+});
+
+void test('referenced locations offer Disable instead of deletion and preserve the complete record on the versioned update', async () => {
+  const api = new ApiFixture(); const item = location(); const endpoint = `/planning/locations/${item.id}`;
+  api.defer('/planning/locations').reply({ locations: [item] });
+  api.defer(endpoint).reply({ ...locationDetail(item), canDelete: false, deleteBlockers: ['referenced'] });
+  const page = await domHarness(api);
+  try {
+    const { PlanningLocations } = await import('../src/components/planning-locations');
+    await page.render(createElement(PlanningLocations, { active: true }));
+    await waitFor(() => page.container.textContent?.includes(item.name) === true, 'location list');
+    await click(button(page.container, en.delete)); const box = dialog(page.dom.window.document);
+    await waitFor(() => box.textContent?.includes(en.deleteReferenced) === true, 'reference protection');
+    assert.equal(box.querySelector('form'), null); assert.equal(api.calls.some(({ method }) => method === 'DELETE'), false);
+    await click(button(box, en.disable)); await write(textarea(box, 'reason'), 'Keep the previous routes but stop new use');
+    const updated = location({ ...item, enabled: false, version: 2 });
+    api.defer(endpoint, 'PATCH').reply(locationDetail(updated)); api.defer('/planning/locations').reply({ locations: [updated] });
+    await submit(box);
+    const body = planningLocationFieldsSchema.extend({ requestId: z.uuid(), version: z.number(), reason: z.string() })
+      .parse(api.calls.find(({ method }) => method === 'PATCH')?.body);
+    assert.equal(body.enabled, false); assert.equal(body.version, 1); assert.deepEqual(body.address, item.address);
+    assert.deepEqual(body.point, item.point); assert.equal(body.verification, item.verification);
+    assert.equal(api.calls.some(({ method }) => method === 'DELETE'), false);
+  } finally { await page.close(); }
+});
+
+void test('calendar archive and restore actions require reasons and preserve participant and exact instants', async () => {
+  const api = new ApiFixture(); const participant = person(); api.participants = [participant];
+  const item = planningCalendarEntrySchema.parse({ id: randomUUID(), version: 1, personId: participant.id, personName: participant.name, kind: 'shift',
+    startsAt: '2026-11-23T08:00:00Z', endsAt: '2026-11-23T16:00:00Z', timeZone: 'Europe/Rome', sourceReference: 'Approved roster', note: 'Loading included',
+    archived: false, updatedAt: '2026-11-23T07:00:00Z', updatedBy: { id: user.id, name: user.name } });
+  const endpoint = `/planning/calendar/${item.id}`;
+  api.defer('/planning/calendar').reply({ entries: [item] }); api.defer(endpoint).reply({ entry: item, history: [], canDelete: false, deleteBlockers: ['referenced'] });
+  const page = await domHarness(api);
+  try {
+    const { PlanningCalendar } = await import('../src/components/planning-calendar');
+    await page.render(createElement(PlanningCalendar, { active: true }));
+    await waitFor(() => page.container.querySelector('tbody')?.textContent?.includes(participant.name) === true, 'calendar actions');
+    await click(button(page.container, en.archive)); let box = dialog(page.dom.window.document);
+    await waitFor(() => !button(box, en.archive).disabled, 'fresh archive version'); await write(textarea(box, 'reason'), 'Shift entered for the wrong day');
+    const archived = { ...item, archived: true, version: 2 };
+    api.defer(endpoint, 'PATCH').reply({ entry: archived, history: [] }); api.defer('/planning/calendar').reply({ entries: [] }); await submit(box);
+    const archive = planningCalendarFieldsSchema.safeExtend({ archived: z.boolean(), version: z.number(), requestId: z.uuid(), reason: z.string() })
+      .parse(api.calls.find(({ method }) => method === 'PATCH')?.body);
+    assert.equal(archive.archived, true); assert.equal(archive.personId, item.personId); assert.equal(archive.startsAt, item.startsAt); assert.equal(archive.endsAt, item.endsAt);
+    await waitFor(() => page.dom.window.document.querySelector('[role="dialog"]') === null, 'archived');
+    const status = Array.from(page.container.querySelectorAll('select')).find((element) => Array.from(element.options).some(({ value }) => value === 'archived')); assert.ok(status);
+    api.defer('/planning/calendar').reply({ entries: [archived] }); await choose(status, 'archived');
+    await waitFor(() => page.container.querySelector('tbody')?.textContent?.includes(participant.name) === true, 'archived calendar filter');
+    api.defer(endpoint).reply({ entry: archived, history: [] }); await click(button(page.container, en.restore)); box = dialog(page.dom.window.document);
+    await waitFor(() => !button(box, en.restore).disabled, 'restore detail'); await write(textarea(box, 'reason'), 'Reviewed and restored the shift');
+    api.defer(endpoint, 'PATCH').reply({ entry: { ...archived, version: 3, archived: false }, history: [] }); api.defer('/planning/calendar').reply({ entries: [] }); await submit(box);
+    const restore = planningCalendarFieldsSchema.safeExtend({ archived: z.boolean(), version: z.number(), requestId: z.uuid(), reason: z.string() })
+      .parse(api.calls.filter(({ method }) => method === 'PATCH')[1]?.body);
+    assert.equal(restore.archived, false); assert.equal(restore.version, 2); assert.notEqual(restore.requestId, archive.requestId);
+  } finally { await page.close(); }
+});
+
+void test('a reference deleted after listing opens read-only with its history and deletion errors are localized', async () => {
+  const api = new ApiFixture(); const item = location(); const endpoint = `/planning/locations/${item.id}`;
+  const deleted = location({ ...item, version: 2, enabled: false, deletedAt: '2026-11-23T10:00:00Z' });
+  api.defer('/planning/locations').reply({ locations: [item] });
+  api.defer(endpoint).reply({ location: deleted, canDelete: false, deleteBlockers: ['deleted'], history: [{
+    version: 2, action: 'deleted', at: deleted.deletedAt, actor: item.updatedBy, snapshot: deleted, reason: 'Unused duplicate removed',
+  }] });
+  const page = await domHarness(api);
+  try {
+    const { PlanningLocations } = await import('../src/components/planning-locations');
+    await page.render(createElement(PlanningLocations, { active: true }));
+    await waitFor(() => page.container.textContent?.includes(item.name) === true, 'old location list');
+    await click(button(page.container, en.edit)); const box = dialog(page.dom.window.document);
+    await waitFor(() => box.textContent?.includes(en.alreadyDeleted) === true, 'deleted detail');
+    assert.equal(box.querySelector('form'), null); assert.ok(box.textContent?.includes('Unused duplicate removed'));
+    assert.equal(api.calls.some(({ method }) => method !== 'GET'), false);
+    for (const [locale, messages] of [['en', en], ['it', it], ['ru', ru], ['uz', uz]] as const) {
+      assert.equal(errorMessage(new ApiError(409, 'In use', 'PLANNING_REFERENCE_IN_USE'), locale), messages.deleteReferenced);
+      assert.equal(errorMessage(new ApiError(409, 'Deleted', 'PLANNING_REFERENCE_DELETED'), locale), messages.alreadyDeleted);
+    }
   } finally { await page.close(); }
 });

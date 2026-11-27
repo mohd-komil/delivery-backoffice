@@ -9,6 +9,8 @@ import { ActionForm, Field, Notice, optionalText } from './ui';
 import { Input } from './ui/input';
 import { SkillChoices } from './skill-choices';
 
+const PARTICIPANT_PASSWORD_LENGTH = { min: 5, max: 256 };
+
 export function ParticipantForm({ participant, skills = [], onSaved }: { participant?: Participant; skills?: Skill[]; onSaved: (saved: Participant) => void }) {
   const t = useTranslations('directory');
   const legacy = participant !== undefined && participant.firstName === null && participant.lastName === null;
@@ -21,7 +23,9 @@ export function ParticipantForm({ participant, skills = [], onSaved }: { partici
     const login = optionalText(data, 'login');
     const passwordValue = data.get('password');
     const password = typeof passwordValue === 'string' ? passwordValue : '';
-    if (password && (password.length < 15 || password.length > 256)) throw new Error(t('passwordLength'));
+    if (password && (password.length < PARTICIPANT_PASSWORD_LENGTH.min || password.length > PARTICIPANT_PASSWORD_LENGTH.max)) {
+      throw new Error(t('passwordLength', PARTICIPANT_PASSWORD_LENGTH));
+    }
     if (login && (!participant?.hasPassword || participant.login === null) && !password) throw new Error(t('passwordNewLogin'));
     const body = {
       firstName, lastName, preferredName: optionalText(data, 'preferredName'), phoneNumber: optionalText(data, 'phoneNumber'),
@@ -41,7 +45,9 @@ export function ParticipantForm({ participant, skills = [], onSaved }: { partici
     {problems.length > 0 ? <Notice tone="error">{problems.join(' ')}</Notice> : null}
     <section className="mt-6 border-t border-border pt-4"><h3>{t('futureFrontofficeCredentials')}</h3><p className="small muted mt-2">{t('credentialStorage')}</p>
       <Field label={t('login')}><Input name="login" maxLength={200} autoComplete="off" defaultValue={participant?.login ?? ''} /></Field>
-      <Field label={participant?.hasPassword ? t('optionalNewPassword') : t('password')} hint={t('passwordHint')}><Input name="password" type="password" minLength={15} maxLength={256} autoComplete="new-password" /></Field>
+      <Field label={participant?.hasPassword ? t('optionalNewPassword') : t('password')} hint={t('passwordHint', PARTICIPANT_PASSWORD_LENGTH)}>
+        <Input name="password" type="password" minLength={PARTICIPANT_PASSWORD_LENGTH.min} maxLength={PARTICIPANT_PASSWORD_LENGTH.max} autoComplete="new-password" />
+      </Field>
       {participant?.hasPassword ? <p className="small muted">{t('passwordHidden')}</p> : null}
     </section>
   </ActionForm>;

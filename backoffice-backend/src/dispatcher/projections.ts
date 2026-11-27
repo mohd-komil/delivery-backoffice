@@ -5,6 +5,8 @@ import { appointmentScopeReviewReason, effectiveResults, hasRemainingLineWork, p
 import { sourcePlanningBlocked } from '../domain/source-import';
 import { destinationAddressKey } from '../domain/destination-address';
 import { cargoReceiptBalance, type RouteLineStatus } from '../routing/line-status';
+import type { GeocodingResponse } from '../routing/geocoding';
+import { MissingMapPointReasonSchema, missingMapPointReason } from '../routing/missing-map-point';
 import { DispatcherFactsSchema, type DispatcherFacts } from './contracts';
 
 export const EvidenceFileSchema = z.object({ id: IdSchema, deliveryId: IdSchema, appointmentId: IdSchema.nullable(), itemId: z.number().int().nullable(),
@@ -25,7 +27,19 @@ function makeCase(identity: readonly (string | number)[], input: Omit<Dispatcher
   return DispatcherFactsSchema.parse({ ...input, key, fingerprint: digest({ key, input, dependencies }) });
 }
 
-export function deliveryDispatcherCases(delivery: Delivery, hasPoint: boolean, files: ReadonlyMap<string, EvidenceFile>): DeliveryCaseProjection[] {
+const addressFollowUp: Record<z.infer<typeof MissingMapPointReasonSchema>, { title: string; description: string }> = {
+  placeholder_address: { title: 'Correct the placeholder address', description: 'Ask for a real delivery address in the source workflow. Placeholder addresses must not be geocoded.' },
+  incomplete_address: { title: 'Complete the delivery address', description: 'Confirm the missing street, city or country in the source workflow before locating this destination.' },
+  not_requested: { title: 'Locate the delivery address', description: 'Locate the current address, then confirm the destination and unloading entrance in the delivery.' },
+  pending: { title: 'Wait for the address lookup', description: 'An address lookup is already running. Refresh its status before requesting another lookup.' },
+  review_required: { title: 'Review the suggested map point', description: 'Review the suggested point or confirm the unloading entrance in the delivery before planning on the map.' },
+  not_found: { title: 'Verify an address that was not found', description: 'Check the address spelling and postal code in the source workflow, then retry lookup or confirm the unloading entrance.' },
+  failed: { title: 'Retry the address lookup', description: 'Review the lookup failure and retry when allowed, or confirm the unloading entrance in the delivery.' },
+  not_configured: { title: 'Configure address lookup', description: 'Ask an administrator to configure address lookup, or confirm a known unloading entrance in the delivery.' },
+  source_review: { title: 'Review the source address', description: 'Resolve the pending source review before locating or confirming the current delivery address.' },
+};
+
+export function deliveryDispatcherCases(delivery: Delivery, hasPoint: boolean, files: ReadonlyMap<string, EvidenceFile>, addressState?: GeocodingResponse): DeliveryCaseProjection[] {
   const cases: DeliveryCaseProjection[] = [];
   const base = { pickingName: delivery.source.pickingName, customerName: delivery.source.customer.name,
     orderName: null, productName: null, quantityMilli: null, uom: null, sourceOwner: null, sourceAction: null };
@@ -50,10 +64,10 @@ export function deliveryDispatcherCases(delivery: Delivery, hasPoint: boolean, f
   }
   if (delivery.completedAt === null && hasRemainingLineWork(delivery) && !hasPoint) {
     const { address, city, country } = delivery.source.customer;
-    cases.push(makeCase(['address_review', delivery.id], { ...base, origin, target, kind: 'address_review', title: 'Locate the delivery address',
-      description: 'Confirm the destination and unloading entrance before planning the remaining work on a map.', reasons: ['address_point_missing'],
+    const reason = missingMapPointReason(addressState);
+    cases.push(makeCase(['address_review', delivery.id], { ...base, origin, target, kind: 'address_review', ...addressFollowUp[reason], reasons: [`address_${reason}`],
       facts: [{ label: 'address', value: address ?? '' }, { label: 'city', value: city ?? '' }, { label: 'country', value: country ?? '' }],
-    }, { customerId: delivery.source.customer.id, addressKey: destinationAddressKey(delivery.source.customer) }));
+    }, { customerId: delivery.source.customer.id, addressKey: destinationAddressKey(delivery.source.customer), recordVersion: addressState?.recordVersion ?? null }));
   }
   const activeHolds = (delivery.workHolds ?? []).filter(({ release }) => !release);
   for (const issue of delivery.issues) {

@@ -10,21 +10,28 @@ import { prepareStagedUpload, readUploadPayload } from '../evidence/staged-uploa
 import { Importer } from '../integration/importer';
 import { DeliveryMap } from '../routing/delivery-map';
 import { SourceReview } from '../integration/source-review';
+import { ResourceCalendar } from './resource-calendar';
 
 @Controller()
 export class OperationsController {
-  constructor(@Inject(Operations) private readonly operations:Operations,@Inject(DeliveryStore) private readonly store:DeliveryStore,@Inject(Files) private readonly files:Files,@Inject(Importer) private readonly importer:Importer,@Inject(DeliveryMap) private readonly deliveryMap:DeliveryMap,@Inject(SourceReview) private readonly sourceReview:SourceReview) {}
+  constructor(@Inject(Operations) private readonly operations:Operations,@Inject(DeliveryStore) private readonly store:DeliveryStore,@Inject(Files) private readonly files:Files,@Inject(Importer) private readonly importer:Importer,@Inject(DeliveryMap) private readonly deliveryMap:DeliveryMap,@Inject(SourceReview) private readonly sourceReview:SourceReview,@Inject(ResourceCalendar) private readonly resourceCalendar:ResourceCalendar) {}
   @Get('deliveries') list(@Query() query:unknown) { return this.operations.list(query); }
   @Get('deliveries/map') map(@Query() query:unknown) { return this.deliveryMap.get(query); }
   @Get('deliveries/:id') detail(@Param('id') id:string) { return this.store.detail(IdSchema.parse(id)); }
   @Get('deliveries/:id/source-review') sourceReviewDetail(@Param('id') id:string) { return this.sourceReview.get(IdSchema.parse(id)); }
   @Post('deliveries/:id/source-review') sourceReviewDecision(@Param('id') id:string,@Body() body:unknown,@Req() request:unknown) { return this.sourceReview.decide(IdSchema.parse(id),body,actor(request)); }
   @Patch('deliveries/:id/instructions') instructions(@Param('id') id:string,@Body() body:unknown,@Req() request:unknown) { return this.operations.instructions(IdSchema.parse(id),body,actor(request)); }
+  @Patch('deliveries/:id/documentation-readiness') documentationReadiness(@Param('id') id: string, @Body() body: unknown, @Req() request: unknown) {
+    return this.operations.documentationReadiness(IdSchema.parse(id), body, actor(request));
+  }
   @Patch('deliveries/:id/services') services(@Param('id') id: string, @Body() body: unknown, @Req() request: unknown) {
     return this.operations.services(IdSchema.parse(id), body, actor(request));
   }
   @Patch('deliveries/:id/work-times') workTimes(@Param('id') id: string, @Body() body: unknown, @Req() request: unknown) {
     return this.operations.workTimes(IdSchema.parse(id), body, actor(request));
+  }
+  @Patch('deliveries/:id/work-time-adjustments') workTimeAdjustments(@Param('id') id: string, @Body() body: unknown, @Req() request: unknown) {
+    return this.operations.workTimeAdjustments(IdSchema.parse(id), body, actor(request));
   }
   @Patch('deliveries/:id/work-quantities') workQuantities(@Param('id') id: string, @Body() body: unknown, @Req() request: unknown) {
     return this.operations.workQuantities(IdSchema.parse(id), body, actor(request));
@@ -98,6 +105,7 @@ export class OperationsController {
   @Post('templates') saveTemplate(@Body() body:unknown,@Req() request:unknown) { return this.operations.saveTemplate(null,body,actor(request)); }
   @Patch('templates/:id') updateTemplate(@Param('id') id:string,@Body() body:unknown,@Req() request:unknown) { return this.operations.saveTemplate(IdSchema.parse(id),body,actor(request)); }
   @Get('calendar/filter-options') calendarFilterOptions(@Query() query:unknown) { return this.operations.calendarFilterOptions(query); }
+  @Get('calendar/resources') resources(@Query() query:unknown) { return this.resourceCalendar.get(query); }
   @Get('calendar') calendar(@Query() query:unknown) { return this.operations.calendar(query); }
   @Get('imports') imports() { return this.importer.list(); }
   @Post('imports') runImport(@Req() request:unknown) { return this.importer.run(actor(request)); }
@@ -112,6 +120,9 @@ export class OperationsController {
     const principal = actor(request);
     const input = await readUploadPayload({ action: 'delivery-file', resourceId, actorId: principal.id }, body, () => this.store.get(resourceId));
     return this.files.upload(resourceId, input, principal);
+  }
+  @Post('deliveries/:id/files/:fileId/remove') removeDocument(@Param('id') id: string, @Param('fileId') fileId: string, @Body() body: unknown, @Req() request: unknown) {
+    return this.files.remove(IdSchema.parse(id),IdSchema.parse(fileId),body,actor(request));
   }
   @Get('deliveries/:id/files/:fileId') async download(@Param('id') id:string,@Param('fileId') fileId:string,@Res() response:Response<unknown>) {
     await sendPrivateDownload(response, await this.files.streamDownload(IdSchema.parse(id), IdSchema.parse(fileId)));

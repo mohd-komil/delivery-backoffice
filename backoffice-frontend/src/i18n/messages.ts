@@ -1,11 +1,17 @@
 import type { Locale } from './config';
 import * as calendar from './messages/calendar';
+import * as calendarWorkspace from './messages/calendar-workspace';
+import * as calendarResources from './messages/calendar-resources';
+import * as emailDelivery from './messages/email-delivery';
 import * as common from './messages/common';
+import * as customerConfirmation from './messages/customer-confirmation';
 import * as dataTable from './messages/data-table';
 import * as delivery from './messages/delivery';
 import * as deliveryFilters from './messages/delivery-filters';
 import * as deliveryList from './messages/delivery-list';
 import * as directory from './messages/directory';
+import * as documentUpload from './messages/document-upload';
+import * as documentFiles from './messages/document-files';
 import * as entranceReview from './messages/entrance-review';
 import * as geocoding from './messages/geocoding';
 import * as inboxNearby from './messages/inbox-nearby';
@@ -17,6 +23,7 @@ import * as workspace from './messages/workspace';
 import * as workPlan from './messages/work-plan';
 import * as workQuantities from './messages/work-quantities';
 import * as workTimes from './messages/work-times';
+import * as workTimeAdjustments from './messages/work-time-adjustments';
 import * as priorWork from './messages/prior-work';
 import * as sourceReview from './messages/source-review';
 import * as dispatcher from './messages/dispatcher';
@@ -26,16 +33,24 @@ import * as routeChecks from './messages/route-checks';
 import * as routePublication from './messages/route-publication';
 import * as routeOperations from './messages/route-operations';
 import * as signatureRefusal from './messages/signature-refusal';
+import * as visitWorkspace from './messages/visit-workspace';
 
 export function messagesForLocale(locale: Locale) {
   return {
     calendar: calendar[locale],
+    calendarWorkspace: calendarWorkspace[locale],
+    visitWorkspace: visitWorkspace[locale],
+    calendarResources: calendarResources[locale],
+    emailDelivery: emailDelivery[locale],
     common: common[locale],
+    customerConfirmation: customerConfirmation[locale],
     dataTable: dataTable[locale],
     delivery: delivery[locale],
     deliveryFilters: deliveryFilters[locale],
     deliveryList: deliveryList[locale],
     directory: directory[locale],
+    documentUpload: documentUpload[locale],
+    documentFiles: documentFiles[locale],
     entranceReview: entranceReview[locale],
     geocoding: geocoding[locale],
     inboxNearby: inboxNearby[locale],
@@ -47,6 +62,7 @@ export function messagesForLocale(locale: Locale) {
     workPlan: workPlan[locale],
     workQuantities: workQuantities[locale],
     workTimes: workTimes[locale],
+    workTimeAdjustments: workTimeAdjustments[locale],
     priorWork: priorWork[locale],
     sourceReview: sourceReview[locale],
     dispatcher: dispatcher[locale],

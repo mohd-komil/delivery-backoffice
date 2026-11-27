@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { appointmentSchema, detailSchema, lineServiceSchema, workLineSchema, workScopeSchema, type DeliveryDetail, type LineService } from '../src/lib/contracts';
 import { initialWorkDrafts, validateWorkDrafts, workCapacity, workOperations } from '../src/lib/visit-work';
 import { ApiError, errorMessage } from '../src/lib/api';
-import { ApiFixture, button, click, deliveryId, detailFixture, domHarness, editInput, hasToast, user, waitFor } from './refresh-fixtures';
+import { ApiFixture, button, click, deliveryId, detailFixture, dialogWithTitle, domHarness, editInput, hasToast, openVisitBooking, user, waitFor } from './refresh-fixtures';
 
 const appointmentId = '57000000-0000-4000-8000-000000000001';
 const bookingBody = z.object({ version: z.number().int().positive(), requestId: z.uuid(), startsAt: z.string(), endsAt: z.string(), workLines: z.array(workLineSchema), returnRequestId: z.uuid().optional() }).strict();
@@ -60,17 +60,14 @@ async function openPanel(api: ApiFixture, tab = 'Visits & tasks') {
   const page = await domHarness(api);
   try {
     const { DeliveryPanel } = await import('../src/components/delivery-panel');
-    await page.render(createElement(DeliveryPanel, { id: deliveryId, user, onClose: () => undefined, onChanged: () => undefined }));
+    const render = (refreshKey: number) => page.render(createElement(DeliveryPanel, { id: deliveryId, user, refreshKey, onClose: () => undefined, onChanged: () => undefined }));
+    await render(0);
     const document = page.dom.window.document;
     await waitFor(() => document.querySelector('.product-row') !== null, 'delivery details');
     if (tab !== 'Overview') await click(button(document, tab));
-    return { page, document };
+    return { page, document, refresh: () => render(1) };
   } catch (error: unknown) { await page.close(); throw error; }
 }
-function bookingForm(document: Document): HTMLFormElement {
-  const form = button(document, 'Book appointment').closest('form'); assert.ok(form instanceof HTMLFormElement); return form;
-}
-
 void test('work selection keeps same-SKU order lines separate and uses only unreserved residual operations', () => {
   const detail = twoOrderDetail(); const lines = detail.lineServices; assert.ok(lines);
   const drafts = initialWorkDrafts(lines);
@@ -87,6 +84,20 @@ void test('work selection keeps same-SKU order lines separate and uses only unre
     [{ sourceLineId: 30, deliveryMilli: 0, installationMilli: 2000, collectionMilli: 0, customerStockConfirmed: true }]);
   const future = [status(40)];
   assert.equal(validateWorkDrafts(initialWorkDrafts(future).map((draft) => ({ ...draft, deliveryMilli: '0' })), future).error, null, 'Future installation is bookable; physical stock is checked at start');
+});
+
+void test('review of a changed booked line pre-fills only quantities still allowed by the new plan', () => {
+  const item = twoOrderDetail().delivery.source.items[0]; assert.ok(item);
+  const lines = [status(10, { service: 'installation_only', totalDeliveryMilli: 0, remainingDeliveryMilli: 0,
+    availableDeliveryMilli: 0, reservedDeliveryMilli: 2000, totalInstallationMilli: 1000,
+    remainingInstallationMilli: 1000, reservedInstallationMilli: 2000, availableInstallationMilli: 0, planningBlockedReason: 'scope_outdated' })];
+  const scope = workScopeSchema.parse({ revision: 1, confirmedAt: '2026-11-12T08:00:00Z', confirmedBy: { id: user.id, name: user.name },
+    sourceFingerprint: 'a'.repeat(64), lines: [{ sourceLineId: 10, sourceItem: item, service: 'delivery_installation',
+      deliveryMilli: 2000, installationMilli: 2000, collectionMilli: 0 }] });
+  const drafts = initialWorkDrafts(lines, scope, true, true);
+  assert.deepEqual(drafts, [{ sourceLineId: 10, deliveryMilli: '0', installationMilli: '1', collectionMilli: '0', customerStockConfirmed: false }]);
+  assert.equal(validateWorkDrafts(drafts, lines, scope, true).error, 'stockRequired');
+  assert.equal(scope.lines[0]?.deliveryMilli, 2000, 'The previous confirmed scope stays visible');
 });
 
 void test('availability does not present legacy-blocked residual as free work and preserves the actual remainder', { concurrency: false }, async () => {
@@ -113,7 +124,7 @@ void test('booking shows order identities and posts installation residual plus c
   const api = new ApiFixture(); api.detail = twoOrderDetail();
   const { page, document } = await openPanel(api);
   try {
-    const form = bookingForm(document);
+    const form = await openVisitBooking(document);
     assert.match(form.querySelector('tr[data-work-line="10"]')?.textContent ?? '', /DEMO\/SO\/FIRST.*line 10/s);
     assert.match(form.querySelector('tr[data-work-line="20"]')?.textContent ?? '', /DEMO\/SO\/SECOND.*line 20/s);
     assert.equal(operation(form, 10, 'Delivery').value, '0');
@@ -174,7 +185,7 @@ void test('Francesca changes a four-unit line to two installations and can book 
     assert.match(document.querySelector('.product-row')?.textContent ?? '', /Custom quantities/);
 
     await click(button(document, 'Visits & tasks'));
-    const form = bookingForm(document);
+    const form = await openVisitBooking(document);
     assert.equal(operation(form, 10, 'Delivery').value, '4');
     const plannedInstallation = operation(form, 10, 'Installation');
     assert.equal(plannedInstallation.value, '2');
@@ -191,16 +202,17 @@ void test('Francesca changes a four-unit line to two installations and can book 
   } finally { await page.close(); }
 });
 
-void test('booking retains quantities on every table page and preserves a stale draft until explicit reload', { concurrency: false }, async () => {
+void test('booking keeps edited quantities and dates when applying new availability across table pages', { concurrency: false }, async () => {
   const api = new ApiFixture(); const item = api.detail.delivery.source.items[0]; assert.ok(item);
   api.detail.delivery.source.items = Array.from({ length: 11 }, (_, index) => ({ ...item, sourceLineId: index + 1, name: `DEMO chair ${index + 1}`, quantity: 2 }));
   api.detail.lineServices = api.detail.delivery.source.items.map((entry) => status(entry.sourceLineId));
-  const { page, document } = await openPanel(api);
+  const { page, document, refresh } = await openPanel(api);
   try {
-    const form = bookingForm(document);
+    const form = await openVisitBooking(document);
     await click(button(form, 'Next'));
     const lastInput = operation(form, 11, 'Delivery'); await editInput(lastInput, '0.5');
-    await click(button(form, 'Previous')); await editInput(operation(form, 1, 'Delivery'), '1');
+    await click(button(form, 'Previous'));
+    await editInput(operation(form, 1, 'Delivery'), '1');
     await fillDates(form);
     const response = api.defer(`/deliveries/${deliveryId}/appointments`, 'POST'); await submit(form);
     const call = api.calls.find((entry) => entry.method === 'POST'); assert.ok(call);
@@ -210,15 +222,32 @@ void test('booking retains quantities on every table page and preserves a stale 
     await act(async () => { response.reply({ message: 'DEMO timeout' }, 503); });
     await waitFor(() => hasToast(document, 'DEMO timeout', 'error'), 'booking retry');
     await click(button(form, 'Next')); const preservedInput = operation(form, 11, 'Delivery');
-    const refresh = api.defer(`/deliveries/${deliveryId}`); await click(button(document, '↻ Refresh'));
+    const read = api.defer(`/deliveries/${deliveryId}`); await refresh();
     const nextDetail = detailSchema.parse({ ...api.detail, delivery: { ...api.detail.delivery, version: 2 } });
     nextDetail.lineServices = nextDetail.lineServices?.map((line) => ({ ...line, reservedDeliveryMilli: 1500, availableDeliveryMilli: 500 }));
-    await act(async () => { refresh.reply(nextDetail); });
+    await act(async () => { read.reply(nextDetail); });
     await waitFor(() => form.textContent?.includes('Use latest data') === true, 'stale work guard');
     assert.equal(operation(form, 11, 'Delivery'), preservedInput); assert.equal(preservedInput.value, '0.5');
     await submit(form); assert.equal(api.calls.filter((entry) => entry.method === 'POST').length, 1);
     await click(button(form, 'Use latest data'));
-    assert.equal(operation(form, 1, 'Delivery').value, '0.5', 'Explicit reset takes the new available work');
+    assert.equal(operation(form, 11, 'Delivery'), preservedInput);
+    assert.equal(preservedInput.value, '0.5');
+    assert.equal(input(form, 'input[data-booking-field="startsAt"]').value, '2026-11-12T09:00');
+    await click(button(form, 'Previous'));
+    const quantity = operation(form, 1, 'Delivery');
+    assert.equal(quantity.value, '1', 'A changed quantity stays in the draft');
+    assert.equal(quantity.max, '0.5');
+    assert.equal(operation(form, 2, 'Delivery').value, '0.5', 'An untouched quantity follows latest availability');
+    await submit(form);
+    assert.equal(api.calls.filter((entry) => entry.method === 'POST').length, 1, 'An out-of-limit draft cannot be submitted');
+    await editInput(quantity, '0.25');
+    const retry = api.defer(`/deliveries/${deliveryId}/appointments`, 'POST');
+    await submit(form);
+    assert.equal(retry.called, true);
+    const submitted = bookingBody.parse(api.calls.filter((entry) => entry.method === 'POST').at(-1)?.body);
+    assert.equal(submitted.version, 2);
+    assert.equal(submitted.workLines.find((line) => line.sourceLineId === 1)?.deliveryMilli, 250);
+    await act(async () => { retry.reply({ message: 'DEMO temporary failure' }, 503); });
   } finally { await page.close(); }
 });
 
@@ -313,17 +342,65 @@ void test('a scoped visit can reuse its own reservation while a legacy visit in 
   api.detail.delivery.appointments = [appointmentSchema.parse({ id: appointmentId, startsAt: '2026-11-12T08:00:00Z', endsAt: '2026-11-12T10:00:00Z', status: 'booked', cancellationReason: null, returnRequestId: null, assignments: [], results: [], workScope: scope })];
   api.detail.appointmentPlanning = [{ appointmentId, reviewReason: null, canEdit: true }];
   api.detail.lineServices = [status(10, { service: 'delivery_only', totalDeliveryMilli: 1000, remainingDeliveryMilli: 1000, totalInstallationMilli: 0, remainingInstallationMilli: 0, availableInstallationMilli: 0, reservedDeliveryMilli: 1000, availableDeliveryMilli: 0 })];
-  const { page, document } = await openPanel(api);
+  const { page, document, refresh } = await openPanel(api);
   try {
-    await click(button(document, 'Edit visit work'));
+    const booking = await openVisitBooking(document);
+    assert.equal(operation(booking, 10, 'Delivery').value, '0', 'New booking cannot reuse the reservation');
+    const bookingDialog = dialogWithTitle(document, 'Book a new appointment');
+    await act(async () => {
+      bookingDialog.dispatchEvent(new page.dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    await waitFor(() => !bookingDialog.isConnected, 'booking dialog closed');
+
+    const edit = button(document, 'Edit visit work');
+    const header = edit.closest('[data-slot="card-header"]');
+    assert.match(header?.textContent ?? '', /Confirmed visit work.*Revision 1/);
+    const editor = document.getElementById(edit.getAttribute('aria-controls') ?? '');
+    assert.equal(editor?.hidden, true);
+    await click(edit);
+    assert.equal(edit.getAttribute('aria-expanded'), 'true');
+    assert.equal(editor?.hidden, false);
     const form = button(document, 'Confirm visit work').closest('form'); assert.ok(form instanceof HTMLFormElement);
+    assert.ok(editor?.contains(form), 'The edit form opens inside the work card');
     assert.equal(operation(form, 10, 'Delivery').value, '1'); assert.equal(operation(form, 10, 'Delivery').max, '1');
-    assert.equal(operation(bookingForm(document), 10, 'Delivery').value, '0', 'New booking cannot reuse the reservation');
-    await editInput(input(form, 'input[name="reason"]'), 'Keep the confirmed delivery quantity');
+    const quantity = operation(form, 10, 'Delivery');
+    const reason = input(form, 'input[name="reason"]');
+    await editInput(quantity, '0.75');
+    await editInput(reason, 'Keep three quarters of the confirmed quantity');
     const response = api.defer(`/deliveries/${deliveryId}/appointments/${appointmentId}/work-scope`, 'PATCH'); await submit(form);
     assert.equal(response.called, true);
     await act(async () => { response.reply({ message: 'DEMO retry' }, 503); });
     await waitFor(() => hasToast(document, 'DEMO retry', 'error'), 'review retained');
+    const dialog = form.closest('[role="dialog"]'); assert.ok(dialog);
+    assert.equal(dialog.getAttribute('data-state'), 'open');
+
+    const scopeRead = api.defer(`/deliveries/${deliveryId}`);
+    const nextScope = workScopeSchema.parse({ ...scope, revision: 2, lines: scope.lines.map((line) => ({ ...line, deliveryMilli: 500 })) });
+    api.detail.delivery.version = 2;
+    api.detail.delivery.appointments = api.detail.delivery.appointments.map((visit) => ({ ...visit, workScope: nextScope }));
+    api.detail.lineServices = api.detail.lineServices?.map((line) => ({ ...line, reservedDeliveryMilli: 500, availableDeliveryMilli: 500 }));
+    await refresh();
+    await act(async () => { scopeRead.reply(api.detail); });
+    await waitFor(() => form.textContent?.includes('Use latest data') === true, 'changed visit work');
+    await click(button(form, 'Use latest data'));
+    assert.equal(operation(form, 10, 'Delivery'), quantity);
+    assert.equal(input(form, 'input[name="reason"]'), reason);
+    assert.equal(quantity.value, '0.75');
+    assert.equal(reason.value, 'Keep three quarters of the confirmed quantity');
+    const retry = api.defer(`/deliveries/${deliveryId}/appointments/${appointmentId}/work-scope`, 'PATCH');
+    await submit(form); assert.equal(retry.called, true);
+    const saved = scopeBody.parse(api.calls.filter((call) => call.method === 'PATCH').at(-1)?.body);
+    assert.equal(saved.version, 2);
+    assert.equal(saved.reason, reason.value);
+    assert.equal(saved.workLines[0]?.deliveryMilli, 750);
+    assert.equal(dialog.getAttribute('data-state'), 'open', 'The panel stays open while the save is pending');
+    api.detail.delivery.version += 1;
+    await act(async () => { retry.reply(api.detail); });
+    await waitFor(() => !form.isConnected, 'The work editor closes after confirmation');
+    assert.equal(edit.getAttribute('aria-expanded'), 'false');
+    assert.equal(editor?.hidden, true);
+    assert.equal(dialog.isConnected, true, 'Delivery details stays open');
+    assert.equal(dialog.getAttribute('data-state'), 'open');
   } finally { await page.close(); }
   const legacy = new ApiFixture();
   legacy.detail.delivery.appointments = [appointmentSchema.parse({ id: appointmentId, startsAt: '2026-11-12T08:00:00Z', endsAt: '2026-11-12T10:00:00Z', status: 'in_progress', cancellationReason: null, returnRequestId: null, assignments: [], results: [] })];

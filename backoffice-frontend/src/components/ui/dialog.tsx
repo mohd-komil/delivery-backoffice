@@ -47,9 +47,9 @@ export function useDialogState<T>() {
   return [value, change, value !== null && !closing] as const;
 }
 
-export function DialogContent({ className, children, onOpenAutoFocus, onCloseAutoFocus, ...props }: ComponentProps<typeof DialogPrimitive.Content>) {
+export function DialogContent({ className, overlayClassName, children, onOpenAutoFocus, onCloseAutoFocus, ...props }: ComponentProps<typeof DialogPrimitive.Content> & { overlayClassName?: string }) {
   const previousFocus = useRef<HTMLElement | null>(null);
-  return <DialogPrimitive.Portal><DialogPrimitive.Overlay className="dialog-overlay fixed inset-0 z-40 bg-black/45 backdrop-blur-[2px]" /><DialogPrimitive.Content className={cn('dialog-content fixed z-50 border border-border bg-background text-foreground shadow-xl outline-none', className)} onOpenAutoFocus={(event) => {
+  return <DialogPrimitive.Portal><DialogPrimitive.Overlay className={cn('dialog-overlay fixed inset-0 z-40 bg-black/45 backdrop-blur-[2px]', overlayClassName)} /><DialogPrimitive.Content className={cn('dialog-content fixed z-50 border border-border bg-background text-foreground shadow-xl outline-none', className)} onOpenAutoFocus={(event) => {
     previousFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     onOpenAutoFocus?.(event);
   }} onCloseAutoFocus={(event) => {

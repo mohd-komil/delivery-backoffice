@@ -67,20 +67,26 @@ function WorkQuantitiesForm({ line, item, version, save, onSaved }: {
   const workText = useTranslations('workPlan');
   const format = useFormatter();
   const [restoreDefault, setRestoreDefault] = useState(false);
+  const [draft, setDraft] = useState<Partial<Record<WorkOperation['key'], string>>>({});
   const maxMilli = Math.round(item.quantity * 1000);
   const active = workOperations.filter((operation) => operationApplies(line.service, operation.label));
+  const hasReservations = workOperations.some(({ reserved }) => line[reserved] > 0);
+  const restoring = line.requiredQuantitiesCustomized && restoreDefault;
+  const dataScope = JSON.stringify([line.service, line.canEditRequiredQuantities, line.requiredQuantitiesCustomized, item.quantity, item.uom,
+    active.map((operation) => [line[operation.total], line[operation.done], line[operation.reserved]]),
+  ]);
 
   function readQuantity(data: FormData, operation: WorkOperation): number {
     if (!operationApplies(line.service, operation.label)) return 0;
     const value = quantityMilli(textField(data, operation.key));
     if (value === null) throw new Error(workText('invalidQuantity'));
-    if (value < line[operation.done] + line[operation.reserved] || value > maxMilli) throw new Error(t('outsideLimits'));
+    if (value < line[operation.done] || value > maxMilli) throw new Error(t('outsideLimits'));
     return value;
   }
 
-  return <ActionForm dataVersion={version} disabled={!line.canEditRequiredQuantities} submitLabel={t('save')} successMessage={t('saved')}
-    onResetDraft={() => setRestoreDefault(false)} onSubmit={async (data) => {
-      const quantities = restoreDefault ? null : {
+  return <ActionForm dataVersion={version} dataScope={dataScope} disabled={!line.canEditRequiredQuantities} submitLabel={t('save')} successMessage={t('saved')}
+    onSubmit={async (data) => {
+      const quantities = restoring ? null : {
         deliveryMilli: readQuantity(data, workOperations[0]),
         installationMilli: readQuantity(data, workOperations[1]),
         collectionMilli: readQuantity(data, workOperations[2]),
@@ -99,12 +105,16 @@ function WorkQuantitiesForm({ line, item, version, save, onSaved }: {
       <Input type="checkbox" checked={restoreDefault} onChange={(event) => setRestoreDefault(event.currentTarget.checked)} />{t('restore', { quantity: format.number(item.quantity), unit: item.uom })}
     </label> : null}
     <div className="grid gap-x-3 sm:grid-cols-2">{active.map((operation) => {
-      const min = (line[operation.done] + line[operation.reserved]) / 1000;
+      const min = line[operation.done] / 1000;
       return <Field key={operation.key} label={`${workText(operation.label)} · ${item.uom}`} hint={t('limits', { min: format.number(min), max: format.number(item.quantity) })}>
-        <Input type="number" inputMode="decimal" name={operation.key} step="0.001" min={min} max={item.quantity} required disabled={restoreDefault}
-          defaultValue={line[operation.total] / 1000} />
+        <Input type="number" inputMode="decimal" name={operation.key} step="0.001" min={min} max={item.quantity} required disabled={restoring}
+          value={draft[operation.key] ?? line[operation.total] / 1000} onChange={(event) => {
+            const value = event.currentTarget.value;
+            setDraft((previous) => ({ ...previous, [operation.key]: value }));
+          }} />
       </Field>;
     })}</div>
+    {hasReservations ? <p className="text-sm text-muted-foreground">{t('bookedReview')}</p> : null}
     <Field label={t('reason')}><Input name="reason" required maxLength={2000} /></Field>
   </ActionForm>;
 }

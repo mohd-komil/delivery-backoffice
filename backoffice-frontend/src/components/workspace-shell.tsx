@@ -48,7 +48,7 @@ export function WorkspaceShell({ navigation, header, children }: { navigation: R
           <div className="sidebar-controls"><Button ref={desktopTrigger} type="button" variant="ghost" size="icon" onClick={toggleSidebar}
             aria-label={t(collapsed ? 'expandNavigation' : 'collapseNavigation')} title={t(collapsed ? 'expandNavigation' : 'collapseNavigation')}
             aria-expanded={!collapsed} aria-controls={sidebarId}>
-            <motion.span aria-hidden="true" className="inline-flex" animate={{ rotate: collapsed ? 180 : 0 }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m14 6-6 6 6 6" /></svg></motion.span>
+            <motion.span aria-hidden="true" className="inline-flex" animate={{ rotate: collapsed ? 180 : 0 }} transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m14 6-6 6 6 6" /></svg></motion.span>
           </Button></div>
           <NavigationContext.Provider value={{ compact: collapsed, onNavigate: () => {} }}>{navigation}</NavigationContext.Provider>
         </aside>
@@ -60,17 +60,17 @@ export function WorkspaceShell({ navigation, header, children }: { navigation: R
           {children}
         </main>
         <Dialog open={mobileOpen} onOpenChange={setMobileOpen}>
-          <DialogContent id={mobileId} asChild className="navigation-drawer" aria-describedby={undefined} onCloseAutoFocus={(event) => {
+          <DialogContent id={mobileId} asChild className="navigation-drawer" overlayClassName="navigation-overlay" aria-describedby={undefined} onCloseAutoFocus={(event) => {
             event.preventDefault();
             const isDesktop = typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 801px)').matches;
             (isDesktop ? desktopTrigger : menuTrigger).current?.focus();
           }}>
-            <motion.div initial={{ x: -24, opacity: 0 }} animate={{ x: 0, opacity: 1 }}>
+            <div>
               <div className="mb-4 flex items-center justify-between gap-3"><DialogTitle className="text-sm font-semibold">{t('navigationTitle')}</DialogTitle>
                 <Button type="button" variant="ghost" size="icon" aria-label={t('closeNavigation')} onClick={() => setMobileOpen(false)}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round"><path d="m6 6 12 12M18 6 6 18" /></svg></Button>
               </div>
               <NavigationContext.Provider value={{ compact: false, onNavigate: () => setMobileOpen(false) }}>{navigation}</NavigationContext.Provider>
-            </motion.div>
+            </div>
           </DialogContent>
         </Dialog>
       </div>

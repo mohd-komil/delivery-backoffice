@@ -33,12 +33,21 @@ void test('the visit displays the saved customer confirmation and retains it in 
     await waitFor(() => document.querySelector('.panel-meta') !== null, 'delivery details');
     await click(button(document, 'Visits & tasks'));
 
-    const sections = document.querySelectorAll('.visit-card [role="region"][aria-label="Customer confirmation"]');
-    assert.equal(sections.length, 1, 'An unstaffed visit does not offer customer confirmation');
-    const section = sections[0];
+    const unstaffedChoice = document.querySelector(`button[data-appointment-id="${unstaffedVisit.id}"]`);
+    const staffedChoice = document.querySelector(`button[data-appointment-id="${staffedVisit.id}"]`);
+    assert.ok(unstaffedChoice instanceof HTMLButtonElement);
+    assert.ok(staffedChoice instanceof HTMLButtonElement);
+    await click(unstaffedChoice);
+    assert.equal(document.querySelector('.visit-card [role="region"][aria-label="Customer confirmation"]'), null, 'An unstaffed visit does not offer customer confirmation');
+    await click(staffedChoice);
+    const section = document.querySelector('.visit-card [role="region"][aria-label="Customer confirmation"]');
     assert.ok(section);
     assert.match(section.textContent ?? '', /Awaiting customer confirmation/);
-    assert.match(section.textContent ?? '', /after the customer agrees to the visit date and time/);
+    const manual = button(section, 'Record confirmation manually');
+    assert.equal(manual.getAttribute('aria-expanded'), 'false');
+    await click(manual);
+    assert.equal(manual.getAttribute('aria-expanded'), 'true');
+    assert.match(section.textContent ?? '', /customer has confirmed directly with the delivery office/);
     const action = button(section, 'Record customer confirmation');
     const path = `/deliveries/${deliveryId}/appointments/${staffedVisit.id}/confirm-customer`;
     const response = api.defer(path, 'POST');
@@ -64,7 +73,7 @@ void test('the visit displays the saved customer confirmation and retains it in 
       appointments: [{ ...confirmedVisit, status: 'cancelled', cancellationReason: 'DEMO cancellation after customer agreed' }, unstaffedVisit],
     };
     await click(button(document, '↻ Refresh'));
-    await waitFor(() => document.querySelectorAll('.visit-card').length === 1, 'cancelled visit removed from the working list');
+    await waitFor(() => !staffedChoice.isConnected && unstaffedChoice.getAttribute('aria-pressed') === 'true', 'cancelled visit removed and another booking selected');
     await click(button(document, 'History'));
     const historical = document.querySelector('.detail-tab-history [role="region"][aria-label="Customer confirmation"]');
     assert.ok(historical);

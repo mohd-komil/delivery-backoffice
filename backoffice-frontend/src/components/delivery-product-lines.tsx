@@ -42,6 +42,7 @@ export function DeliveryProductLines({ detail, saveService, saveWorkTimes, saveP
   const format = useFormatter();
   const editorId = useId();
   const [editor, setEditor] = useState<'default' | number | null>(null);
+  const [lineDraft, setLineDraft] = useState<string | null>(null);
   const { delivery, lineServices, deliveredQuantities } = detail;
   const { source, version } = delivery;
   const defaultService = delivery.servicePlan?.defaultService ?? null;
@@ -77,7 +78,10 @@ export function DeliveryProductLines({ detail, saveService, saveWorkTimes, saveP
       const priorWork = priorWorkByLine.get(item.sourceLineId);
       const lineEditorId = `${editorId}-${item.sourceLineId}`;
       const isEditing = editor === item.sourceLineId;
-      const canEditLine = delivery.completedAt === null && line !== undefined && !line.requiredQuantitiesCustomized && (line.service === null || (canEdit && !line.locked));
+      const canEditLine = line?.canEditService ?? (delivery.completedAt === null && line !== undefined
+        && !line.requiredQuantitiesCustomized && (line.service === null || (canEdit && !line.locked)));
+      const hasBookedWork = delivery.appointments.some((appointment) => appointment.status === 'booked'
+        && appointment.workScope?.lines.some(({ sourceLineId }) => sourceLineId === item.sourceLineId));
       const lineLabel = sourceLineLabel(source, item, locale);
 
       return <article id={`product-line-${item.sourceLineId}`} tabIndex={-1} className={line ? 'product-row flex-wrap' : 'product-row'} key={item.sourceLineId}>
@@ -101,13 +105,13 @@ export function DeliveryProductLines({ detail, saveService, saveWorkTimes, saveP
               <span className="badge info">{line.service ? deliveryServiceLabel(t, line.service) : workText('unknownService')}</span>
               <span className="small muted">{t(line.inherited ? 'inheritedService' : 'customService')}</span>
               {line.serviceOrigin ? <span className="small muted">{timeText(line.serviceOrigin === 'local' ? 'serviceLocal' : line.serviceOrigin === 'source' ? 'serviceSource' : 'serviceUnknown')}</span> : null}
-              {line.locked && line.service !== null ? <span className="badge warning">{workText('reservationLocked')}</span> : null}
+              {line.locked && line.service !== null ? <span className="badge warning">{workText(canEditLine && hasBookedWork ? 'reservedShort' : 'reservationLocked')}</span> : null}
               {line.requiredQuantitiesCustomized ? <span className="badge info">{quantityText('customized')}</span> : null}
             </div>
             <div className="flex flex-wrap gap-2">
               {canEditLine ? <Button type="button" size="sm" variant="outline" aria-expanded={isEditing} aria-controls={isEditing ? lineEditorId : undefined}
                 aria-label={`${t(isEditing ? 'hideServiceEditor' : 'editLineService')} · ${lineLabel}`}
-                onClick={() => setEditor(isEditing ? null : item.sourceLineId)}>
+                onClick={() => { setLineDraft(null); setEditor(isEditing ? null : item.sourceLineId); }}>
                 {t(isEditing ? 'hideServiceEditor' : 'editLineService')}
               </Button> : null}
               {saveWorkQuantities && line.canEditRequiredQuantities !== undefined && line.service ? <EditWorkQuantities line={line} item={item} label={lineLabel} version={version} save={saveWorkQuantities} /> : null}
@@ -116,14 +120,19 @@ export function DeliveryProductLines({ detail, saveService, saveWorkTimes, saveP
           {line.requiredQuantitiesCustomized && line.canEditRequiredQuantities && !line.locked ? <p className="mt-2 text-xs text-muted-foreground">{quantityText('restoreBeforeService')}</p> : null}
           <WorkQuantitySummary line={line} unit={item.uom} />
           {canEditLine && isEditing ? <div className="mt-3" id={lineEditorId}>
-            <ActionForm dataVersion={version} submitLabel={t('saveService')} secondary onSubmit={(data) => {
+            <ActionForm dataVersion={version} dataScope={JSON.stringify([line.service, line.inherited, defaultService, line.locked, hasBookedWork, line.requiredQuantitiesCustomized])}
+              followLatestWhenUntouched submitLabel={t('saveService')} secondary onSubmit={async (data) => {
               const selected = textField(data, 'service');
-              return saveService({ version, sourceLineId: item.sourceLineId, service: selected ? serviceTypeSchema.parse(selected) : null });
+              const savedVersion = await saveService({ version, sourceLineId: item.sourceLineId, service: selected ? serviceTypeSchema.parse(selected) : null });
+              setLineDraft(null);
+              return savedVersion;
             }}>
-              <Field label={t('lineService')}><Combobox name="service" defaultValue={line.inherited ? '' : line.service ?? ''}>
+              <Field label={t('lineService')}><Combobox name="service" value={lineDraft ?? (line.inherited ? '' : line.service ?? '')}
+                onChange={(event) => setLineDraft(event.currentTarget.value)}>
                 <option value="" disabled={defaultService === null}>{t('inheritDefaultService', { service: defaultService ? deliveryServiceLabel(t, defaultService) : workText('currentUnknown') })}</option>
                 {options}
               </Combobox></Field>
+              {hasBookedWork ? <p className="mt-2 text-sm text-muted-foreground">{workText('bookedServiceReview')}</p> : null}
             </ActionForm>
           </div> : null}
           {workTime && saveWorkTimes ? <DeliveryWorkTime line={line} estimate={workTime} unit={item.uom}
@@ -143,16 +152,22 @@ function DefaultServiceForm({ detail, saveService }: { detail: DeliveryDetail; s
   const workText = useTranslations('workPlan');
   const locale = useLocale();
   const current = detail.delivery.servicePlan?.defaultService ?? null;
-  const [selected, setSelected] = useState<ServiceType | ''>(current ?? '');
+  const [draft, setDraft] = useState<ServiceType | null>(null);
+  const selected = draft ?? current ?? '';
   const lines = detail.lineServices ?? [];
   const isProtected = (line: (typeof lines)[number]) => !line.inherited || line.requiredQuantitiesCustomized || (line.locked && line.service !== null);
   const affected = lines.filter((line) => !isProtected(line) && line.service !== selected);
   const protectedLines = lines.filter(isProtected);
   const items = new Map(detail.delivery.source.items.map((item) => [item.sourceLineId, item]));
-  return <ActionForm dataVersion={detail.delivery.version} submitLabel={t('saveService')} submitDisabled={!selected || selected === current} secondary
-    onResetDraft={() => setSelected(current ?? '')} onSubmit={() => saveService({ version: detail.delivery.version, defaultService: serviceTypeSchema.parse(selected) })}>
+  const dataScope = JSON.stringify([current, lines.map((line) => [line.sourceLineId, line.service, isProtected(line)])]);
+  return <ActionForm dataVersion={detail.delivery.version} dataScope={dataScope} followLatestWhenUntouched submitLabel={t('saveService')}
+    submitDisabled={!selected || selected === current} secondary onSubmit={async () => {
+      const version = await saveService({ version: detail.delivery.version, defaultService: serviceTypeSchema.parse(selected) });
+      setDraft(null);
+      return version;
+    }}>
     <Field label={t('defaultService')} hint={t('defaultServiceHint')}>
-      <Combobox name="service" required value={selected} onChange={(event) => setSelected(serviceTypeSchema.parse(event.target.value))}>
+      <Combobox name="service" required value={selected} onChange={(event) => setDraft(serviceTypeSchema.parse(event.target.value))}>
         <option value="" disabled>{workText('unknownService')}</option>
         {serviceTypeSchema.options.map((service) => <option key={service} value={service}>{deliveryServiceLabel(t, service)}</option>)}
       </Combobox>

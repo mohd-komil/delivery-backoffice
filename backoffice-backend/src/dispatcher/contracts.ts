@@ -41,6 +41,8 @@ export const DispatcherUpdateSchema = z.object({
 export const DispatcherQuerySchema = z.object({
   status: z.enum(['open', 'resolved', 'all']).default('open'), kind: DispatcherKindSchema.or(z.literal('all')).default('all'),
   owner: z.union([z.enum(['all', 'unassigned', 'mine']), IdSchema.toLowerCase()]).default('all'),
+  search: z.string().trim().max(200).default(''),
+  view: z.enum(['all', 'operational', 'data_quality']).default('all'),
   page: z.coerce.number().int().min(1).max(100000).default(1),
 }).strict();
 export const DispatcherListSchema = z.object({

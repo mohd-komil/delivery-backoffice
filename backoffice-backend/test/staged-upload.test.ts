@@ -41,6 +41,15 @@ const delegationSchema = z.strictObject({
   allowedContentTypes: z.tuple([z.literal('application/json')]),
 });
 
+void test('staged documents allow the complete 20 MiB upload envelope', async (t) => {
+  enableStaging(t);
+  const scope = { action: 'delivery-file', actorId: randomUUID(), resourceId: randomUUID() } as const;
+  const envelope = Math.ceil(20 * 1024 * 1024 / 3) * 4 + 64 * 1024;
+  const denied = () => Promise.reject(new NotFoundException());
+  await assert.rejects(() => prepareStagedUpload(scope, { size: envelope }, denied), NotFoundException);
+  await assert.rejects(() => prepareStagedUpload(scope, { size: envelope + 1 }, denied), BadRequestException);
+});
+
 void test('a staged report is signed for exactly one private JSON upload after access is checked', async (t) => {
   const blob = enableStaging(t);
   const scope = { action: 'crew-finish', actorId: randomUUID(), resourceId: randomUUID() } as const;

@@ -3,11 +3,53 @@ import test from 'node:test';
 import { act, createElement } from 'react';
 import type { LatLngExpression, Map as LeafletMap, Marker, ZoomPanOptions } from 'leaflet';
 import type { EntranceReviewData, EntranceReviewSave, EntranceSuggestion } from '../src/lib/delivery-entrance';
+import { entranceReviewSchema } from '../src/lib/delivery-entrance';
+import * as entranceMessages from '../src/i18n/messages/entrance-review';
 import { ApiFixture, button, click, domHarness, editInput, waitFor } from './refresh-fixtures';
 
 const addressKey = '1'.repeat(64);
 const suggested = { latitude: 38.1, longitude: 15.2 };
 const confirmedBy = { id: '925e098b-d537-4e11-86fc-0cdfd5cab04a', name: 'Francesca' };
+
+void test('a stored DEMO point stays visibly unconfirmed in every language and editing preserves its label', async () => {
+  const page = await domHarness(new ApiFixture());
+  const demoLabel = 'DEMO · Public square <img src=x>';
+  const data = entranceReviewSchema.parse({ addressKey, deliveryVersion: 2, stale: false,
+    address: { street: 'Placeholder street', city: 'Catania', country: 'IT' }, referencePoint: null,
+    entrance: { point: suggested, version: 1, confirmedAt: '2026-11-06T10:00:00Z', confirmedBy, demoLabel } });
+  const saves: EntranceReviewSave[] = [];
+  const notRequested: EntranceSuggestion = { addressKey, status: 'not_requested', point: null, source: null };
+  try {
+    const { DeliveryEntranceReview } = await import('../src/components/delivery-entrance-review');
+    for (const locale of ['en', 'it', 'ru', 'uz'] as const) {
+      const messages = entranceMessages[locale];
+      await page.render(createElement(DeliveryEntranceReview, { key: locale, load: () => Promise.resolve(data),
+        suggest: () => Promise.resolve(notRequested),
+        save: (payload) => { saves.push(payload); return Promise.resolve({ ...data, entrance: data.entrance ? { ...data.entrance, point: payload.point } : null }); },
+      }), locale);
+      await click(button(page.container, messages.open));
+      const body = page.dom.window.document.body;
+      await waitFor(() => body.querySelector('[data-location-kind="demo"]') !== null, 'DEMO map pin');
+      assert.match(body.textContent ?? '', /DEMO · Public square <img src=x>/);
+      assert.ok(body.textContent?.includes(messages.demoHelp));
+      assert.equal(body.textContent?.includes(messages.saved), false, 'A DEMO point never claims a confirmed entrance');
+      assert.equal(body.querySelector('[data-location-kind="demo"] .inbox-map-pin-glyph')?.textContent, '•');
+      assert.equal(body.querySelector('img[src="x"]'), null);
+      if (locale === 'en') {
+        const longitude = body.querySelectorAll<HTMLInputElement>('input[inputmode="decimal"]')[1];
+        const checkbox = body.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        assert.ok(longitude && checkbox);
+        await editInput(longitude, '15.23');
+        await act(async () => { checkbox.click(); });
+        await click(button(body, messages.demoSave));
+        await waitFor(() => body.querySelector('[role="dialog"]') === null, 'DEMO point save');
+      } else await click(button(body, messages.cancel));
+    }
+    assert.equal(saves.length, 1);
+    assert.equal(Object.hasOwn(saves[0] ?? {}, 'demoLabel'), false, 'Omission preserves the stored DEMO label; editing never clears it implicitly');
+    assert.deepEqual(saves[0]?.point, { latitude: suggested.latitude, longitude: 15.23 });
+  } finally { await page.close(); }
+});
 
 void test('suggestion remains a reference, while Leaflet placement, drag and re-confirmation save only the operator pin without a browser key', async (context) => {
   const page = await domHarness(new ApiFixture());

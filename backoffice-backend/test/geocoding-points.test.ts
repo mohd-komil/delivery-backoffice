@@ -10,12 +10,14 @@ import { destinationAddressKey } from '../src/domain/destination-address';
 import { createDelivery, type Delivery } from '../src/domain/model';
 import { DeliveryPoints } from '../src/operations/delivery-points';
 import { Participants } from '../src/operations/participants';
-import { DeliveryStore } from '../src/operations/store';
+import { testDeliveryStore } from './support/delivery-store';
 import { Vehicles } from '../src/operations/vehicles';
 import { RouteDraftInputSchema } from '../src/routing/contracts';
 import { DeliveryMap } from '../src/routing/delivery-map';
 import { DestinationEntrances } from '../src/routing/entrances';
 import { GeoapifyCandidateSchema } from '../src/routing/geocoding-contracts';
+import { AddressGeocoding } from '../src/routing/geocoding';
+import { GeoapifyClient } from '../src/routing/geoapify-client';
 import { GoogleRoads } from '../src/routing/google-maps';
 import { RouteDrafts } from '../src/routing/service';
 import { PlanningLocations } from '../src/planning/locations';
@@ -37,13 +39,13 @@ void test('saved geocodes propagate to map, nearby and Routes without confirming
   assert.match(schema, /^geocode_points_[a-f0-9]{32}$/);
   const control = makeDataSource(true);
   const db = new PointDatabase(schema);
-  const store = new DeliveryStore(db);
+  const store = testDeliveryStore(db);
   const points = new DeliveryPoints(store);
   const entrances = new DestinationEntrances(store, points);
   const participants = new Participants(store);
   const roads = new GoogleRoads({ settings: null, compute: () => { throw new Error('Geocoding must not activate road APIs'); } });
   const routes = new RouteDrafts(store, participants, new Vehicles(store, participants), roads, entrances, new PlanningLocations(store), new PlanningCalendar(store));
-  const map = new DeliveryMap(store, points);
+  const map = new DeliveryMap(store, points, new AddressGeocoding(store, new GeoapifyClient({ settings: null })));
   let index = 0;
   let created = false;
   async function fixture(address: string, sourceInstance = schema): Promise<Delivery> {
@@ -171,7 +173,7 @@ void test('published Crew navigation can use an accepted address point without c
     assert.ok(delivery);
     const point = { latitude: 37.50, longitude: 15.084 };
     delete delivery.routePoint;
-    await new DeliveryStore(h.database).save(h.database.source.manager, delivery);
+    await testDeliveryStore(h.database).save(h.database.source.manager, delivery);
     const candidate = GeoapifyCandidateSchema.parse({ point, formattedAddress: 'Synthetic test address', precision: 'building',
       confidence: 1, matchType: 'full_match', attribution: 'Powered by Geoapify | © OpenStreetMap contributors' });
     await h.database.source.query(`INSERT INTO address_geocoding(source_instance,address_key,provider,status,version,candidate,acceptance)

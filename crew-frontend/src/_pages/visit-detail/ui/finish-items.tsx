@@ -14,6 +14,7 @@ import { FinishOperation } from './finish-operation';
 import { issueTypes, type IssueType } from '../api/commands';
 import { issueTypeLabels } from './issue-labels';
 import { visitItemLabel } from '../model/item-reference';
+import { useReportField } from '../model/report-fields';
 
 function ItemCheckFields({ lineId, itemHeading, itemLabel, error, clearError, issues }: {
   lineId: number;
@@ -25,10 +26,14 @@ function ItemCheckFields({ lineId, itemHeading, itemLabel, error, clearError, is
 }) {
   const t = useTranslations('crew');
   const id = useId();
-  const [status,setStatus]=useState('');
+  const initialStatus = useReportField(itemCheckFieldName(lineId, 'status'));
+  const initialIssue = useReportField(itemCheckFieldName(lineId, 'linkedIssueId'));
+  const initialProblem = useReportField(itemCheckFieldName(lineId, 'problemType'));
+  const initialNote = useReportField(itemCheckFieldName(lineId, 'note'));
+  const [status,setStatus]=useState(initialStatus);
   const matchingIssues=issues?.filter((issue)=>issue.status==='open'&&issue.itemIds.includes(lineId))??[];
-  const [linkedIssueId,setLinkedIssueId]=useState(matchingIssues.length===1?matchingIssues[0]?.id??'':'');
-  const [problemType,setProblemType]=useState<IssueType>('other');
+  const [linkedIssueId,setLinkedIssueId]=useState(initialIssue || (matchingIssues.length===1?matchingIssues[0]?.id??'':''));
+  const [problemType,setProblemType]=useState<IssueType>(issueTypes.find((value) => value === initialProblem) ?? 'other');
   const linkedIssue=matchingIssues.find((issue)=>issue.id===linkedIssueId);
 
   return <details className="group rounded-md border border-border bg-[var(--muted-surface)]">
@@ -67,7 +72,7 @@ function ItemCheckFields({ lineId, itemHeading, itemLabel, error, clearError, is
       </>:null}
       <label className="field">
         <span>{t('finishItemNote')}</span>
-        <textarea name={itemCheckFieldName(lineId, 'note')} rows={2} maxLength={itemNoteMaxLength}
+        <textarea name={itemCheckFieldName(lineId, 'note')} rows={2} maxLength={itemNoteMaxLength} defaultValue={initialNote}
           aria-invalid={error?.reason === 'note' || undefined} aria-describedby={error?.reason === 'note' ? `${id}-error` : undefined} />
       </label>
       {error ? <p id={`${id}-error`} className="field-error" role="alert">{error.reason === 'status'

@@ -2,7 +2,7 @@ import { Inject, Injectable } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 import { z } from 'zod';
 import { rows } from '../database/database';
-import { destinationAddressKey } from '../domain/destination-address';
+import { DestinationDemoLabelSchema, destinationAddressKey } from '../domain/destination-address';
 import { GeoPointSchema, IdSchema, type Delivery } from '../domain/model';
 import { sourcePlanningBlocked } from '../domain/source-import';
 import { DeliveryStore } from './store';
@@ -10,31 +10,39 @@ import { GeoapifyCandidateSchema, GeocodingMetadataSchema } from '../routing/geo
 
 export type EffectiveDeliveryPoint = {
   point: z.infer<typeof GeoPointSchema>;
-  pointSource: 'confirmed_entrance' | 'geocoded' | 'reference';
+  pointSource: 'confirmed_entrance' | 'public_demo' | 'geocoded' | 'reference';
+  demoLabel?: string;
   geocoding?: z.infer<typeof GeocodingMetadataSchema>;
 };
 
-@Injectable()
-export class DeliveryPoints {
-  constructor(@Inject(DeliveryStore) private readonly store: DeliveryStore) {}
+export function storedDestinationOverride(value: EffectiveDeliveryPoint | undefined) {
+  return value?.pointSource === 'confirmed_entrance' || value?.pointSource === 'public_demo' ? value : undefined;
+}
 
-  async confirmedFor(deliveries: readonly Delivery[], manager: EntityManager = this.store.db.source.manager) {
-    if (!deliveries.length) return new Map<string, z.infer<typeof GeoPointSchema>>();
+async function storedDestinationPoints(deliveries: readonly Delivery[], manager: EntityManager) {
+    if (!deliveries.length) return new Map<string, EffectiveDeliveryPoint>();
     const requested = deliveries.map((delivery) => ({
       delivery_id: delivery.id, delivery_version: delivery.version,
       customer_id: delivery.source.customer.id, address_key: destinationAddressKey(delivery.source.customer),
     }));
-    const found = await rows(manager, GeoPointSchema.extend({ deliveryId: IdSchema }), `
-      SELECT d.id AS "deliveryId", e.latitude, e.longitude
+    const found = await rows(manager, GeoPointSchema.extend({ deliveryId: IdSchema, demoLabel: DestinationDemoLabelSchema.nullable() }), `
+      SELECT d.id AS "deliveryId", e.latitude, e.longitude, e.demo_label AS "demoLabel"
       FROM jsonb_to_recordset($1::jsonb)
         AS requested(delivery_id uuid, delivery_version integer, customer_id integer, address_key text)
       JOIN delivery d ON d.id=requested.delivery_id AND d.version=requested.delivery_version
       JOIN destination_entrance e ON e.source_instance=d.source_instance
         AND e.source_customer_id=requested.customer_id AND e.address_key=requested.address_key`, [JSON.stringify(requested)]);
-    return new Map(found.map(({ deliveryId, latitude, longitude }) => [deliveryId, { latitude, longitude }]));
+    return new Map<string, EffectiveDeliveryPoint>(found.map(({ deliveryId, latitude, longitude, demoLabel }) => [deliveryId,
+      demoLabel === null ? { point: { latitude, longitude }, pointSource: 'confirmed_entrance' }
+        : { point: { latitude, longitude }, pointSource: 'public_demo', demoLabel }]));
   }
 
-  async geocodedFor(deliveries: readonly Delivery[], manager: EntityManager = this.store.db.source.manager) {
+export async function confirmedDeliveryPoints(deliveries: readonly Delivery[], manager: EntityManager) {
+  const stored = await storedDestinationPoints(deliveries, manager);
+  return new Map([...stored].flatMap(([id, value]) => value.pointSource === 'confirmed_entrance' ? [[id, value.point] as const] : []));
+}
+
+export async function geocodedDeliveryPoints(deliveries: readonly Delivery[], manager: EntityManager) {
     const points = new Map<string, EffectiveDeliveryPoint>();
     const requested = deliveries.filter((delivery) => !delivery.sourceReview && !sourcePlanningBlocked(delivery)).map((delivery) => ({
       delivery_id: delivery.id, delivery_version: delivery.version, address_key: destinationAddressKey(delivery.source.customer),
@@ -55,15 +63,15 @@ export class DeliveryPoints {
     return points;
   }
 
-  async effectiveFor(deliveries: readonly Delivery[], manager: EntityManager = this.store.db.source.manager) {
-    const confirmed = await this.confirmedFor(deliveries, manager);
-    const geocoded = await this.geocodedFor(deliveries, manager);
+export async function resolveDeliveryPoints(deliveries: readonly Delivery[], manager: EntityManager) {
+    const confirmed = await storedDestinationPoints(deliveries, manager);
+    const geocoded = await geocodedDeliveryPoints(deliveries, manager);
     const points = new Map<string, EffectiveDeliveryPoint>();
     for (const delivery of deliveries) {
       const { address, city, country } = delivery.source.customer;
       if (!address?.trim() || !city?.trim() || !country?.trim()) continue;
       const entrance = confirmed.get(delivery.id);
-      if (entrance) { points.set(delivery.id, { point: entrance, pointSource: 'confirmed_entrance' }); continue; }
+      if (entrance) { points.set(delivery.id, entrance); continue; }
       const matched = geocoded.get(delivery.id);
       if (matched) { points.set(delivery.id, matched); continue; }
       // The importer invalidates reference points on customer/address changes.
@@ -71,5 +79,12 @@ export class DeliveryPoints {
       if (point) points.set(delivery.id, { point, pointSource: 'reference' });
     }
     return points;
-  }
+}
+
+@Injectable()
+export class DeliveryPoints {
+  constructor(@Inject(DeliveryStore) private readonly store: DeliveryStore) {}
+  confirmedFor(deliveries: readonly Delivery[], manager: EntityManager = this.store.db.source.manager) { return confirmedDeliveryPoints(deliveries, manager); }
+  geocodedFor(deliveries: readonly Delivery[], manager: EntityManager = this.store.db.source.manager) { return geocodedDeliveryPoints(deliveries, manager); }
+  effectiveFor(deliveries: readonly Delivery[], manager: EntityManager = this.store.db.source.manager) { return resolveDeliveryPoints(deliveries, manager); }
 }

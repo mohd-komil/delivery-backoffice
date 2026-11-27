@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { ConflictException, Inject, Injectable } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, Optional } from '@nestjs/common';
 import { z } from 'zod';
+import type { EntityManager } from 'typeorm';
 import { Database, rows } from '../database/database';
 import { createDelivery, type OperatorActor, type SourceImportState } from '../domain/model';
 import { acceptSourceSnapshot, acknowledgeSourceReview, candidateHash, compareSourceEvidence, requiredWorkSourceConflicts, sourceChanges, sourceHash } from '../domain/source-import';
@@ -10,18 +11,29 @@ import { DeliveryStore } from '../operations/store';
 import { ImportSchema } from '../operations/contracts';
 import { OdooSource, sourceInstance } from './source';
 import { ImportGeocoding, importGeocodingDescription } from './import-geocoding';
+import { ImportDocuments, importDocumentsDescription } from './import-documents';
 
 const IMPORT_LOCK = 7041002;
+const ImportLockSchema = z.object({ locked: z.boolean() });
 const ImportSelect = `SELECT id,status,started_at::text AS "startedAt",finished_at::text AS "finishedAt",processed,error,details FROM import_run`;
 type ImportRun = z.infer<typeof ImportSchema>;
 
 @Injectable()
 export class Importer {
   constructor(@Inject(Database) private readonly db: Database, @Inject(DeliveryStore) private readonly store: DeliveryStore,
-    @Inject(ImportGeocoding) private readonly geocoding: ImportGeocoding) {}
+    @Inject(ImportGeocoding) private readonly geocoding: ImportGeocoding,
+    @Optional() @Inject(ImportDocuments) private readonly documents?: Pick<ImportDocuments, 'run'>) {}
 
   async list(): Promise<ImportRun[]> {
     return rows(this.db.source.manager, ImportSchema, `${ImportSelect} ORDER BY started_at DESC,id DESC LIMIT 100`);
+  }
+
+  async recoverInterruptedRuns(): Promise<void> {
+    await this.db.source.transaction(async (manager) => {
+      const [lock] = await rows(manager, ImportLockSchema,
+        'SELECT pg_try_advisory_xact_lock($1) AS locked', [IMPORT_LOCK]);
+      if (lock?.locked) await this.markInterruptedRuns(manager);
+    });
   }
 
   async run(actor: OperatorActor): Promise<ImportRun> {
@@ -38,16 +50,25 @@ export class Importer {
       description = 'Geocoding: automatic lookup unavailable; source import is complete. Pending addresses will be checked on the next import.';
       summary = { stopReason: 'internal_error' };
     }
+    const descriptions = [description];
+    if (this.documents) {
+      try {
+        const result = await this.documents.run(instance, actor, imported.id);
+        descriptions.push(importDocumentsDescription(result));
+      } catch {
+        descriptions.push('Assembly documents: source or file lookup unavailable; source import is complete. Documents will be checked on the next import.');
+      }
+    }
     // Source transactions and the import session lock have both ended before external lookup begins.
     // Keep the original source outcome even if geocoding or its diagnostic persistence fails.
     try {
       await this.db.source.transaction(async (manager) => {
-        await manager.query('UPDATE import_run SET details=details||$2::jsonb WHERE id=$1', [imported.id, JSON.stringify([description])]);
+        await manager.query('UPDATE import_run SET details=details||$2::jsonb WHERE id=$1', [imported.id, JSON.stringify(descriptions)]);
         await this.store.audit(manager, actor, 'import.geocoding', { runId: imported.id, summary });
       });
       return await this.runRecord(imported.id);
     } catch {
-      return { ...imported, details: [...imported.details, description] };
+      return { ...imported, details: [...imported.details, ...descriptions] };
     }
   }
 
@@ -60,13 +81,13 @@ export class Importer {
     const details: string[] = [];
     let errors = 0;
     try {
-      const lock = await rows(lockRunner.manager, z.object({ locked: z.boolean() }),
+      const lock = await rows(lockRunner.manager, ImportLockSchema,
         'SELECT pg_try_advisory_lock($1) AS locked', [IMPORT_LOCK]);
       locked = lock[0]?.locked === true;
       if (!locked) throw new ConflictException('An import is already running');
       await this.db.source.transaction(async (manager) => {
         // Once the source lock is acquired, a prior running record cannot still own it.
-        await manager.query(`UPDATE import_run SET status='interrupted',finished_at=now(),error='Importer stopped before completion' WHERE status='running'`);
+        await this.markInterruptedRuns(manager);
         runId = randomUUID();
         await manager.query('INSERT INTO import_run(id,status) VALUES($1,$2)', [runId, 'running']);
         await this.store.audit(manager, actor, 'import.started', { runId });
@@ -204,6 +225,10 @@ export class Importer {
         { pickingId: id, candidateId: state.pending?.id ?? null, candidateHash: hash, revisionOrder: order,
           reasons: state.pending?.reasons ?? [], changes: differences, previousDestination }, delivery.id);
     });
+  }
+
+  private async markInterruptedRuns(manager: EntityManager): Promise<void> {
+    await manager.query("UPDATE import_run SET status='interrupted',finished_at=now(),error='Importer stopped before completion' WHERE status='running'");
   }
 
   private async flagInvalid(instance: string, id: number, actor: OperatorActor): Promise<void> {

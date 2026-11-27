@@ -259,12 +259,13 @@ void test('default service changes preserve individual, planned and reported lin
   assert.equal(status(changed).service, 'delivery_installation');
   assert.equal(status(changed, 22).service, 'collection_only');
   assert.deepEqual(changed.appointments[0]?.workScope, originalScope);
-  assert.throws(() => changeServicePlan(changed, { sourceLineId: 11, service: 'delivery_only' }), fails('LINE_WORK_RECORDED'));
+  assert.equal(status(changed).canEditService, true, 'An individually edited booked line can be reviewed before execution');
   const worked = recordExecution(changed, command(visit, [{ sourceLineId: 11, deliveredMilli: 1000 }], [
     { sourceLineId: 11, operation: 'delivery', reason: 'missing_goods_or_parts', note: 'One chair was left at the warehouse.' },
   ]), actor, end);
   const result = worked.appointments[0]?.results[0];
   assert.ok(result);
+  assert.throws(() => changeServicePlan(worked, { sourceLineId: 11, service: 'delivery_only' }), fails('LINE_WORK_RECORDED'));
   assert.deepEqual(result.workScopeSnapshot, originalScope);
   const resultBefore = structuredClone(result);
   const later = changeServicePlan(worked, { defaultService: 'installation_only' });

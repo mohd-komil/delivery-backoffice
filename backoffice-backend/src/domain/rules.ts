@@ -1,13 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  CustomerConfirmationSchema, DeliverySchema, ExecutionInputSchema, FailedAttemptSchema, IdSchema, InstantSchema, IssueInputSchema, mappedSourceService, PriorWorkRevisionSchema, PriorWorkStatusSchema, RequiredWorkInputSchema, ReturnInputSchema, SignatureRefusalReviewDecisionSchema, SignatureRefusalReviewSchema, SignatureRefusalSchema, TextSchema, VisitWorkScopeSchema, WorkLinesInputSchema,
+  CustomerConfirmationSchema, DeliverySchema, ExecutionInputSchema, FailedAttemptSchema, IdSchema, InstantSchema, IssueInputSchema, mappedSourceService, PriorWorkRevisionSchema, PriorWorkStatusSchema, RequiredWorkInputSchema, ReturnInputSchema, SignatureRefusalReviewDecisionSchema, SignatureRefusalReviewSchema, SignatureRefusalSchema, TextSchema, VisitWorkScopeSchema, WorkLinesInputSchema, WorkTimeAdjustmentsSchema,
   type Appointment, type CrewActor, type CrewDrawingInput, type CustomerDrawingInput, type Delivery, type DeliveryView,
-  type ExecutionInput, type Issue, type IssueInput, type LineWorkTime, type OperatorActor, type RemainingWorkEstimate, type RequiredWorkInput, type ReturnInput, type ServiceType, type SignatureRefusalReviewDecision, type SkillSnapshot, type SourceItem, type Task, type TaskTemplate, type VisitResult, type WorkLineInput, type WorkTimeRates,
+  type ExecutionInput, type Issue, type IssueInput, type LineWorkTime, type OperatorActor, type RemainingWorkEstimate, type RequiredWorkInput, type ReturnInput, type ServiceType, type SignatureRefusalReviewDecision, type SkillSnapshot, type SourceItem, type Task, type TaskTemplate, type VisitResult, type WorkLineInput, type WorkTimeRates, type WorkTimeAdjustments,
 } from './model';
 import { sameSignatureDrawing } from './signature-strokes';
 import { destinationAddressKey, destinationAreaIdentity } from './destination-address';
 import { latestPriorWork, priorWorkMatches, validPriorWork, type PriorWorkScope } from './prior-work';
 import { sourcePlanningBlocked } from './source-import';
+import { applyWorkTimeAdjustments, workTimeAdjustmentContext } from './work-time-adjustments';
 
 /** Commands return a new aggregate. The caller persists it and its audit in one transaction. */
 export class DomainError extends Error {
@@ -66,7 +67,7 @@ export function signatureRefusalStatus(appointment: Pick<Appointment, 'results' 
 type LineWorkScope = Pick<Delivery, 'source' | 'servicePlan' | 'workHolds' | 'priorWorkRevisions' | 'sourceImport'> & {
   completedAt?: Delivery['completedAt'];
   sourceReview?: boolean;
-  appointments: readonly { id?: string; status?: Appointment['status']; workScope?: Appointment['workScope']; results: readonly ResultQuantities[];
+  appointments: readonly { id?: string; status?: Appointment['status']; workScope?: Appointment['workScope']; lineWorkReviewRequired?: true; results: readonly ResultQuantities[];
     signatureRefusalReview?: Appointment['signatureRefusalReview'] }[];
 };
 type WorkAmounts = { deliveredMilli: number; installedMilli: number; collectedMilli: number };
@@ -147,6 +148,8 @@ function lineWork(delivery: LineWorkScope) {
   const overrides = new Map(delivery.servicePlan?.overrides.map((entry) => [entry.sourceLineId, entry]));
   const requiredQuantities = new Map(delivery.servicePlan?.requiredQuantities?.map((entry) => [entry.sourceLineId, entry.quantities]));
   const prior = latestPriorWork(delivery);
+  const servicePlanInUse = delivery.appointments.some((appointment) => appointment.status === 'in_progress'
+    || (appointment.status === 'booked' && !appointment.workScope));
   return delivery.source.items.map((item) => {
     const override = overrides.get(item.sourceLineId);
     const service = override?.service ?? (delivery.servicePlan ? delivery.servicePlan.defaultService : sourceService(delivery));
@@ -154,9 +157,11 @@ function lineWork(delivery: LineWorkScope) {
       : delivery.servicePlan ? delivery.servicePlan.defaultOrigin ?? 'unknown' as const : 'source' as const;
     const quantities = requiredQuantities.get(item.sourceLineId);
     const defaultWork = requiredWork(service, quantityToMilli(item.quantity));
+    const recordedWork = hasWorkAmounts(prior.get(item.sourceLineId) ?? emptyWork) || hasWorkAmounts(recorded.get(item.sourceLineId) ?? emptyWork);
     return {
       item, service, serviceOrigin, inherited: override === undefined, customized: quantities !== undefined, defaultWork,
-      locked: hasWorkAmounts(prior.get(item.sourceLineId) ?? emptyWork) || hasWorkAmounts(recorded.get(item.sourceLineId) ?? emptyWork) || delivery.appointments.some((appointment) =>
+      serviceLocked: service !== null && (recordedWork || servicePlanInUse),
+      locked: recordedWork || delivery.appointments.some((appointment) =>
         activeWork(appointment) && appointment.workScope?.lines.some((line) => line.sourceLineId === item.sourceLineId)),
       actual: totals.get(item.sourceLineId) ?? emptyWork,
       expected: quantities === undefined ? defaultWork : workAmountsFromOperations(quantities),
@@ -244,8 +249,8 @@ export function lineServiceStatuses(delivery: LineWorkScope, excludeAppointmentI
   }
   const legacy = active.some((appointment) => !appointment.workScope);
   const fingerprint = workSourceFingerprint(delivery);
-  const stale = active.some((appointment) => appointment.workScope && appointment.workScope.sourceFingerprint !== fingerprint);
-  return lineWork(delivery).map(({ item, service, serviceOrigin, inherited, locked, customized, actual, expected }) => {
+  const stale = active.some((appointment) => appointment.lineWorkReviewRequired || (appointment.workScope && appointment.workScope.sourceFingerprint !== fingerprint));
+  return lineWork(delivery).map(({ item, service, serviceOrigin, inherited, locked, serviceLocked, customized, actual, expected }) => {
     const booked = reserved.get(item.sourceLineId) ?? emptyWork;
     const remainingDeliveryMilli = Math.max(0, expected.deliveredMilli - actual.deliveredMilli);
     const remainingInstallationMilli = Math.max(0, expected.installedMilli - actual.installedMilli);
@@ -256,6 +261,7 @@ export function lineServiceStatuses(delivery: LineWorkScope, excludeAppointmentI
       : held ? 'damage_hold' as const : legacy ? 'legacy_scope_review' as const : stale ? 'scope_outdated' as const : overReserved ? 'over_reserved' as const : null;
     return {
       sourceLineId: item.sourceLineId, service, serviceOrigin, inherited, locked, ...actual,
+      canEditService: delivery.completedAt == null && !serviceLocked && !customized,
       requiredQuantitiesCustomized: customized,
       canEditRequiredQuantities: delivery.completedAt == null && !legacy && service !== null && item.quantity > 0,
       remainingDeliveryMilli, remainingInstallationMilli, remainingCollectionMilli,
@@ -272,7 +278,8 @@ export function lineServiceStatuses(delivery: LineWorkScope, excludeAppointmentI
 /** Whole-delivery work must not hide lines whose required operations are still unknown. */
 export function remainingWorkEstimate(delivery: Delivery): RemainingWorkEstimate {
   const lines = lineServiceStatuses(delivery);
-  if (lines.some(({ service }) => service === null)) return { minutes: null, basis: 'unknown', sourceMinutes: delivery.source.estimatedMinutes };
+  if (lines.some(({ service }) => service === null)) return applyWorkTimeAdjustments(delivery, [],
+    { minutes: null, basis: 'unknown', sourceMinutes: delivery.source.estimatedMinutes });
   return estimateWorkMinutes(delivery, lines.map((line) => ({ sourceLineId: line.sourceLineId,
     deliveryMilli: line.remainingDeliveryMilli, installationMilli: line.remainingInstallationMilli, collectionMilli: line.remainingCollectionMilli })));
 }
@@ -309,12 +316,14 @@ function sourceTimeBasis(delivery: Delivery, lines: ReturnType<typeof lineWork>)
 }
 
 function estimateSelectedWork(delivery: Delivery, work: readonly Pick<WorkLineInput, 'sourceLineId' | 'deliveryMilli' | 'installationMilli' | 'collectionMilli'>[],
-  lines: ReturnType<typeof lineWork>): RemainingWorkEstimate {
+  lines: ReturnType<typeof lineWork>, includeAdjustments = true): RemainingWorkEstimate {
+  const finish = (estimate: RemainingWorkEstimate, exact?: { numerator: bigint; denominator: bigint }) =>
+    includeAdjustments ? applyWorkTimeAdjustments(delivery, work, estimate, exact) : estimate;
   const sourceMinutes = delivery.source.estimatedMinutes;
-  if (delivery.sourceReview || lines.length === 0) return { minutes: null, basis: 'unknown', sourceMinutes };
+  if (delivery.sourceReview || lines.length === 0) return finish({ minutes: null, basis: 'unknown', sourceMinutes });
   const selected = work.filter((entry) => entry.deliveryMilli + entry.installationMilli + entry.collectionMilli > 0);
-  if (!selected.length) return lines.some(({ service }) => service === null)
-    ? { minutes: null, basis: 'unknown', sourceMinutes } : { minutes: 0, basis: 'no_remaining_work', sourceMinutes };
+  if (!selected.length) return finish(lines.some(({ service }) => service === null)
+    ? { minutes: null, basis: 'unknown', sourceMinutes } : { minutes: 0, basis: 'no_remaining_work', sourceMinutes });
   const source = sourceTimeBasis(delivery, lines);
   const byId = new Map(lines.map((line) => [line.item.sourceLineId, line]));
   const local = new Map(delivery.servicePlan?.timeEstimates?.map((entry) => [entry.sourceLineId, entry]));
@@ -337,14 +346,15 @@ function estimateSelectedWork(delivery: Delivery, work: readonly Pick<WorkLineIn
       else missing.add(entry.sourceLineId);
     }
   }
-  if (missing.size || stale.size) return { minutes: null, basis: 'unknown', sourceMinutes,
-    ...(missing.size ? { missingSourceLineIds: [...missing] } : {}), ...(stale.size ? { staleSourceLineIds: [...stale] } : {}) };
+  if (missing.size || stale.size) return finish({ minutes: null, basis: 'unknown', sourceMinutes,
+    ...(missing.size ? { missingSourceLineIds: [...missing] } : {}), ...(stale.size ? { staleSourceLineIds: [...stale] } : {}) });
   const sourceDenominator = BigInt(source.total || 1);
   const denominator = 1000n * sourceDenominator;
   const numerator = localNumerator * sourceDenominator + sourceNumerator * 1000n;
   const minutes = Number((numerator + denominator - 1n) / denominator);
-  if (minutes > 10080) return { minutes: null, basis: 'unknown', sourceMinutes, exceedsLimit: true };
-  return { minutes, basis: usedLocal ? usedSource ? 'mixed_operation_rates' : 'local_operation_rates' : 'proportional_remaining_operations', sourceMinutes };
+  if (minutes > 10080 && !includeAdjustments) return { minutes: null, basis: 'unknown', sourceMinutes, exceedsLimit: true };
+  return finish({ minutes, basis: usedLocal ? usedSource ? 'mixed_operation_rates' : 'local_operation_rates' : 'proportional_remaining_operations', sourceMinutes },
+    { numerator, denominator });
 }
 
 function workTimeEditable(delivery: Delivery, sourceLineId: number): boolean {
@@ -363,7 +373,7 @@ export function lineWorkTimes(delivery: Delivery) {
     const entry = local.get(status.sourceLineId);
     const stale = staleWorkTime(delivery, line.item, entry);
     const estimate = estimateSelectedWork(delivery, [{ sourceLineId: status.sourceLineId, deliveryMilli: status.remainingDeliveryMilli,
-      installationMilli: status.remainingInstallationMilli, collectionMilli: status.remainingCollectionMilli }], lines);
+      installationMilli: status.remainingInstallationMilli, collectionMilli: status.remainingCollectionMilli }], lines, false);
     const rates = entry ?? emptyRates;
     return { sourceLineId: status.sourceLineId, deliveryMinutesPerUnit: rates.deliveryMinutesPerUnit,
       installationMinutesPerUnit: rates.installationMinutesPerUnit, collectionMinutesPerUnit: rates.collectionMinutesPerUnit,
@@ -393,6 +403,19 @@ export function changeWorkTimes(delivery: Delivery, input: WorkTimeRates & { sou
   return { ...delivery, servicePlan: { ...plan, timeEstimates: entries } };
 }
 
+export function changeWorkTimeAdjustments(delivery: Delivery,
+  input: Pick<WorkTimeAdjustments, 'factorPercent' | 'visitMinutes' | 'deliveryMinutes' | 'installationMinutes' | 'collectionMinutes'
+    | 'sourceEstimateExcludesAdjustments' | 'sourceReference' | 'assumptions'>, actor: OperatorActor, at: string): Delivery {
+  assertOpen(delivery);
+  if (delivery.sourceReview) throw new DomainError('SOURCE_REVIEW_REQUIRED', 'Review the source before changing work-time adjustments');
+  if (delivery.appointments.some(({ status }) => status === 'in_progress')) {
+    throw new DomainError('WORK_TIME_LOCKED', 'Work-time adjustments cannot change while a visit is in progress');
+  }
+  const workTimeAdjustments = WorkTimeAdjustmentsSchema.parse({ ...input, version: (delivery.workTimeAdjustments?.version ?? 0) + 1,
+    contextFingerprint: workTimeAdjustmentContext(delivery), updatedAt: at, updatedBy: { id: actor.id, name: actor.name } });
+  return { ...delivery, workTimeAdjustments };
+}
+
 export function changeServicePlan(delivery: Delivery, change: { defaultService: ServiceType } | { sourceLineId: number; service: ServiceType | null }) {
   assertOpen(delivery);
   const plan = delivery.servicePlan ?? { defaultService: sourceService(delivery), defaultOrigin: 'source' as const, overrides: [] };
@@ -410,7 +433,7 @@ export function changeServicePlan(delivery: Delivery, change: { defaultService: 
   } else {
     const line = lines.find(({ item }) => item.sourceLineId === change.sourceLineId);
     if (!line) throw new DomainError('UNKNOWN_SOURCE_LINE', 'Product line not found', 404);
-    if (line.locked && line.service !== null) throw new DomainError('LINE_WORK_RECORDED', 'This product already has recorded or planned work');
+    if (line.serviceLocked) throw new DomainError('LINE_WORK_RECORDED', 'This service is protected by recorded work, a started visit or a legacy visit that needs review');
     if (line.customized && (change.service ?? defaultService) !== line.service) {
       throw new DomainError('RESET_REQUIRED_WORK_FIRST', 'Restore full quantities before changing the service for this product');
     }
@@ -445,10 +468,15 @@ export function changeRequiredWork(delivery: Delivery, change: RequiredWorkInput
   if (status.service === 'delivery_installation' && required.installedMilli > required.deliveredMilli) {
     throw new DomainError('INSTALLATION_REQUIRES_DELIVERY', 'Required installation cannot exceed required delivery', 400);
   }
-  if (required.deliveredMilli < status.deliveredMilli + status.reservedDeliveryMilli
+  if (required.deliveredMilli < status.deliveredMilli || required.installedMilli < status.installedMilli || required.collectedMilli < status.collectedMilli) {
+    throw new DomainError('REQUIRED_WORK_BELOW_COMMITTED', 'Required quantities must cover completed work');
+  }
+  const belowReserved = required.deliveredMilli < status.deliveredMilli + status.reservedDeliveryMilli
       || required.installedMilli < status.installedMilli + status.reservedInstallationMilli
-      || required.collectedMilli < status.collectedMilli + status.reservedCollectionMilli) {
-    throw new DomainError('REQUIRED_WORK_BELOW_COMMITTED', 'Required quantities must cover completed and booked work. Adjust affected visits first.');
+      || required.collectedMilli < status.collectedMilli + status.reservedCollectionMilli;
+  if (belowReserved && delivery.appointments.some((visit) => visit.status === 'in_progress'
+    && visit.workScope?.lines.some(({ sourceLineId }) => sourceLineId === input.sourceLineId))) {
+    throw new DomainError('REQUIRED_WORK_BELOW_COMMITTED', 'Required quantities must cover this product’s work while a visit is in progress');
   }
   const plan = delivery.servicePlan ?? { defaultService: sourceService(delivery), defaultOrigin: 'source' as const, overrides: [] };
   const entries = (plan.requiredQuantities ?? []).filter(({ sourceLineId }) => sourceLineId !== input.sourceLineId);
@@ -497,6 +525,7 @@ export function appointmentScopeReviewReason(delivery: LineWorkScope, appointmen
   if (appointment.status !== 'in_progress' && sourcePlanningBlocked(delivery)) return 'source_review';
   if (priorWorkReviewReasons(delivery).length > 0) return 'source_review';
   if (scope.sourceFingerprint !== workSourceFingerprint(delivery)) return 'source_changed';
+  if (appointment.lineWorkReviewRequired) return 'work_changed';
   const statuses = new Map(lineServiceStatuses(delivery, appointment.id).map((line) => [line.sourceLineId, line]));
   for (const line of scope.lines) {
     const status = statuses.get(line.sourceLineId);
@@ -655,16 +684,21 @@ export function instantiateTask(template: TaskTemplate, taskId: string = randomU
 }
 
 export function confirmCustomerVisit(delivery: Delivery, appointmentId: string, actor: OperatorActor, confirmedAt: string): Delivery {
+  return applyCustomerConfirmation(delivery, appointmentId, CustomerConfirmationSchema.parse({
+    confirmedAt, confirmedBy: { id: actor.id, name: actor.name },
+  }));
+}
+
+/** Manual dispatch confirmation and explicit customer consent share the same visit rules. */
+export function applyCustomerConfirmation(delivery: Delivery, appointmentId: string, input: unknown): Delivery {
   assertOpen(delivery);
   const appointment = requireVisit(delivery, appointmentId);
   if (appointment.status !== 'booked') throw new DomainError('VISIT_NOT_BOOKED', 'Only a booked visit can be confirmed');
+  if (appointment.lineWorkReviewRequired) throw new DomainError('VISIT_WORK_SCOPE_REVIEW_REQUIRED', 'Review the updated visit work before confirming it with the customer');
   if (appointment.assignments.length === 0) throw new DomainError('VISIT_UNASSIGNED', 'Assign a crew before recording customer confirmation');
   if (appointment.customerConfirmation) throw new DomainError('CUSTOMER_CONFIRMATION_EXISTS', 'Customer confirmation is already recorded for this visit');
 
-  const confirmation = CustomerConfirmationSchema.parse({
-    confirmedAt,
-    confirmedBy: { id: actor.id, name: actor.name },
-  });
+  const confirmation = CustomerConfirmationSchema.parse(input);
   const next = structuredClone(delivery);
   requireVisit(next, appointmentId).customerConfirmation = confirmation;
   return next;

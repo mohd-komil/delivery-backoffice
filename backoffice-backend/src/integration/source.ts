@@ -6,6 +6,7 @@ import { rows, type Executor } from '../database/database';
 import { SourceSchema, type SourceSnapshot } from '../domain/model';
 import { Odoo18Snapshot } from './odoo18-snapshot';
 import { SourceEvidenceReader, type SourceRead } from './source-evidence';
+import type { SourceInstructionPickings, SourceInstructions } from './odoo-instructions';
 
 /** Historical synthetic source identity, retained for existing fixtures and snapshots. */
 export const SOURCE_INSTANCE = 'odoo_mock';
@@ -15,6 +16,9 @@ export interface SourceReader {
   qualifyingIds(): Promise<number[]>;
   picking(id: number): Promise<SourceSnapshot | null>;
   readPicking(id: number): Promise<SourceRead>;
+  assemblyInstructions(pickingId: number): Promise<SourceInstructions>;
+  assemblyInstructionPickingIds(pickingIds: readonly number[]): Promise<SourceInstructionPickings>;
+  limitStatementTime(milliseconds: number): Promise<void>;
 }
 
 /** Verify effective privileges; PostgreSQL read-only transactions remain a separate enforced boundary. */
@@ -120,6 +124,18 @@ export class OdooSource {
 export class OdooSnapshot {
   private readonly evidenceReader: SourceEvidenceReader;
   constructor(private readonly runner: QueryRunner) { this.evidenceReader = new SourceEvidenceReader(runner.manager, 'mock'); }
+
+  assemblyInstructions(): Promise<SourceInstructions> {
+    return Promise.resolve({ supported: false, documents: [] });
+  }
+
+  assemblyInstructionPickingIds(): Promise<SourceInstructionPickings> {
+    return Promise.resolve({ supported: false, pickingIds: [] });
+  }
+
+  async limitStatementTime(milliseconds: number): Promise<void> {
+    await this.runner.query("SELECT set_config('statement_timeout',$1,true)", [`${z.number().int().min(1).max(15000).parse(milliseconds)}ms`]);
+  }
 
   async readPicking(id: number): Promise<SourceRead> {
     const source = await this.picking(id);
