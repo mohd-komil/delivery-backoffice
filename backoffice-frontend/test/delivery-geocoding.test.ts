@@ -188,7 +188,7 @@ void test('locating an Inbox delivery refreshes Map and Nearby without resetting
     const notes = doc.querySelector('textarea[name="notes"]');
     assert.ok(panel instanceof HTMLElement);
     assert.ok(notes instanceof HTMLTextAreaElement);
-    notes.value = 'Keep unsaved access instructions';
+    await editInput(notes, 'Keep unsaved access instructions');
     panel.scrollTop = 96;
     api.defer(resource, 'POST').reply(accepted());
     api.defer(resource).reply(accepted());
@@ -255,7 +255,7 @@ void test('import completion refreshes an already-open delivery, geocoding and N
     assert.ok(panel instanceof HTMLElement);
     assert.ok(location);
     assert.ok(notes instanceof HTMLTextAreaElement);
-    notes.value = 'Keep my access note while import finishes';
+    await editInput(notes, 'Keep my access note while import finishes');
     panel.scrollTop = 112;
     const nextDetail = api.defer(`/deliveries/${deliveryId}`);
     const nextLocation = api.defer(resource);

@@ -23,7 +23,8 @@ export function DeliveryDocumentationReadiness({ delivery, command }: {
   return <DeliveryDetailCard title={t('readiness')} icon="instructions" badge={t(readiness ? readiness.status === 'ready' ? 'ready' : 'toUpload' : 'unset')}>
     <p className="mb-3 text-sm text-muted-foreground">{t('reminder')}</p>
     {readiness ? <p className="mb-3 text-xs text-muted-foreground">{t('updated', { name: readiness.updatedBy.name, date: formatDateTime(readiness.updatedAt, locale) })}</p> : null}
-    {!delivery.completedAt ? <ActionForm dataVersion={delivery.version} dataScope={readiness?.status ?? 'unset'} followLatestWhenUntouched submitLabel={t('save')} successMessage={t('saved')} onSubmit={async () => {
+    {!delivery.completedAt ? <ActionForm dataVersion={delivery.version} dataScope={readiness ? `${readiness.status}:${readiness.revision}` : 'unset'} followLatestWhenUntouched
+      onRebaseDraft={() => { request.current = null; setDraftStatus(null); }} submitLabel={t('save')} successMessage={t('saved')} onSubmit={async () => {
       if (request.current?.status !== status || request.current.version !== delivery.version) {
         request.current = { status, version: delivery.version, requestId: crypto.randomUUID() };
       }

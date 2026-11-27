@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { act, createElement } from 'react';
 import { deliveryListSchema } from '../src/lib/contracts';
-import { ApiFixture, button, click, domHarness, listFixture, settle, waitFor } from './refresh-fixtures';
+import { ApiFixture, button, click, domHarness, editInput, listFixture, settle, waitFor } from './refresh-fixtures';
 
 const facets = {
   cities: [{ value: 'Catania', count: 15 }, { value: 'Messina', count: 10 }, { value: null, count: 1 }],
@@ -206,7 +206,7 @@ void test('filtered refresh preserves selectors, table, open delivery details, n
     assert.ok(panel);
     assert.ok(panelBody instanceof HTMLElement);
     assert.ok(notes instanceof HTMLTextAreaElement);
-    await act(async () => { notes.value = 'Unsaved operator note'; notes.dispatchEvent(new Event('input', { bubbles: true })); });
+    await editInput(notes, 'Unsaved operator note');
     panelBody.scrollTop = 235;
     const pending = api.defer('/deliveries', 'GET', '?view=inbox&page=1&city=Catania');
     await click(button(page.container, '↻ Refresh'));
