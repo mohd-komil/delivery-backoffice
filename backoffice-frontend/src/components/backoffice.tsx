@@ -35,7 +35,6 @@ import { RouteDrafts } from './route-drafts';
 import { ParticipantCalendar } from './participant-calendar';
 import { SkillsDirectory } from './skills-directory';
 import { VehiclesDirectory } from './vehicles-directory';
-import { DispatcherQueue } from './dispatcher-queue';
 import { PlanningReferences } from './planning-references';
 import { EmailDelivery } from './email-delivery';
 import { WorkspaceNav, WorkspaceShell } from './workspace-shell';
@@ -67,7 +66,6 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
   const [auth, setAuth] = useState<{ status: 'loading' } | { status: 'anonymous'; error: unknown } | { status: 'ready'; user: User }>({ status: 'loading' });
   const [signingOut, setSigningOut] = useState(false);
   const [section, setSection] = useState<Section>(() => participantId ? 'participant-calendar' : initialSection);
-  const [decisionsOpened, setDecisionsOpened] = useState(initialSection === 'decisions');
   const [calendarOpened, setCalendarOpened] = useState(initialSection === 'calendar');
   const [view, setView] = useState<View>(initialView);
   const [page, setPage] = useState(1);
@@ -312,7 +310,6 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
   function chooseSection(next: Section) {
     dismissDeliveryPage();
     writeWorkspaceLocation(next, view);
-    if (next === 'decisions') setDecisionsOpened(true);
     if (next === 'calendar') setCalendarOpened(true);
     setSection(next);
     setSelected(null);
@@ -363,7 +360,6 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
         <WorkspaceNav href={participantId ? '/?section=deliveries' : undefined} className={section === 'deliveries' ? 'nav-item selected' : 'nav-item'} onClick={() => chooseSection('deliveries')} icon="▤" label={t('deliveries')} count={data ? Object.entries(data.counts).filter(([key]) => !['issues', 'return_required'].includes(key)).reduce((sum, [, count]) => sum + count, 0) : '—'} />
         <WorkspaceNav href={participantId ? '/?section=calendar' : undefined} className={section === 'calendar' ? 'nav-item selected' : 'nav-item'} onClick={() => chooseSection('calendar')} icon="▦" label={t('calendar')} />
         <WorkspaceNav href={participantId ? '/?section=routes' : undefined} className={section === 'routes' ? 'nav-item selected' : 'nav-item'} onClick={() => chooseSection('routes')} icon="↪" label={t('routes')} />
-        <WorkspaceNav href={participantId ? '/?section=decisions' : undefined} className={section === 'decisions' ? 'nav-item selected' : 'nav-item'} onClick={() => chooseSection('decisions')} icon="◇" label={t('decisions')} />
         <WorkspaceNav href={participantId ? '/?section=staffing' : undefined} className={section === 'staffing' ? 'nav-item selected' : 'nav-item'} onClick={() => chooseSection('staffing')} icon="♧" label={t('staffing')} />
         <WorkspaceNav href={participantId ? '/?section=directory&tab=participants' : undefined} className={section === 'directory' ? 'nav-item selected' : 'nav-item'} onClick={() => chooseSection('directory')} icon="♧" label={t('directory')} />
         <WorkspaceNav href={participantId ? '/?section=imports' : undefined} className={section === 'imports' ? 'nav-item selected' : 'nav-item'} onClick={() => chooseSection('imports')} icon="⇄" label={t('imports')} />
@@ -408,9 +404,8 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
               pagination={{ page: data.page, pageSize: data.pageSize, total: data.total, disabled: listState.busy, onPageChange: (next) => { setListState({ busy: true, error: null }); setPage(next); } }} />
           </div> : null}
           </div>
-        </> : section === 'participant-calendar' && participantId ? <ParticipantCalendar participantId={participantId} refreshKey={refreshKey} onOpen={openDelivery} /> : section === 'calendar' ? null : section === 'routes' ? <RouteDrafts initialDraftId={routeDraftId} onDraftChange={rememberRouteDraft} onOpenDelivery={openDelivery} /> : section === 'planning' ? <PlanningReferences /> : section === 'email' ? <EmailDelivery onOpen={(id) => openDelivery(id, 'visits')} /> : section === 'decisions' ? null : section === 'staffing' ? <Staffing onOpen={openDelivery} /> : section === 'directory' ? <Directory user={auth.user} initialTab={initialDirectoryTab} /> : section === 'skills' ? <SkillsDirectory user={auth.user} /> : section === 'vehicles' ? <VehiclesDirectory user={auth.user} /> : <Imports onChanged={refresh} workspaceSource={workspaceSource} />}
+        </> : section === 'participant-calendar' && participantId ? <ParticipantCalendar participantId={participantId} refreshKey={refreshKey} onOpen={openDelivery} /> : section === 'calendar' ? null : section === 'routes' ? <RouteDrafts initialDraftId={routeDraftId} onDraftChange={rememberRouteDraft} onOpenDelivery={openDelivery} /> : section === 'planning' ? <PlanningReferences /> : section === 'email' ? <EmailDelivery onOpen={(id) => openDelivery(id, 'visits')} /> : section === 'staffing' ? <Staffing onOpen={openDelivery} /> : section === 'directory' ? <Directory user={auth.user} initialTab={initialDirectoryTab} /> : section === 'skills' ? <SkillsDirectory user={auth.user} /> : section === 'vehicles' ? <VehiclesDirectory user={auth.user} /> : <Imports onChanged={refresh} workspaceSource={workspaceSource} />}
         {calendarOpened ? <div hidden={section !== 'calendar'}><Calendar key={auth.user.id} userId={auth.user.id} active={section === 'calendar' && selected === null && deliveryPage === null} refreshKey={refreshKey} onOpen={openDelivery} onOpenRoute={openRouteDraft} /></div> : null}
-        {decisionsOpened ? <div hidden={section !== 'decisions'}><DispatcherQueue active={section === 'decisions' && selected === null && deliveryPage === null} refreshKey={refreshKey} onOpenDelivery={openDeliveryPage} onOpenRouteDraft={openRouteDraft} /></div> : null}
         <footer className="page-footer">{t('metadataTitle')} <span>{t('footer')}</span></footer>
       </div>
     {deliveryPage ? <div className="page-content pb-8">

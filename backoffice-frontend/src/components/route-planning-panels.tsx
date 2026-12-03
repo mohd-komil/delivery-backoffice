@@ -430,7 +430,7 @@ const roadMessages = {
   no_route: 'roadNoRoute', snap_too_far: 'roadSnapTooFar',
 } as const;
 
-export function RouteTimeline({ preview, pointName, stale, loading, roadLoading, roadStatus, onRoadRetry, error }: {
+export function RouteTimeline({ preview, pointName, stale, loading, roadLoading, roadStatus, onRoadRetry, error, compact = false }: {
   preview?: RoutePreview;
   pointName: (id: string) => string;
   stale: boolean;
@@ -439,10 +439,12 @@ export function RouteTimeline({ preview, pointName, stale, loading, roadLoading,
   roadStatus?: keyof typeof roadMessages;
   onRoadRetry: () => void;
   error: unknown;
+  compact?: boolean;
 }) {
   const t = useTranslations('routes');
   const locale = useLocale();
   const timeline = preview?.timeline;
+  const showValue = (value: string | number | null) => !compact || value !== null;
   const time = (instant: string | null) => instant ? formatDateTime(instant, locale) : '—';
   const minutes = (count: number | null) => count === null ? '—' : t('minutes', { count });
   const travel = (count: number | null, source: 'demo' | 'local_demo' | 'manual' | 'google' | 'osrm' | null) => {
@@ -452,58 +454,72 @@ export function RouteTimeline({ preview, pointName, stale, loading, roadLoading,
     return count === null ? t('unknownTravel') : minutes(count);
   };
 
-  return <Card className="grid min-w-0 gap-4 border-info-foreground/30 p-4 sm:p-5" aria-busy={loading} data-route-timeline>
-    <div><h2 className="text-base font-semibold">{t('timeline')}</h2><p className="mt-1 text-xs text-muted-foreground">{t('estimateHelp')}</p></div>
-    {error ? <Notice tone="error">{errorMessage(error, locale)}</Notice> : null}
-    <div className="flex min-h-4 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+  const stops = timeline?.stops.map((stop, index) => ({ stop, position: index + 1 })).filter(({ stop }) => !compact
+    || stop.eta !== null || stop.workEndAt !== null || stop.travelMinutes !== null || stop.waitMinutes !== null) ?? [];
+  const hasReturn = timeline && (showValue(timeline.returnAt) || showValue(timeline.returnDepartAt) || showValue(timeline.returnTravelMinutes));
+  const hasSchedule = timeline && (stops.length > 0 || hasReturn || timeline.totalMinutes !== null);
+  const errorNotice = error ? <Notice tone="error">{errorMessage(error, locale)}</Notice> : null;
+  const content = <div className="grid min-w-0 gap-4" aria-busy={loading} data-route-timeline>
+    {!compact ? <div><h2 className="text-base font-semibold">{t('timeline')}</h2><p className="mt-1 text-xs text-muted-foreground">{t('estimateHelp')}</p></div> : null}
+    {!compact ? errorNotice : null}
+    {(!compact || loading || roadStatus) ? <div className="flex min-h-4 flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <p role="status">{loading ? t(roadLoading ? 'roadLoading' : 'calculating') : roadStatus ? t(roadMessages[roadStatus]) : null}</p>
       {!loading && roadStatus === 'unavailable' ? <Button type="button" size="sm" variant="outline" onClick={onRoadRetry}>{t('roadRetry')}</Button> : null}
-    </div>
+    </div> : null}
     {timeline ? <>
       {stale && preview ? <p role="status" className="rounded-md border border-warning-foreground/25 bg-warning px-3 py-2 text-xs text-warning-foreground">{t('previousTimeline')}</p> : null}
-      {timeline.totalMinutes === null && !stale ? <Notice>{t('missingLegHelp')}</Notice> : null}
+      {timeline.totalMinutes === null && !stale && !compact ? <Notice>{t('missingLegHelp')}</Notice> : null}
       {!stale && preview?.warnings.length ? <Notice><ul className="grid gap-2 text-xs">{preview.warnings.map((warning) => <li key={JSON.stringify([warning.fromPointId, warning.toPointId])}>
         <p className="break-words font-medium">{pointName(warning.fromPointId)} → {pointName(warning.toPointId)}</p>
         <p>{t(warning.code === 'manual_estimate_stale' ? 'manualStale' : 'manualUnverified')}</p>
       </li>)}</ul></Notice> : null}
-      <div className="grid gap-3 rounded-md border border-info-foreground/30 bg-info p-3 sm:grid-cols-2">
+      {!compact || hasSchedule ? <><div className="grid gap-3 rounded-md border border-info-foreground/30 bg-info p-3 sm:grid-cols-2">
         <div><p className="text-xs font-medium text-info-foreground">{t('departure')}</p><p className="mt-1 break-words text-xs">{pointName(timeline.startPointId)}</p><time dateTime={timeline.departAt} className="mt-1 block font-mono text-sm font-medium tabular-nums">{time(timeline.departAt)}</time></div>
-        <div><p className="text-xs font-medium text-info-foreground">{t('estimatedReturn')}</p><p className="mt-1 break-words text-xs">{pointName(timeline.endPointId)}</p><time dateTime={timeline.returnAt ?? undefined} className="mt-1 block font-mono text-sm font-medium tabular-nums">{time(timeline.returnAt)}</time></div>
+        {showValue(timeline.returnAt) ? <div><p className="text-xs font-medium text-info-foreground">{t('estimatedReturn')}</p><p className="mt-1 break-words text-xs">{pointName(timeline.endPointId)}</p><time dateTime={timeline.returnAt ?? undefined} className="mt-1 block font-mono text-sm font-medium tabular-nums">{time(timeline.returnAt)}</time></div> : null}
       </div>
       <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {[
-          { label: t('total'), value: minutes(timeline.totalMinutes) },
-          { label: t('travel'), value: minutes(timeline.travelMinutes) },
-          { label: t('onsite'), value: minutes(timeline.workMinutes) },
-          { label: t('waiting'), value: minutes(timeline.waitingMinutes) },
-        ].map(({ label, value }) => <div key={label} className="rounded-md border border-border p-2">
-          <dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 font-mono text-sm font-medium tabular-nums">{value}</dd>
+          { label: t('total'), value: timeline.totalMinutes },
+          { label: t('travel'), value: timeline.travelMinutes },
+          { label: t('onsite'), value: timeline.workMinutes },
+          { label: t('waiting'), value: timeline.waitingMinutes },
+        ].filter(({ value }) => showValue(value)).map(({ label, value }) => <div key={label} className="rounded-md border border-border p-2">
+          <dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 font-mono text-sm font-medium tabular-nums">{minutes(value)}</dd>
         </div>)}
       </dl>
-      <p className="text-xs text-muted-foreground">{t('totalFormula')}</p>
-      <ol className="grid gap-2">{timeline.stops.map((stop, index) => <li key={stop.deliveryId} className="grid gap-1 rounded-md border border-border p-3">
-        <div className="flex flex-wrap items-center gap-2"><strong className="text-sm font-medium">{index + 1}. {pointName(stop.deliveryId)}</strong>{stop.late ? <span className="badge danger">{t('late')}</span> : null}</div>
+      {!compact ? <p className="text-xs text-muted-foreground">{t('totalFormula')}</p> : null}
+      {stops.length ? <ol className="grid gap-2">{stops.map(({ stop, position }) => <li key={stop.deliveryId} value={position} className="grid gap-1 rounded-md border border-border p-3">
+        <div className="flex flex-wrap items-center gap-2"><strong className="text-sm font-medium">{position}. {pointName(stop.deliveryId)}</strong>{stop.late ? <span className="badge danger">{t('late')}</span> : null}</div>
         <p className="break-words text-xs text-muted-foreground">{t('travelFrom', { name: pointName(stop.fromPointId) })}</p>
         <dl className="grid gap-1 text-xs sm:grid-cols-[auto_minmax(0,1fr)]">
-          <dt className="text-muted-foreground">{t('legDeparture')}</dt><dd className="font-mono tabular-nums">{time(stop.travelStartAt)}</dd>
-          <dt className="text-muted-foreground">{t('travel')}</dt><dd>{travel(stop.travelMinutes, stop.travelSource)}</dd>
-          <dt className="text-muted-foreground">{t('eta')}</dt><dd className="font-mono tabular-nums">{time(stop.eta)}</dd>
-          <dt className="text-muted-foreground">{t('onsite')}</dt><dd>{minutes(stop.workMinutes)}</dd>
-          <dt className="text-muted-foreground">{t('workStarts')}</dt><dd className="font-mono tabular-nums">{time(stop.workStartAt)}</dd>
-          <dt className="text-muted-foreground">{t('workEnds')}</dt><dd className="font-mono tabular-nums">{time(stop.workEndAt)}</dd>
-          {stop.waitMinutes ? <><dt className="text-muted-foreground">{t('waiting')}</dt><dd>{minutes(stop.waitMinutes)}</dd></> : null}
-          {stop.windowStatus === 'confirmed' ? <><dt className="text-muted-foreground">{t('confirmedWindow')}</dt><dd>{time(stop.windowStart)} → {time(stop.windowEnd)}</dd></> : null}
+          {showValue(stop.travelStartAt) ? <><dt className="text-muted-foreground">{t('legDeparture')}</dt><dd className="font-mono tabular-nums">{time(stop.travelStartAt)}</dd></> : null}
+          {showValue(stop.travelMinutes) ? <><dt className="text-muted-foreground">{t('travel')}</dt><dd>{travel(stop.travelMinutes, stop.travelSource)}</dd></> : null}
+          {showValue(stop.eta) ? <><dt className="text-muted-foreground">{t('eta')}</dt><dd className="font-mono tabular-nums">{time(stop.eta)}</dd></> : null}
+          {showValue(stop.workMinutes) ? <><dt className="text-muted-foreground">{t('onsite')}</dt><dd>{minutes(stop.workMinutes)}</dd></> : null}
+          {showValue(stop.workStartAt) ? <><dt className="text-muted-foreground">{t('workStarts')}</dt><dd className="font-mono tabular-nums">{time(stop.workStartAt)}</dd></> : null}
+          {showValue(stop.workEndAt) ? <><dt className="text-muted-foreground">{t('workEnds')}</dt><dd className="font-mono tabular-nums">{time(stop.workEndAt)}</dd></> : null}
+          {stop.waitMinutes !== null && (compact || stop.waitMinutes > 0) ? <><dt className="text-muted-foreground">{t('waiting')}</dt><dd>{minutes(stop.waitMinutes)}</dd></> : null}
+          {stop.windowStatus === 'confirmed' && showValue(stop.windowStart) && showValue(stop.windowEnd) ? <><dt className="text-muted-foreground">{t('confirmedWindow')}</dt><dd>{time(stop.windowStart)} → {time(stop.windowEnd)}</dd></> : null}
         </dl>
-        {stop.windowStatus === 'ambiguous' ? <p className="mt-1 text-xs text-warning-foreground">{t('ambiguousWindow')}</p> : null}
-      </li>)}</ol>
-      <div className="rounded-md border border-border p-3">
+        {!compact && stop.windowStatus === 'ambiguous' ? <p className="mt-1 text-xs text-warning-foreground">{t('ambiguousWindow')}</p> : null}
+      </li>)}</ol> : null}
+      {hasReturn ? <div className="rounded-md border border-border p-3">
         <p className="text-xs font-medium text-muted-foreground">{t('returnLeg')}</p>
-        <p className="mt-1 text-xs">{t('lastWorkEnds')} · <time dateTime={timeline.returnDepartAt ?? undefined} className="font-mono tabular-nums">{time(timeline.returnDepartAt)}</time></p>
-        <p className="mt-1 text-xs text-muted-foreground">{travel(timeline.returnTravelMinutes, timeline.returnTravelSource)}</p>
-        <p className="mt-1 break-words text-sm font-medium">{pointName(timeline.endPointId)} · <time dateTime={timeline.returnAt ?? undefined} className="font-mono tabular-nums">{time(timeline.returnAt)}</time></p>
-      </div>
-      <p className="text-xs text-muted-foreground">{t('windowHelp')}</p>
-    </> : !loading && !error ? <p className="text-sm text-muted-foreground">{t('emptyTimeline')}</p> : null}
-  </Card>;
+        {showValue(timeline.returnDepartAt) ? <p className="mt-1 text-xs">{t('lastWorkEnds')} · <time dateTime={timeline.returnDepartAt ?? undefined} className="font-mono tabular-nums">{time(timeline.returnDepartAt)}</time></p> : null}
+        {showValue(timeline.returnTravelMinutes) ? <p className="mt-1 text-xs text-muted-foreground">{travel(timeline.returnTravelMinutes, timeline.returnTravelSource)}</p> : null}
+        {showValue(timeline.returnAt) ? <p className="mt-1 break-words text-sm font-medium">{pointName(timeline.endPointId)} · <time dateTime={timeline.returnAt ?? undefined} className="font-mono tabular-nums">{time(timeline.returnAt)}</time></p> : null}
+      </div> : null}</> : null}
+      {!compact ? <p className="text-xs text-muted-foreground">{t('windowHelp')}</p> : null}
+    </> : !compact && !loading && !error ? <p className="text-sm text-muted-foreground">{t('emptyTimeline')}</p> : null}
+  </div>;
+  if (!compact) return <Card className="min-w-0 border-info-foreground/30 p-4 sm:p-5">{content}</Card>;
+
+  return <>
+    {errorNotice}
+    {hasSchedule || (preview?.warnings.length && !stale) ? <details className="rounded-lg border border-border bg-card p-4">
+      <summary className="cursor-pointer rounded-sm text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">{t('timeline')}</summary>
+      <div className="mt-3">{content}</div>
+    </details> : null}
+  </>;
 }
 

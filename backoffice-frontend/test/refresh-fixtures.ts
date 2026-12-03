@@ -4,7 +4,6 @@ import { LocaleProvider } from '../src/components/locale-provider';
 import { Toaster } from '../src/components/ui/sonner';
 import { defaultLocale, type Locale } from '../src/i18n/config';
 import { messagesForLocale } from '../src/i18n/messages';
-import type { DispatcherDetail, DispatcherList, DispatcherOwner } from '../src/lib/dispatcher';
 import type { Root } from 'react-dom/client';
 import { JSDOM, VirtualConsole } from 'jsdom';
 import {
@@ -67,9 +66,6 @@ export class ApiFixture {
   readonly participantCalendars = new Map<string, unknown>();
   availableParticipants: AvailableParticipant[] = [];
   imports: ImportRun[] = [];
-  dispatcherList: DispatcherList | null = null;
-  dispatcherOwners: DispatcherOwner[] = [];
-  readonly dispatcherDetails = new Map<string, DispatcherDetail>();
 
   defer(pathname: string, method = 'GET', search?: string) {
     const listeners: Array<(response: Response) => void> = [];
@@ -98,9 +94,6 @@ export class ApiFixture {
     if (plan) { plan.called = true; return plan.promise; }
     if (method !== 'GET') throw new Error(`Unexpected test mutation: ${method} ${call.pathname}`);
     if (call.pathname === '/auth/me') return Response.json(user);
-    if (call.pathname === '/dispatcher/queue' && this.dispatcherList) return Response.json(this.dispatcherList);
-    if (call.pathname === '/dispatcher/owners') return Response.json(this.dispatcherOwners);
-    if (call.pathname.startsWith('/dispatcher/queue/') && this.dispatcherDetails.has(call.pathname)) return Response.json(this.dispatcherDetails.get(call.pathname));
     if (call.pathname === '/health') return Response.json({ status: 'ok', sourceKind: 'synthetic' });
     if (/^\/deliveries\/[0-9a-f-]+\/appointments\/[0-9a-f-]+\/confirmation-email$/u.test(call.pathname)) return Response.json({
       state: 'disabled', recipient: null, sentAt: null, expiresAt: null, confirmedAt: null, canResend: false, nextRetryAt: null, error: null,

@@ -57,6 +57,39 @@ void test('an unchanged OSRM order still identifies the comparison as road based
   } finally { await page.close(); }
 });
 
+void test('an uncalculated comparison shows one status and groups repeated findings by stop', async () => {
+  const baseline = preview();
+  const sharedFinding = { severity: 'unknown', code: 'crew_missing', message: 'Select a crew for the complete trip.' };
+  const stopFinding = { severity: 'unknown', code: 'customer_window', message: 'Confirm the customer window.' };
+  const incomplete = routePreviewSchema.parse({ ...baseline,
+    feasibility: { ...baseline.feasibility, status: 'insufficient_data', findings: [sharedFinding,
+      { ...stopFinding, deliveryId: second }, { ...stopFinding, deliveryId: first }] },
+    timeline: { ...baseline.timeline, returnDepartAt: null, returnAt: null, returnTravelMinutes: null,
+      returnTravelSource: null, travelMinutes: null, workMinutes: null, waitingMinutes: null, totalMinutes: null,
+      stops: [first, second].map((deliveryId) => ({ deliveryId, fromPointId: 'warehouse', travelStartAt: null,
+        travelMinutes: null, travelSource: null, eta: null, workStartAt: null, workEndAt: null, workMinutes: null,
+        waitMinutes: null, late: null, windowStart: null, windowEnd: null, windowStatus: 'none' })) },
+  });
+  const api = new ApiFixture();
+  api.defer('/routes/suggest-order', 'POST').reply({ status: 'insufficient_data', objective: 'travel_minutes', current: incomplete,
+    suggested: null, deliveryIds: [first, second], travelMinutesSaved: null, totalMinutesSaved: null, evaluatedOrders: 1 });
+  const page = await domHarness(api);
+  try {
+    const { RouteOrderSuggestion } = await import('../src/components/route-order-suggestion');
+    await page.render(createElement(RouteOrderSuggestion, { input, preview: routePreviewSchema.parse({ ...incomplete,
+      feasibility: { ...incomplete.feasibility, findings: [sharedFinding] } }),
+    previewStale: false, revision: 0, pointName: (id: string) => id, onApply: () => undefined }));
+    await click(button(page.container, 'Suggest stop order'));
+    await waitFor(() => page.container.textContent?.includes('Schedule not calculated') === true, 'compact comparison');
+    assert.doesNotMatch(page.container.textContent ?? '', /ETA|Waiting|Work ends|—|Select a crew/);
+    const findings = page.container.querySelector('details');
+    assert.ok(findings);
+    assert.equal(findings.open, false);
+    assert.equal(findings.querySelectorAll('li').length, 1);
+    assert.match(findings.querySelector('li')?.textContent ?? '', /Confirm the customer window\.Stops 1, 2/);
+  } finally { await page.close(); }
+});
+
 for (const changed of [false, true]) {
   void test(`proposed order requires explicit apply and fresh constraints (changed=${String(changed)})`, async () => {
     const api = new ApiFixture();

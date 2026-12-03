@@ -7,7 +7,7 @@ import { routeRoadPaths, type RouteRoad } from '@/lib/route-road';
 import { Button } from './ui/button';
 import { DemoPointLabel } from './demo-point-label';
 
-export function RouteWorkspaceMap({ points, selectedKey, onSelect, road, roadLoading = false, routeVersion }: { points: RouteCanvasPoint[]; selectedKey: string; onSelect: (key: string) => void; road?: RouteRoad | null; roadLoading?: boolean; routeVersion?: number }) {
+export function RouteWorkspaceMap({ points, selectedKey, onSelect, road, roadLoading = false, routeVersion, compact = false }: { points: RouteCanvasPoint[]; selectedKey: string; onSelect: (key: string) => void; road?: RouteRoad | null; roadLoading?: boolean; routeVersion?: number; compact?: boolean }) {
   const t = useTranslations('routes');
   const format = useFormatter();
   const entrance = useTranslations('entranceReview');
@@ -67,9 +67,13 @@ export function RouteWorkspaceMap({ points, selectedKey, onSelect, road, roadLoa
         <p>{t('roadNetworkHelp')}</p>
         {snapDistance > 0 ? <p>{t('roadSnapHelp', { meters: format.number(snapDistance, { maximumFractionDigits: 0 }) })}</p> : null}
         {readyRoad.dataVersion || readyRoad.calculatedAt ? <p>{[readyRoad.dataVersion, readyRoad.calculatedAt ? format.dateTime(new Date(readyRoad.calculatedAt), { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Rome' }) : null].filter(Boolean).join(' · ')}</p> : null}
-        {readyRoad.attribution ? <p>{readyRoad.attribution}</p> : null}</> : <p role="status">{t(statusKey)}</p>}
-      {missing > 0 ? <p role="status">{t('mapMissingPoints', { count: missing })}</p> : null}
+        {readyRoad.attribution ? <p>{readyRoad.attribution}</p> : null}</> : <p role="status">{compact && missing > 0 ? t('mapScheduleMissingPoints', { count: missing }) : t(statusKey)}</p>}
+      {!compact && missing > 0 ? <p role="status">{t('mapMissingPoints', { count: missing })}</p> : null}
       {tileFailure ? <p role="status" className="text-warning-foreground">{t('workspaceTilesError')}</p> : null}</div> : null}
-    {demoLabels.length > 0 ? <div className="grid gap-1 border-t border-border bg-warning/30 px-4 py-3 text-xs"><p>{entrance('demoHelp')}</p>{demoLabels.map((label) => <DemoPointLabel key={label} label={label} />)}</div> : null}
+    {demoLabels.length > 0 ? compact ? <details className="border-t border-border bg-warning/30 px-4 py-2 text-xs">
+      <summary className="cursor-pointer rounded-sm py-1 font-medium text-warning-foreground focus-visible:outline-2 focus-visible:outline-ring">{t('mapDemoPoints', { count: demoLabels.length })}</summary>
+      <p className="mt-1">{entrance('demoHelp')}</p>
+      <ul className="mt-2 grid gap-1">{demoLabels.map((label) => <li key={label}><DemoPointLabel label={label} /></li>)}</ul>
+    </details> : <div className="grid gap-1 border-t border-border bg-warning/30 px-4 py-3 text-xs"><p>{entrance('demoHelp')}</p>{demoLabels.map((label) => <DemoPointLabel key={label} label={label} />)}</div> : null}
   </section>;
 }

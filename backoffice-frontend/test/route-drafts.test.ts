@@ -150,7 +150,9 @@ void test('a failed preview preserves edited map pins without promoting earlier 
     assert.ok(pin);
     assert.equal(pin.lat, 38.25); assert.equal(pin.lng, 15.25);
     assert.equal(api.calls.some(({ method }) => method === 'PATCH'), false);
-    assert.match(document.querySelector('[data-route-workspace]')?.textContent ?? '', /Previous calculation shown/);
+    const workspace = document.querySelector('[data-route-workspace]');
+    assert.ok(workspace);
+    assert.doesNotMatch(workspace.textContent ?? '', /Previous calculation shown|ETA|Work ends/);
   } finally {
     await page.close();
     if (svg) Object.defineProperty(leaflet.Browser, 'svg', svg);
@@ -311,6 +313,8 @@ void test('reorder and Refresh retain the timeline and editor; manual zero binds
     await openRouteTab(document, 'Map and schedule');
     const timeline = document.querySelector('[data-route-timeline]');
     assert.ok(timeline);
+    assert.equal(timeline.closest('details')?.open, false);
+    await openDisclosure(document, 'Route timeline');
     assert.match(timeline.textContent ?? '', /09:00/);
     assert.match(timeline.textContent ?? '', /11:30/);
     assert.match(timeline.textContent ?? '', /Local approximation/);
