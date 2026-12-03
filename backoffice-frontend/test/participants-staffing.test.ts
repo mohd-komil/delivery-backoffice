@@ -50,11 +50,18 @@ void test('successful crew assignment closes its dialog and preserves the draft 
       id: deliveryId, user, refreshKey, onClose: () => undefined, onChanged: () => undefined,
     }));
     await render(0);
-    const document = page.dom.window.document; await waitFor(() => document.querySelector('.panel-meta') !== null, 'delivery');
-    const overviewTab = button(document, 'Overview'); const visitsTab = button(document, 'Visits & tasks');
-    assert.equal(overviewTab.getAttribute('aria-pressed'), 'true'); assert.equal(visitsTab.getAttribute('aria-pressed'), 'false');
-    await click(visitsTab); assert.equal(overviewTab.getAttribute('aria-pressed'), 'false'); assert.equal(visitsTab.getAttribute('aria-pressed'), 'true');
-    const manageLabel = 'Assign crews & task snapshots'; const schedulingTrigger = button(document, manageLabel);
+    const document = page.dom.window.document; await waitFor(() => document.querySelector('.delivery-drawer-content') !== null, 'delivery');
+    const overview = button(document, 'Overview');
+    const visits = button(document, 'Visits & tasks');
+    assert.equal(overview.getAttribute('aria-expanded'), 'false');
+    assert.equal(visits.getAttribute('aria-expanded'), 'false');
+    await click(visits);
+    assert.equal(overview.getAttribute('aria-expanded'), 'false');
+    assert.equal(visits.getAttribute('aria-expanded'), 'true');
+    const visitDetails = document.querySelector('.detail-tab-visits');
+    assert.ok(visitDetails);
+    const manageLabel = 'Assign crews & task snapshots';
+    const schedulingTrigger = button(visitDetails, manageLabel);
     schedulingTrigger.focus();
     assert.equal(schedulingTrigger.getAttribute('aria-haspopup'), 'dialog'); await click(schedulingTrigger);
     const editor = dialogWithTitle(document, manageLabel);
@@ -82,7 +89,7 @@ void test('successful crew assignment closes its dialog and preserves the draft 
     const assigned = appointmentSchema.parse({ ...appointment, assignments: [{ id: assignmentA, crewId: crewA, crewName: 'DEMO crew A', people: [{ id: personC, name: 'DEMO replacement', external: false }], tasks: [{ id: '60000000-0000-4000-8000-000000000041', templateId, title: template.title, severity: template.severity, order: template.order, checklist: [{ id: '60000000-0000-4000-8000-000000000042', label: 'DEMO collapse check', done: false, waiver: null }] }] }] });
     await act(async () => { retry.reply({ ...api.detail, delivery: { ...api.detail.delivery, version: 2, appointments: [assigned] }, progress: 'assigned', coverage: { assigned: 1, total: 1 } }); });
     await waitFor(() => !editor.isConnected && document.activeElement === schedulingTrigger, 'confirmed assignment closes its dialog and restores focus');
-    assert.equal(visitsTab.getAttribute('aria-pressed'), 'true');
+    assert.equal(visits.getAttribute('aria-expanded'), 'true');
     const checklist = Array.from(document.querySelectorAll('button[aria-expanded="false"]')).find((entry) => entry.textContent?.includes('Crew and checklist details'));
     assert.ok(checklist instanceof page.dom.window.HTMLButtonElement, 'Checklist details are collapsed after assignment');
     await click(checklist);

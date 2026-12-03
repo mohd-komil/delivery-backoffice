@@ -18,6 +18,8 @@ The route responsible participant is explicitly derived from the first stop's re
 
 `GET /crew/routes` and `GET /crew/routes/:id` expose the current ordered stops, reviewed work/timing, destination and saved entrance, resource snapshots, responsible participant, current customer confirmation, and server-owned action capabilities. Existing standalone visits remain available separately; routed visits have a route link and a start blocker code.
 
+Crew route reads, action responses and action replays share one server-side response contract. Crew sees route event times, actual return, and the display name of the person who recorded an event. Free-text event notes, dispatcher reconciliation, warehouse receipts, and full route history are available through the staff routes. Deploy the matching Crew frontend and backend versions together.
+
 Crew commands:
 
 - `POST /crew/routes/:id/depart`: `{version, requestId}`. The next stop must be booked, reviewed and customer-confirmed. Later stops need their own confirmation before starting.

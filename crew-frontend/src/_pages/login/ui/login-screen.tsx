@@ -13,9 +13,10 @@ import { ResourceError } from '@/shared/ui/resource-feedback';
 
 export function LoginScreen() {
   const t = useTranslations('crew');
+  const offlineText = useTranslations('offline');
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<'invalidCredentials' | 'rateLimited' | null>(null);
+  const [error, setError] = useState<'invalidCredentials' | 'rateLimited' | 'storage' | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<number | null>(null);
   useEffect(() => {
     const offline = () => setConnectionStatus(0);
@@ -47,7 +48,8 @@ export function LoginScreen() {
       return;
     }
 
-    if (result.status === 429) setError('rateLimited');
+    if (result.code === 'OFFLINE_STORAGE_FAILED') setError('storage');
+    else if (result.status === 429) setError('rateLimited');
     else if ([400, 401, 403].includes(result.status)) setError('invalidCredentials');
     else setConnectionStatus(result.status);
     setSubmitting(false);
@@ -66,7 +68,7 @@ export function LoginScreen() {
       </div>
       <form className="panel login-form" method="post" aria-busy={submitting} onSubmit={(event) => void submit(event)}>
         {connectionStatus !== null ? <ResourceError status={connectionStatus} /> : null}
-        {error ? <Notice>{t(error)}</Notice> : null}
+        {error ? <Notice>{error === 'storage' ? offlineText('storage') : t(error)}</Notice> : null}
         <label className="field" htmlFor="crew-login">
           <span>{t('username')}</span>
           <input id="crew-login" name="login" required autoComplete="username" autoCapitalize="none" spellCheck={false} enterKeyHint="next" maxLength={128} />

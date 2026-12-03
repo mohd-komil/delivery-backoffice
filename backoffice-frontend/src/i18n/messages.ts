@@ -30,6 +30,7 @@ import * as dispatcher from './messages/dispatcher';
 import * as planning from './messages/planning';
 import * as operationsFlow from './messages/operations-flow';
 import * as routeChecks from './messages/route-checks';
+import * as routeDayWork from './messages/route-day-work';
 import * as routePublication from './messages/route-publication';
 import * as routeOperations from './messages/route-operations';
 import * as signatureRefusal from './messages/signature-refusal';
@@ -69,6 +70,7 @@ export function messagesForLocale(locale: Locale) {
     planning: planning[locale],
     operationsFlow: operationsFlow[locale],
     routeChecks: routeChecks[locale],
+    routeDayWork: routeDayWork[locale],
     routePublication: routePublication[locale],
     routeOperations: routeOperations[locale],
     signatureRefusal: signatureRefusal[locale],

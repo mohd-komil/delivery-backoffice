@@ -9,7 +9,14 @@ const serviceOperations: Record<Service, readonly Operation[]> = {
   delivery_installation: ['delivery', 'installation'],
   installation_only: ['installation'],
   collection_only: ['collection'],
+  delivery_installation_collection: ['delivery', 'installation', 'collection'],
 };
+
+export function installationUsesDeliveryStock(service: Service | null | undefined): boolean {
+  if (!service) return false;
+  const operations = serviceOperations[service];
+  return operations.includes('delivery') && operations.includes('installation');
+}
 
 export type FinishLineQuantity = {
   sourceLineId: number;

@@ -20,6 +20,16 @@ function isCrewLanOrigin(value: string) {
     && isIP(origin.hostname) === 4 && isInternalLanHost(origin.hostname);
 }
 
+export function isExactHttpsOrigin(value: string): boolean {
+  const url = parseUrl(value);
+  if (!url || url.protocol !== 'https:' || url.origin !== value || url.port === '0') return false;
+  const hostname = url.hostname;
+  if (hostname === '0.0.0.0' || hostname === '[::]') return false;
+  // URL validates IP literals. DNS names may not include wildcards or empty labels.
+  return hostname.startsWith('[') || (hostname.length <= 253
+    && hostname.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)));
+}
+
 const Environment = z.object({
   BACKOFFICE_RUNTIME: z.enum(['host', 'docker']).default('host'),
   BACKOFFICE_TEST: z.enum(['0', '1']).default('0'),
@@ -44,22 +54,26 @@ const Environment = z.object({
     'https://127.0.0.1:3002', 'https://localhost:3002',
     'http://127.0.0.1:3012', 'http://localhost:3012',
     'http://127.0.0.1:3032', 'http://localhost:3032',
-  ]).or(z.string().refine(isCrewLanOrigin, 'Use an exact approved loopback origin or http://RFC1918-IPv4:3032')).default('http://127.0.0.1:3002'),
+  ]).or(z.string().refine((value) => isCrewLanOrigin(value) || isExactHttpsOrigin(value),
+    'Use an exact HTTPS origin, an approved loopback origin, or http://RFC1918-IPv4:3032')).default('http://127.0.0.1:3002'),
   CREW_LAN_ORIGIN: z.string().refine(isCrewLanOrigin, 'Use an exact http://RFC1918-IPv4:3032 origin').optional(),
 }).superRefine((environment, context) => {
   if (environment.FRONTEND_ORIGIN.endsWith(':3010') && environment.BACKOFFICE_TEST !== '1') {
     context.addIssue({ code: 'custom', path: ['FRONTEND_ORIGIN'], message: 'The publication browser-demo origin requires the isolated test runtime' });
   }
-  if (environment.CREW_FRONTEND_ORIGIN.endsWith(':3012') && environment.BACKOFFICE_TEST !== '1') {
+  if (environment.CREW_FRONTEND_ORIGIN.startsWith('http:') && environment.CREW_FRONTEND_ORIGIN.endsWith(':3012') && environment.BACKOFFICE_TEST !== '1') {
     context.addIssue({ code: 'custom', path: ['CREW_FRONTEND_ORIGIN'], message: 'The route Crew browser-demo origin requires the isolated test runtime' });
   }
   for (const [key, port] of [['FRONTEND_ORIGIN', ':3030'], ['CREW_FRONTEND_ORIGIN', ':3032']] as const) {
-    if (environment[key].endsWith(port) && environment.ODOO_SOURCE_MODE !== 'odoo18') {
+    if (environment[key].startsWith('http:') && environment[key].endsWith(port) && environment.ODOO_SOURCE_MODE !== 'odoo18') {
       context.addIssue({ code: 'custom', path: [key], message: 'The source integration browser origin requires explicit Odoo 18 mode' });
     }
   }
   if (environment.CREW_LAN_ORIGIN !== undefined && environment.ODOO_SOURCE_MODE !== 'odoo18') {
     context.addIssue({ code: 'custom', path: ['CREW_LAN_ORIGIN'], message: 'The Crew LAN origin requires explicit Odoo 18 mode' });
+  }
+  if (environment.CREW_LAN_ORIGIN !== undefined && environment.CREW_FRONTEND_ORIGIN.startsWith('https:')) {
+    context.addIssue({ code: 'custom', path: ['CREW_LAN_ORIGIN'], message: 'An HTTPS Crew origin requires HTTPS for all Crew access' });
   }
   const targets = [
     ['DATABASE_URL', environment.DATABASE_URL, '/delivery_backoffice'],

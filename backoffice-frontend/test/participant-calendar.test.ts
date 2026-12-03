@@ -228,10 +228,14 @@ void test('calendar refresh keeps an already open real delivery panel and its un
     await click(button(document, 'Week')); await ready(page); await chooseDate(page, '2026-11-03');
     const visit = document.querySelector(`.participant-visits article[data-appointment-id="${appointmentId}"]`); assert.ok(visit);
     await click(button(visit, 'Open delivery'));
-    await waitFor(() => document.querySelector('.delivery-panel') !== null, 'focused visit panel');
+    await waitFor(() => document.querySelector('.delivery-drawer-content') !== null, 'focused visit panel');
     const focused = document.querySelector('.delivery-panel'); assert.ok(focused);
-    assert.equal(button(focused, 'Visits & tasks').getAttribute('aria-pressed'), 'true');
-    await click(button(focused, 'Overview'));
+    const visits = button(focused, 'Visits & tasks');
+    assert.equal(visits.getAttribute('aria-expanded'), 'true');
+    const overview = button(focused, 'Overview');
+    await click(overview);
+    assert.equal(overview.getAttribute('aria-expanded'), 'true');
+    assert.equal(visits.getAttribute('aria-expanded'), 'true');
     await waitFor(() => document.querySelector('.delivery-panel textarea[name="notes"]') !== null, 'real delivery panel');
     const panel = document.querySelector('.delivery-panel'); const body = panel?.querySelector('.panel-body'); const notes = panel?.querySelector('textarea[name="notes"]');
     assert.ok(panel); assert.ok(body instanceof page.dom.window.HTMLElement); assert.ok(notes instanceof page.dom.window.HTMLTextAreaElement);

@@ -13,6 +13,8 @@ import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Input } from './ui/input';
 
+export const nearbyWorkHeadingId = 'delivery-nearby-work';
+
 type SearchResult = { query: string; revision: string; retry: number; data?: { work: RouteJobs; points: RoutePoint[] }; error?: unknown };
 type SaveIntent = { key: string; body: RouteDraftInput & { requestId: string } };
 
@@ -20,10 +22,12 @@ function hasUnreservedWork(job: RouteJob) {
   return job.planningStatus !== 'unavailable' && job.hasAvailableRemaining !== false && job.remaining.length > 0;
 }
 
-export function InboxNearbyWork({ deliveryId, revision, needsService = false, onOpenDraft }: {
+export function InboxNearbyWork({ deliveryId, revision, needsService = false, onReviewService, onReviewAddress, onOpenDraft }: {
   deliveryId: string;
   revision: string;
   needsService?: boolean;
+  onReviewService?: () => void;
+  onReviewAddress?: () => void;
   onOpenDraft: (id: string) => void;
 }) {
   const t = useTranslations('inboxNearby');
@@ -111,7 +115,7 @@ export function InboxNearbyWork({ deliveryId, revision, needsService = false, on
   return <Card className="mb-5 gap-0 overflow-hidden border-info-foreground/30 py-0" role="region" aria-label={t('title')}>
     <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border bg-info p-4">
       <div className="min-w-0 flex-1">
-        <h3 className="flex items-center gap-2 text-sm font-semibold"><span className="detail-heading-icon info"><DetailIcon name="location" /></span>{t('title')}</h3>
+        <h3 id={nearbyWorkHeadingId} tabIndex={-1} className="delivery-page-anchor flex items-center gap-2 text-sm font-semibold"><span className="detail-heading-icon info"><DetailIcon name="location" /></span>{t('title')}</h3>
         {!needsService ? <p className="mt-2 max-w-prose text-xs text-muted-foreground">{t('description')}</p> : null}
       </div>
       {!needsService ? <>
@@ -125,6 +129,7 @@ export function InboxNearbyWork({ deliveryId, revision, needsService = false, on
       <Notice>
         <p className="font-medium text-foreground">{t('serviceRequired')}</p>
         <p className="mt-1">{t('serviceRequiredHelp', { editDefault: deliveryText('editDefaultService'), editLine: deliveryText('editLineService') })}</p>
+        {onReviewService ? <Button type="button" size="sm" variant="outline" className="mt-2" onClick={onReviewService}>{deliveryText('drawerReviewWork')}</Button> : null}
       </Notice>
     </div> : <div className="grid gap-3 p-4">
       {anchor ? <div className="rounded-md border border-border bg-muted/35 p-3">
@@ -138,10 +143,14 @@ export function InboxNearbyWork({ deliveryId, revision, needsService = false, on
         {availableJobs.length > 0 ? <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={() => setSelectedIds(selectedJobs.length ? [] : availableJobs.slice(0, 29).map((job) => job.deliveryId))}>{selectedJobs.length ? t('clearSelection') : t('selectNearest', { count: Math.min(29, availableJobs.length) })}</Button> : null}
       </div>
       {current && result?.error ? <Notice tone="error">{errorMessage(result.error, locale)} <Button type="button" variant="outline" size="sm" onClick={() => setRetry((value) => value + 1)}>{t('retry')}</Button></Notice> : null}
-      {current && !result?.error && data?.work.anchorHasCoordinates === false ? <Notice>{t('missingCoordinates')}</Notice> : null}
+      {current && !result?.error && data?.work.anchorHasCoordinates === false ? <Notice>
+        <p>{t('missingCoordinates')}</p>
+        {onReviewAddress ? <Button type="button" size="sm" variant="outline" className="mt-2" onClick={onReviewAddress}>{t('reviewAddress')}</Button> : null}
+      </Notice> : null}
       {current && !result?.error && (!anchor || anchor.planningStatus === 'unavailable') ? <Notice>{t('unavailable')}</Notice> : null}
       {current && !result?.error && anchor?.hasAvailableRemaining === false ? <Notice>{t('reservedWork')}</Notice> : null}
       {current && !result?.error && !point ? <Notice>{t('missingDepot')}</Notice> : null}
+      {current && !result?.error && jobs.length > 0 && availableJobs.length === 0 ? <p className="text-sm text-muted-foreground">{t('noEligibleJobs')}</p> : null}
       {jobs.length ? <ul className="grid max-h-80 gap-2 overflow-y-auto overscroll-contain p-0.5" aria-label={t('results')} aria-busy={searching}>
         {jobs.map((job) => {
           const checked = selectedIds.includes(job.deliveryId);
@@ -162,7 +171,7 @@ export function InboxNearbyWork({ deliveryId, revision, needsService = false, on
       <div className="grid gap-2 border-t border-border pt-3">
         <p className="text-xs text-muted-foreground">{t('draftHint')}</p>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" disabled={!canSave} onClick={() => { void createDraft(); }}>{saving ? t('saving') : alreadySaved ? t('saved') : t('createDraft', { count: stops.length || 1 })}</Button>
+          <Button type="button" disabled={!canSave} onClick={() => { void createDraft(); }}>{saving ? t('saving') : alreadySaved ? t('saved') : t('createDraft', { count: stops.length })}</Button>
           {saved ? <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }}><Button type="button" variant="outline" onClick={() => onOpenDraft(saved.id)}>{t('openDraft')}</Button></motion.div> : null}
         </div>
         {saved ? <p className="break-words text-xs text-[var(--success-foreground)]">{saved.name}</p> : null}

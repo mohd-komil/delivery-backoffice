@@ -11,7 +11,9 @@ import { clearOfflinePageCache } from './navigation-cache';
 export const offlineStatusEvent = 'crew-offline-status';
 export const syncedEvent = 'crew-command-synced';
 export const offlineAuthChangedEvent = 'crew-offline-auth-changed';
+export const offlineAccountChangedEvent = 'crew-offline-account-changed';
 export const refreshResourcesEvent = 'crew-resource-refresh';
+const accountChannel = 'mohd-crew-account';
 export type OfflineStatus = { network: 'unknown' | 'online' | 'offline' | 'unavailable'; storageFailed: boolean; pagePrepared: 'unknown' | 'ready' | 'failed' };
 let status: OfflineStatus = { network: 'unknown', storageFailed: false, pagePrepared: 'unknown' };
 let activeOwner: string | null = null;
@@ -34,6 +36,26 @@ export function activateOfflineOwner(ownerId: string | null) {
 }
 export function currentOfflineOwner() { return activeOwner; }
 export function offlineOwnerEpoch() { return ownerEpoch; }
+function resetAccountView() {
+  activeOwner = null;
+  ownerEpoch += 1;
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(offlineAccountChangedEvent));
+}
+export function notifyOfflineAccountChanged() {
+  resetAccountView();
+  if (typeof BroadcastChannel === 'undefined') return;
+  const channel = new BroadcastChannel(accountChannel);
+  channel.postMessage('changed');
+  channel.close();
+}
+export function watchOfflineAccountChanges() {
+  if (typeof BroadcastChannel === 'undefined') return;
+  const channel = new BroadcastChannel(accountChannel);
+  channel.onmessage = (event: MessageEvent<unknown>) => {
+    if (event.data === 'changed') resetAccountView();
+  };
+  return () => channel.close();
+}
 export function suspendOfflineSending(value: boolean) {
   if (value && !suspended) ownerEpoch += 1;
   suspended = value;

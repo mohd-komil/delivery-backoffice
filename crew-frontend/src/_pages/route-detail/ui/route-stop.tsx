@@ -41,7 +41,6 @@ function StopDetails({ stop, route }: { stop: RouteStop; route: CrewRoute }) {
   const number = new Intl.NumberFormat(formatLocale(locale), { maximumFractionDigits: 3 });
   const selectedLines = route.lines.filter((line) => line.appointmentId === stop.appointmentId);
   const plan = route.draft.stops.find((entry) => entry.deliveryId === stop.deliveryId);
-  const skipped = route.runtime.skipped.find((entry) => entry.appointmentId === stop.appointmentId);
   const window = stop.customerWindow;
   const demoLabel = routeStopDemoLabel(stop, t('demoPoint'));
   const time = (value: string) => formatVisitDate(value, locale, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -72,7 +71,6 @@ function StopDetails({ stop, route }: { stop: RouteStop; route: CrewRoute }) {
         </div>
       </li>)}
     </ul> : null}
-    {skipped?.note ? <p className="rounded-lg bg-[var(--warning-bg)] p-3 text-[var(--warning-fg)]">{t('skipReason')}: {skipped.note}</p> : null}
   </>;
 }
 

@@ -82,6 +82,10 @@ export const routeJobSchema = z.object({
   })),
 });
 export type RouteJob = z.infer<typeof routeJobSchema>;
+export function routeStopRequiresAppointment(job: RouteJob | undefined, appointmentId?: string): boolean {
+  return job?.hasAvailableRemaining === false && !appointmentId;
+}
+
 export function routeJobHasStoredPoint(job: RouteJob | undefined) {
   return !!job && (job.entranceConfirmed === true || job.pointSource === 'confirmed_entrance' || job.pointSource === 'public_demo' || !!job.demoLabel);
 }

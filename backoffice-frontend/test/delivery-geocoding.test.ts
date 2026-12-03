@@ -188,6 +188,7 @@ void test('locating an Inbox delivery refreshes Map and Nearby without resetting
     const notes = doc.querySelector('textarea[name="notes"]');
     assert.ok(panel instanceof HTMLElement);
     assert.ok(notes instanceof HTMLTextAreaElement);
+    await click(button(panel, 'Overview'));
     await editInput(notes, 'Keep unsaved access instructions');
     panel.scrollTop = 96;
     api.defer(resource, 'POST').reply(accepted());
@@ -253,6 +254,8 @@ void test('import completion refreshes an already-open delivery, geocoding and N
     const location = doc.querySelector('section[aria-label="Address location"]');
     const notes = doc.querySelector('textarea[name="notes"]');
     assert.ok(panel instanceof HTMLElement);
+    const overview = button(panel, 'Overview');
+    await click(overview);
     assert.ok(location);
     assert.ok(notes instanceof HTMLTextAreaElement);
     await editInput(notes, 'Keep my access note while import finishes');
@@ -279,7 +282,8 @@ void test('import completion refreshes an already-open delivery, geocoding and N
     assert.equal(doc.querySelector('.inbox-leaflet-map'), mapCanvas);
     assert.equal(panel.scrollTop, 112);
     assert.equal(notes.value, 'Keep my access note while import finishes');
-    assert.equal(button(panel, 'Overview').getAttribute('aria-pressed'), 'true');
+    assert.equal(button(panel, 'Overview'), overview);
+    assert.equal(overview.getAttribute('aria-expanded'), 'true');
     assert.equal(button(doc, 'Map').getAttribute('aria-pressed'), 'true');
     assert.ok(doc.querySelector('section[aria-label="Delivery map"]')?.textContent?.includes('1 of 1 deliveries on the map'));
     assert.deepEqual(api.calls.filter((call) => call.method !== 'GET').map((call) => call.pathname), ['/imports']);

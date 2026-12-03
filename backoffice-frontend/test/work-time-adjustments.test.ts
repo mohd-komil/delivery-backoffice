@@ -52,7 +52,10 @@ async function open(api: ApiFixture) {
   try {
     const { DeliveryPanel } = await import('../src/components/delivery-panel');
     await page.render(createElement(DeliveryPanel, { id: deliveryId, user, onChanged: () => undefined, onClose: () => undefined }));
-    await waitFor(() => page.dom.window.document.querySelector(`[aria-label="${en.title}"]`) !== null, 'remaining-work estimate');
+    const document = page.dom.window.document;
+    await waitFor(() => document.querySelector('.delivery-drawer-content') !== null, 'delivery details');
+    await click(button(document, 'Overview'));
+    await waitFor(() => document.querySelector(`[aria-label="${en.title}"]`) !== null, 'remaining-work estimate');
     return page;
   } catch (error: unknown) { await page.close(); throw error; }
 }

@@ -4,7 +4,9 @@ Backoffice plans work against individual source lines. Two sales orders containi
 
 ## Choose the service
 
-Open a delivery's **Overview → Product lines**. The delivery's default service applies to inherited lines. **Edit line service** can override an eligible line with delivery, delivery and installation, installation only, or collection only.
+Open a delivery's **Overview → Product lines**. Both **Default service** and **Edit line service** offer **Delivery + installation + Collection** alongside the existing services. The default applies to inherited lines. An eligible line can override it or choose **Use default** again.
+
+For the combined service, **Edit required quantities** allows a separate delivery, installation, and collection quantity on the same source line. For example, set the totals to 4 delivered, 2 installed, and 1 collected. **Book a new appointment** can reserve 2 delivered, 1 installed, and 1 collected for the first visit. The remaining work is 2 to deliver and 1 to install once Crew completes the booked work.
 
 Before saving a different default, the preview lists which lines will change and which will keep their service. Explicit overrides and known services protected by recorded or reserved work are preserved. An unknown source service remains unconfirmed; select a supported service before booking its work. A legacy line with recorded work but no confirmed service still permits an explicit service decision, including during an active visit. The backend rejects a choice that would contradict recorded quantities. Selecting installation only does not fabricate a delivery record.
 

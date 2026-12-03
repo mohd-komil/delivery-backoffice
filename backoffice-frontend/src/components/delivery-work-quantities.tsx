@@ -93,7 +93,8 @@ function WorkQuantitiesForm({ line, item, version, save, onSaved }: {
       };
       if (quantities) {
         if (quantities.deliveryMilli + quantities.installationMilli + quantities.collectionMilli === 0) throw new Error(t('oneOperationRequired'));
-        if (line.service === 'delivery_installation' && quantities.installationMilli > quantities.deliveryMilli) throw new Error(t('installationLimit'));
+        if (operationApplies(line.service, 'delivery') && operationApplies(line.service, 'installation')
+          && quantities.installationMilli > quantities.deliveryMilli) throw new Error(t('installationLimit'));
       }
       const reason = textField(data, 'reason');
       if (!reason) throw new Error(t('reasonRequired'));

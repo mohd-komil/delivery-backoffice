@@ -8,6 +8,7 @@ import { candidateHash, sourceHash } from '../src/domain/source-import';
 import { SourceReviewSchema } from '../src/integration/source-review';
 import { testDeliveryStore } from './support/delivery-store';
 import { RouteOperationsSchema, RouteRevisionSchema } from '../src/routing/lifecycle-contracts';
+import { CrewRouteSchema } from '../src/routing/crew-route-contracts';
 import { DeliveryDetail, ErrorCode, lifecycleFixture } from './support/route-lifecycle-fixture';
 
 const acceptedAt = '2031-01-01T08:00:00.000001Z';
@@ -124,10 +125,10 @@ void test('source review uses authenticated decisions while protecting accepted 
       assert.equal(finished.delivery.sourceImport?.pending?.hash, staged.pending.hash);
       assert.equal(ErrorCode.parse((await h.request(`/deliveries/${first.id}/complete`, { method: 'POST', body: { version: finished.delivery.version } })).data).code, 'CLOSURE_BLOCKED');
       route = RouteOperationsSchema.parse(await h.ok(`/routes/${published.id}/operations`));
-      route = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${published.id}/returning`, { method: 'POST', cookie: f.cookie,
+      const returning = CrewRouteSchema.parse(await h.ok(`/crew/routes/${published.id}/returning`, { method: 'POST', cookie: f.cookie,
         body: { version: route.version, requestId: randomUUID() } }));
       await h.ok(`/crew/routes/${published.id}/return`, { method: 'POST', cookie: f.cookie,
-        body: { version: route.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString() } });
+        body: { version: returning.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString() } });
       state = await review(first.id);
       assert.ok(state.blockers.some(({ code }) => code === 'SOURCE_BELOW_RECORDED_WORK'));
       assert.equal(state.canAccept, false);

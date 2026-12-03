@@ -42,10 +42,11 @@ void test('the exact unsigned report opens from History and a review corrects on
     const { DeliveryPanel } = await import('../src/components/delivery-panel');
     await page.render(createElement(DeliveryPanel, { id: api.detail.delivery.id, user, onClose: () => undefined, onChanged: () => undefined }));
     const document = page.dom.window.document;
-    await waitFor(() => document.querySelector('.detail-tab-overview') !== null, 'delivery details');
+    await waitFor(() => document.querySelector('.delivery-drawer-content') !== null, 'delivery details');
+    await click(button(document, 'Completion review'));
     assert.equal(button(document, 'Verify & complete delivery').disabled, true);
     await click(button(document, 'Review in History'));
-    const report = document.getElementById(`result-${resultId}`);
+    const report = document.getElementById(`history-result-${resultId}`);
     assert.ok(report);
     assert.match(report.textContent ?? '', /Pending dispatcher review/);
     assert.match(report.textContent ?? '', /Customer declined after the handover/);

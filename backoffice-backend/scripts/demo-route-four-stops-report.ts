@@ -7,6 +7,7 @@ import { CrewFinishInput, CrewProfileSchema, CrewVisitDetailSchema } from '../sr
 import { DeliverySchema, IdSchema, LineServiceStatusSchema } from '../src/domain/model';
 import { AuditSchema } from '../src/operations/contracts';
 import { RouteOperationsSchema, RouteReconcileInputSchema } from '../src/routing/lifecycle-contracts';
+import { CrewRouteSchema } from '../src/routing/crew-route-contracts';
 import { demoSession } from './demo-stage10-report';
 
 const Detail = z.object({ delivery: DeliverySchema, lineServices: z.array(LineServiceStatusSchema), history: z.array(AuditSchema) });
@@ -34,7 +35,7 @@ async function run() {
   try {
     const operatorRoute = `/routes/${demo.id}`;
     const crewRoute = `/crew/routes/${demo.id}`;
-    let route = await crew(crewRoute, RouteOperationsSchema);
+    let route = await crew(crewRoute, CrewRouteSchema);
     assert.equal(route.name, demo.name);
     assert.equal(route.status, 'published', 'Use a fresh fixture. Executed routes remain available in History.');
     assert.equal(route.resources.driver.kind, 'none');
@@ -53,7 +54,7 @@ async function run() {
     assert.equal(prior.lineServices[0]?.deliveredMilli, 2000);
     assert.equal(prior.lineServices[0]?.installedMilli, 0);
 
-    route = await crew(`${crewRoute}/depart`, RouteOperationsSchema, 'POST', { version: route.version, requestId: randomUUID() });
+    route = await crew(`${crewRoute}/depart`, CrewRouteSchema, 'POST', { version: route.version, requestId: randomUUID() });
     assert.equal(route.status, 'in_progress');
     const image = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320"><rect width="640" height="320" fill="#172638"/><text x="32" y="105" fill="white" font-size="36" font-family="sans-serif">DEMO ONLY</text><text x="32" y="170" fill="white" font-size="24" font-family="sans-serif">Synthetic four-stop route evidence</text></svg>');
     const demoPhoto = (await sharp(image).png().toBuffer()).toString('base64');
@@ -83,7 +84,7 @@ async function run() {
       assert.ok(detail.history.some(({ action }) => action === 'execution.crew_reported'));
     }
 
-    route = await crew(crewRoute, RouteOperationsSchema);
+    route = await crew(crewRoute, CrewRouteSchema);
     assert.equal(route.nextAppointmentId, pending.appointmentId);
     assert.equal(route.stops[3]?.startBlockerCode, 'CUSTOMER_CONFIRMATION_REQUIRED');
     assert.equal(route.stops[3]?.canStart, false);
@@ -91,14 +92,16 @@ async function run() {
     const pendingVisit = await crew(pendingEndpoint, CrewVisitDetailSchema);
     await assert.rejects(crew(`${pendingEndpoint}/start`, CrewVisitDetailSchema, 'POST', { version: pendingVisit.version, requestId: randomUUID() }),
       /409.*confirm/i);
-    route = await operator(`${operatorRoute}/stops/${pending.appointmentId}/skip`, RouteOperationsSchema, 'POST', { version: route.version, requestId: randomUUID(), reason });
-    assert.ok(route.stops[3]?.skipped && !route.stops[3].reported);
-    route = await crew(`${crewRoute}/returning`, RouteOperationsSchema, 'POST', { version: route.version, requestId: randomUUID() });
-    route = await crew(`${crewRoute}/return`, RouteOperationsSchema, 'POST', {
-      version: route.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString(), note: 'DEMO actual return recorded by the responsible crew participant.',
+    const skipped = await operator(`${operatorRoute}/stops/${pending.appointmentId}/skip`, RouteOperationsSchema, 'POST', { version: route.version, requestId: randomUUID(), reason });
+    assert.ok(skipped.stops[3]?.skipped && !skipped.stops[3].reported);
+    const returning = await crew(`${crewRoute}/returning`, CrewRouteSchema, 'POST', { version: skipped.version, requestId: randomUUID() });
+    const returned = await crew(`${crewRoute}/return`, CrewRouteSchema, 'POST', {
+      version: returning.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString(), note: 'DEMO actual return recorded by the responsible crew participant.',
     });
-    const reconciliation = RouteReconcileInputSchema.parse({ version: route.version, requestId: randomUUID(), reason: 'DEMO custody and callbacks reviewed by Francesca.',
-      lines: route.lines.map((line) => {
+    assert.equal(returned.status, 'returned');
+    const operations = await operator(`${operatorRoute}/operations`, RouteOperationsSchema);
+    const reconciliation = RouteReconcileInputSchema.parse({ version: operations.version, requestId: randomUUID(), reason: 'DEMO custody and callbacks reviewed by Francesca.',
+      lines: operations.lines.map((line) => {
         const undelivered = line.plannedDeliveryMilli - line.deliveredMilli;
         return {
           appointmentId: line.appointmentId, sourceLineId: line.sourceLineId, ownerUserId, note: 'DEMO exact line verified.',
@@ -108,11 +111,11 @@ async function run() {
         };
       }),
     });
-    route = await operator(`${operatorRoute}/reconcile`, RouteOperationsSchema, 'POST', reconciliation);
-    assert.equal(route.capabilities.canClose, true, route.capabilities.closureBlockers.join('; '));
-    route = await operator(`${operatorRoute}/close`, RouteOperationsSchema, 'POST', { version: route.version, requestId: randomUUID(), reason: 'DEMO trip closed after return and exact-line reconciliation.' });
-    assert.equal(route.status, 'closed');
-    const details = await Promise.all(route.stops.map(({ deliveryId }) => operator(`/deliveries/${deliveryId}`, Detail)));
+    const reconciled = await operator(`${operatorRoute}/reconcile`, RouteOperationsSchema, 'POST', reconciliation);
+    assert.equal(reconciled.capabilities.canClose, true, reconciled.capabilities.closureBlockers.join('; '));
+    const closedRoute = await operator(`${operatorRoute}/close`, RouteOperationsSchema, 'POST', { version: reconciled.version, requestId: randomUUID(), reason: 'DEMO trip closed after return and exact-line reconciliation.' });
+    assert.equal(closedRoute.status, 'closed');
+    const details = await Promise.all(closedRoute.stops.map(({ deliveryId }) => operator(`/deliveries/${deliveryId}`, Detail)));
     const outstanding = details.map(({ lineServices }) => [lineServices[0]?.remainingDeliveryMilli, lineServices[0]?.remainingInstallationMilli]);
     assert.deepEqual(outstanding, [[0, 0], [1000, 0], [0, 0], [2000, 0]]);
     assert.ok(details.every(({ delivery }) => !delivery.completedAt), 'Closing the route itself must not complete its Pickings');
@@ -122,8 +125,8 @@ async function run() {
       assert.ok(closed.delivery.completedAt);
     }
     const result = {
-      schema: manifest.schema, routeId: route.id, status: route.status, driver: route.resources.driver.kind, actualReturnedAt: route.runtime.returned?.actualReturnedAt,
-      stops: route.stops.map((stop, index) => ({ sequence: stop.sequence, destination: stop.address, picking: stop.pickingName, deliveryId: stop.deliveryId,
+      schema: manifest.schema, routeId: closedRoute.id, status: closedRoute.status, driver: closedRoute.resources.driver.kind, actualReturnedAt: closedRoute.runtime.returned?.actualReturnedAt,
+      stops: closedRoute.stops.map((stop, index) => ({ sequence: stop.sequence, destination: stop.address, picking: stop.pickingName, deliveryId: stop.deliveryId,
         appointmentId: stop.appointmentId, skipped: stop.skipped, reported: stop.reported, outstanding: outstanding[index] })),
       pendingStartRejected: true, pendingDisposition: 'await_customer', partialDisposition: 'ready_for_repeat',
     };

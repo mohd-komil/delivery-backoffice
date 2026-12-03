@@ -213,8 +213,9 @@ void test('private upload on owned PostgreSQL: replay, interruption, close race 
       assert.equal(current.find(({id})=>id===secondId)?.documentVersion,2);
       assert.equal(current.find(({id})=>id===secondId)?.supersedesFileId,firstId);
       assert.deepEqual((await files.crewDocuments(documentDelivery.id,randomUUID(),[10])).map(({id})=>id),[secondId]);
-      assert.equal((await files.crewDocuments(documentDelivery.id,randomUUID(),[20],firstId)).length,0);
-      assert.equal((await files.crewDocuments(documentDelivery.id,randomUUID(),[10],firstId))[0]?.id,firstId);
+      assert.equal((await files.crewDocuments(documentDelivery.id,randomUUID(),[20],secondId)).length,0);
+      assert.equal((await files.crewDocuments(documentDelivery.id,randomUUID(),[10],firstId)).length,0);
+      assert.equal((await files.crewDocuments(documentDelivery.id,randomUUID(),[10],secondId))[0]?.id,secondId);
       assert.equal(JSON.stringify((await files.download(documentDelivery.id,firstId)).file),snapshot);
       assert.deepEqual((await files.download(documentDelivery.id,firstId)).bytes,firstDownload.bytes);
       await assert.rejects(()=>files.upload(documentDelivery.id,{...replacement,requestId:randomUUID()},principal),ConflictException);

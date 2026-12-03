@@ -3,11 +3,11 @@
 import { Combobox } from './ui/combobox';
 
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useFormatter, useLocale, useTranslations } from 'next-intl';
 import { motion, MotionConfig } from 'motion/react';
 import { apiRequest, errorMessage } from '@/lib/api';
-import { nearbyRadiusSchema, parseRoutePin, routeJobsSchema, routeJobHasStoredPoint, type RouteJob, type RoutePinFields, type RoutePreview } from '@/lib/route-drafts';
+import { nearbyRadiusSchema, parseRoutePin, routeJobsSchema, routeJobHasStoredPoint, routeStopRequiresAppointment, type RouteJob, type RoutePinFields, type RoutePreview } from '@/lib/route-drafts';
 import type { EntranceReviewData } from '@/lib/delivery-entrance';
 import { formatDateTime } from '@/lib/time';
 import { Field, Notice } from './ui';
@@ -18,16 +18,129 @@ import { WorkEstimateProvenance } from './delivery-work-time';
 import { Button } from './ui/button';
 import { Card } from './ui/card';
 import { Input } from './ui/input';
+import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 import { RouteWindowFields } from './route-planning-controls';
+import { RouteDayWorkSuggestion, type DayWorkDraft } from './route-day-work-suggestion';
 import type { RouteWindow } from '@/lib/route-drafts';
 
 type StopField = { deliveryId: string; appointmentId?: string; workMinutes: string; workDurationSource?: 'manual' | 'remaining_estimate' | 'unknown'; workFingerprint?: string; customerWindow?: RouteWindow; pin?: RoutePinFields };
 
-export function RouteStops({ stops, jobs, onMove, onRemove, onDuration, onAppointment, onCoordinate, onEntranceSaved, onWindow, onDurationSource, onReview }: {
-  stops: StopField[];
+function stopDuration({ workDurationSource, workMinutes }: StopField, job?: RouteJob) {
+  return workDurationSource === 'remaining_estimate' ? job?.suggestedWorkMinutes ?? '' : workMinutes;
+}
+
+function stopWorkMatches({ appointmentId }: StopField, job?: RouteJob) {
+  return (job?.appointmentId ?? undefined) === appointmentId;
+}
+
+function stopWorkChanged({ workFingerprint }: StopField, job?: RouteJob) {
+  return !!job?.workFingerprint && workFingerprint !== job.workFingerprint;
+}
+
+export function RouteStops({ stops, jobs, selectedId, onSelect, onMove, onRemove, onReorder, headerAction }: {
+  stops: readonly StopField[];
   jobs: ReadonlyMap<string, RouteJob>;
+  selectedId?: string;
+  onSelect: (id: string) => void;
   onMove: (index: number, direction: -1 | 1) => void;
   onRemove: (id: string) => void;
+  onReorder?: (fromId: string, toId: string) => void;
+  headerAction?: ReactNode;
+}) {
+  const t = useTranslations('routes');
+  const checks = useTranslations('routeChecks');
+  const listId = useId();
+  const dragging = useRef<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null);
+  const canReorder = !!onReorder && stops.length > 1;
+
+  function warning(stop: StopField, job: RouteJob | undefined, duration: number) {
+    if (job && !stopWorkMatches(stop, job)) return t('updatingWork');
+    if (job?.workReviewReason || job?.planningStatus === 'unavailable' || routeStopRequiresAppointment(job, stop.appointmentId)) {
+      return t('scopeNeedsReview');
+    }
+    if (stopWorkChanged(stop, job)) return checks('workChanged');
+    if (!Number.isFinite(duration) || duration <= 0) return t('reviewDuration');
+    if (stop.pin && stop.pin.addressKey !== job?.addressKey) return t('staleCoordinates');
+    if (job && !job.point && !stop.pin) return t('selectedMissingPoint');
+    return null;
+  }
+
+  return <Card className="grid min-w-0 gap-2 p-3">
+    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-base font-semibold">{t('stops')}</h2>{headerAction}</div>
+    {stops.length === 0 ? <p className="text-sm text-muted-foreground">{t('emptyStops')}</p> : <MotionConfig reducedMotion="user">
+      <ol aria-label={t('stops')} className="grid min-w-0 gap-1.5 @min-[46rem]:max-h-[max(14rem,calc(100dvh-10rem))] @min-[46rem]:overflow-y-auto @min-[46rem]:overscroll-contain @min-[46rem]:p-0.5">
+        {stops.map((stop, index) => {
+          const { deliveryId } = stop;
+          const job = jobs.get(deliveryId);
+          const name = job?.customerName || job?.pickingName || t('unknownStop');
+          const address = [job?.address, job?.city].filter(Boolean).join(', ') || t('missingAddress');
+          const reference = job?.pickingName && job.pickingName !== name ? `${address} · ${job.pickingName}` : address;
+          const rowId = `${listId}-${deliveryId}`;
+          const minutes = Number(stopDuration(stop, job));
+          const notice = warning(stop, job, minutes);
+          const selected = selectedId === deliveryId;
+          return <motion.li layout="position" initial={false} transition={{ duration: 0.15 }} key={deliveryId} data-route-stop-row={deliveryId}
+            className={`min-w-0 rounded-md border p-1 ${selected ? 'border-info-foreground/30 bg-info/50' : 'border-border'} ${dropTarget === deliveryId ? 'ring-2 ring-ring' : ''}`}
+            onDragOver={(event) => {
+              if (!canReorder || !dragging.current || dragging.current === deliveryId) return;
+              event.preventDefault();
+              event.dataTransfer.dropEffect = 'move';
+              setDropTarget(deliveryId);
+            }}
+            onDrop={(event) => {
+              if (!canReorder || !dragging.current) return;
+              event.preventDefault();
+              const from = dragging.current;
+              dragging.current = null;
+              setDropTarget(null);
+              if (from !== deliveryId && event.dataTransfer.getData('text/plain') === from) onReorder?.(from, deliveryId);
+            }}>
+            <div className="flex min-w-0 items-center gap-1">
+              {canReorder ? <Button type="button" size="icon" variant="ghost" className="hidden size-7 min-h-7 shrink-0 cursor-grab active:cursor-grabbing sm:inline-flex"
+                aria-label={t('dragStop', { name })} title={t('reorderHelp')} draggable
+                onDragStart={(event) => {
+                  dragging.current = deliveryId;
+                  event.dataTransfer.effectAllowed = 'move';
+                  event.dataTransfer.setData('text/plain', deliveryId);
+                }}
+                onDragEnd={() => { dragging.current = null; setDropTarget(null); }}><span aria-hidden="true">⠿</span></Button> : null}
+              <button type="button" data-route-stop-select={deliveryId} aria-pressed={selected} aria-label={t('builderSelectedStop', { name })}
+                aria-describedby={`${rowId}-address ${rowId}-duration${notice ? ` ${rowId}-notice` : ''}`} onClick={() => onSelect(deliveryId)}
+                className="grid min-h-11 min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2 rounded-md px-1 py-1 text-left hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring">
+                <span className={`grid size-6 shrink-0 place-items-center rounded-full border font-mono text-xs ${selected ? 'border-info-foreground bg-info-foreground text-background' : 'border-border bg-card'}`}>{index + 1}</span>
+                <span className="grid min-w-0 gap-0.5">
+                  <strong className="truncate text-sm font-medium leading-4" title={name}>{name}</strong>
+                  <span id={`${rowId}-address`} className="truncate text-xs text-muted-foreground" title={reference}>{reference}</span>
+                  {notice ? <span id={`${rowId}-notice`} className="truncate text-xs text-warning-foreground" title={notice}>{notice}</span> : null}
+                </span>
+                <span id={`${rowId}-duration`} className="text-right font-mono text-xs tabular-nums text-muted-foreground">{Number.isFinite(minutes) && minutes > 0 ? t('minutes', { count: minutes }) : '—'}</span>
+              </button>
+              <div className="flex shrink-0 gap-0.5">
+                <Button type="button" size="icon" variant="ghost" className="size-8 min-h-8" title={t('moveUp')} disabled={index === 0} onClick={() => onMove(index, -1)}>
+                  <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 13V3m-4 4 4-4 4 4" /></svg><span className="sr-only">{t('moveUp')}</span>
+                </Button>
+                <Button type="button" size="icon" variant="ghost" className="size-8 min-h-8" title={t('moveDown')} disabled={index === stops.length - 1} onClick={() => onMove(index, 1)}>
+                  <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3v10m-4-4 4 4 4-4" /></svg><span className="sr-only">{t('moveDown')}</span>
+                </Button>
+                <Button type="button" size="icon" variant="ghost" className="size-8 min-h-8 text-destructive" title={t('remove')} onClick={() => onRemove(deliveryId)}>
+                  <svg aria-hidden="true" viewBox="0 0 16 16" className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M3 4h10M6 4V2.5h4V4M4.5 4l.5 9.5h6l.5-9.5M7 6.5v4.5m2-4.5v4.5" /></svg><span className="sr-only">{t('remove')}</span>
+                </Button>
+              </div>
+            </div>
+          </motion.li>;
+        })}
+      </ol>
+    </MotionConfig>}
+  </Card>;
+}
+
+export function RouteStopDetails({ stop, job, position, stopCount, onMoveToPosition, onDuration, onAppointment, onCoordinate, onEntranceSaved, onWindow, onDurationSource, onReview }: {
+  stop: StopField;
+  job?: RouteJob;
+  position: number;
+  stopCount: number;
+  onMoveToPosition: (position: number) => void;
   onDuration: (id: string, minutes: string) => void;
   onAppointment: (id: string, appointmentId: string) => void;
   onCoordinate: (id: string, axis: 'latitude' | 'longitude', value: string) => void;
@@ -41,67 +154,74 @@ export function RouteStops({ stops, jobs, onMove, onRemove, onDuration, onAppoin
   const entranceText = useTranslations('entranceReview');
   const checkText = useTranslations('routeChecks');
   const workText = useTranslations('workPlan');
-  return <Card className="grid min-w-0 grid-cols-1 gap-4 p-4 sm:p-5 [&_.field]:min-w-0 [&_[data-slot=combobox]]:max-w-full [&_[role=combobox]]:min-w-0">
-    <h2 className="text-base font-semibold">{t('stops')}</h2>
-    {stops.length === 0 ? <p className="text-sm text-muted-foreground">{t('emptyStops')}</p> : <MotionConfig reducedMotion="user"><ol className="grid min-w-0 grid-cols-1 gap-3">
-      {stops.map(({ deliveryId, appointmentId, workMinutes, workDurationSource, workFingerprint, customerWindow, pin }, index) => {
-        const job = jobs.get(deliveryId);
-        const appointments = job?.appointmentOptions ?? [];
-        const workMatches = (job?.appointmentId ?? undefined) === appointmentId;
-        const stale = !!pin && pin.addressKey !== job?.addressKey;
-        const currentPin = stale ? undefined : pin;
-        const invalid = !parseRoutePin(currentPin).success;
-        return <motion.li key={deliveryId} layout="position" initial={false} transition={{ duration: 0.15 }} className="grid min-w-0 grid-cols-1 gap-3 rounded-md border border-border p-3">
-          <div className="flex min-w-0 items-start gap-3">
-            <span className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border font-mono text-xs">{index + 1}</span>
-            <div className="min-w-0 flex-1">{job ? <JobSummary job={job} /> : <p className="text-sm font-medium">{t('unknownStop')}</p>}</div>
-          </div>
-          {job ? <>
-            <Field label={t('workSelection')}><Combobox value={appointmentId ?? ''} onChange={(event) => onAppointment(deliveryId, event.target.value)}>
-              <option value="" disabled={job.hasAvailableRemaining === false}>{t('availableWork')}</option>
-              {appointmentId && !appointments.some(({ id }) => id === appointmentId) ? <option value={appointmentId} disabled>{t('unavailableAppointment')}</option> : null}
-              {appointments.map((appointment) => <option key={appointment.id} value={appointment.id} disabled={appointment.needsReview}>
-                {t('appointmentWorkOption', { start: formatDateTime(appointment.startsAt, locale), end: formatDateTime(appointment.endsAt, locale) })}
-                {appointment.needsReview ? ` · ${t('scopeNeedsReview')}` : ''}
-              </option>)}
-            </Combobox></Field>
-            <p className="text-xs text-muted-foreground">{t('workSelectionHelp')}</p>
-            {!workMatches ? <p role="status" className="text-xs text-muted-foreground">{t('updatingWork')}</p> : <JobRemaining job={job} />}
-            {job.workReviewReason ? <Notice>{job.workReviewReason === 'prior_work_review' ? workText('prior_work_review') : t(job.workReviewReason === 'stock_pending' ? 'stockPendingHelp' : 'reviewWorkHelp')}</Notice> : null}
-            {!appointmentId && job.hasAvailableRemaining === false ? <Notice>{t('chooseAppointmentWork')}</Notice> : null}
-          </> : null}
-          {job?.suggestedWorkMinutes === null ? <p className="rounded-md border border-warning-foreground/25 bg-warning px-3 py-2 text-xs text-warning-foreground"><strong>{t('reviewDuration')}</strong> {t('reviewDurationHelp')}</p> : null}
-          {job?.addressKey ? <div className="flex flex-wrap items-center gap-2">
-            <EntranceReviewAction deliveryId={deliveryId} onSaved={(value) => onEntranceSaved(deliveryId, value)} />
-            {job.demoLabel ? <DemoPointLabel label={job.demoLabel} showHelp /> : job.entranceConfirmed ? <span className="badge success">{entranceText('saved')}</span> : null}
-          </div> : null}
-          {job?.geocoding && !job.demoLabel ? <div className="space-y-1"><GeocodingAttribution /><p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{job.geocoding.attribution}</p></div> : null}
-          {job?.addressKey && !routeJobHasStoredPoint(job) ? <details className="text-xs">
-            <summary className="cursor-pointer text-muted-foreground">{t('stopCoordinates')}</summary>
-            <div className="mt-2 grid gap-2">
-              <p className="text-muted-foreground">{t('coordinateHelp')}</p>
-              {stale ? <Notice>{t('staleCoordinates')}</Notice> : null}
-              <div className="grid grid-cols-2 gap-2">
-                <Field label={t('latitude')}><Input inputMode="decimal" maxLength={20} value={currentPin?.latitude ?? ''} placeholder={job.point ? String(job.point.latitude) : undefined} aria-invalid={invalid || undefined} onChange={(event) => onCoordinate(deliveryId, 'latitude', event.target.value)} /></Field>
-                <Field label={t('longitude')}><Input inputMode="decimal" maxLength={20} value={currentPin?.longitude ?? ''} placeholder={job.point ? String(job.point.longitude) : undefined} aria-invalid={invalid || undefined} onChange={(event) => onCoordinate(deliveryId, 'longitude', event.target.value)} /></Field>
-              </div>
-              {invalid ? <p role="status" className="text-destructive">{t('invalidCoordinates')}</p> : null}
-            </div>
-          </details> : null}
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <Field label={t('duration')}><Input className="w-28" type="number" min={1} max={1440} step={1} value={workDurationSource === 'remaining_estimate' ? job?.suggestedWorkMinutes ?? '' : workMinutes} onChange={(event) => onDuration(deliveryId, event.target.value)} /></Field>
-            <div className="flex flex-wrap gap-1">
-              <Button type="button" size="sm" variant="outline" disabled={index === 0} onClick={() => onMove(index, -1)}>{t('moveUp')}</Button>
-              <Button type="button" size="sm" variant="outline" disabled={index === stops.length - 1} onClick={() => onMove(index, 1)}>{t('moveDown')}</Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => onRemove(deliveryId)}>{t('remove')}</Button>
-            </div>
-          </div>
-          <Field label={checkText('durationSource')}><Combobox value={workDurationSource ?? (workMinutes ? 'manual' : 'unknown')} onChange={(event) => { const source = event.target.value; if (source === 'manual' || source === 'remaining_estimate' || source === 'unknown') onDurationSource(deliveryId, source); }}>{(['remaining_estimate', 'manual', 'unknown'] as const).map((source) => <option key={source} value={source}>{checkText(source)}</option>)}</Combobox></Field>
-          {job?.workFingerprint && workFingerprint !== job.workFingerprint ? <div className="grid gap-2"><p className="text-xs text-warning-foreground">{checkText('workChanged')}</p><Button type="button" variant="outline" size="sm" disabled={!workMatches} onClick={() => onReview(deliveryId)}>{checkText('review')}</Button></div> : null}
-          <RouteWindowFields value={customerWindow} initialWindow={appointments.find(({ id }) => id === appointmentId)} onChange={(value) => onWindow(deliveryId, value)} />
-        </motion.li>;
-      })}
-    </ol></MotionConfig>}
+  const [movePosition, setMovePosition] = useState<number | null>(null);
+  const { deliveryId, appointmentId, workMinutes, workDurationSource, customerWindow, pin } = stop;
+  const appointments = job?.appointmentOptions ?? [];
+  const workMatches = stopWorkMatches(stop, job);
+  const stale = !!pin && pin.addressKey !== job?.addressKey;
+  const currentPin = stale ? undefined : pin;
+  const invalid = !parseRoutePin(currentPin).success;
+
+  return <Card key={deliveryId} data-route-editor-stop={deliveryId}
+    className="grid min-w-0 gap-3 p-4 sm:p-5 [&_.field]:min-w-0 [&_[data-slot=combobox]]:max-w-full [&_[role=combobox]]:min-w-0">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-base font-semibold">{t('builderStopDetails')}</h2>
+      {stopCount > 1 ? <Popover open={movePosition !== null} onOpenChange={(open) => setMovePosition(open ? position : null)}>
+        <PopoverTrigger asChild>
+          <Button type="button" size="sm" variant="outline">{t('builderMoveToPosition')}</Button>
+        </PopoverTrigger>
+        <PopoverContent align="end" className="grid w-56 gap-2 p-3 [&_.field]:my-0">
+          <Field label={t('builderPosition')}>
+            <select aria-label={t('builderPosition')} value={movePosition ?? position} onChange={(event) => setMovePosition(Number(event.currentTarget.value))}>
+              {Array.from({ length: stopCount }, (_, index) => index + 1).map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+          </Field>
+          <Button type="button" size="sm" disabled={movePosition === null || movePosition === position} onClick={() => {
+            if (movePosition !== null) onMoveToPosition(movePosition);
+            setMovePosition(null);
+          }}>{t('builderMoveApply')}</Button>
+        </PopoverContent>
+      </Popover> : null}
+    </div>
+    <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2 [&_.field]:my-0">
+      <Field label={t('duration')}><Input className="w-28" type="number" min={1} max={1440} step={1} value={stopDuration(stop, job)} onChange={(event) => onDuration(deliveryId, event.target.value)} /></Field>
+      <Field label={checkText('durationSource')}><Combobox value={workDurationSource ?? (workMinutes ? 'manual' : 'unknown')} onChange={(event) => { const source = event.target.value; if (source === 'manual' || source === 'remaining_estimate' || source === 'unknown') onDurationSource(deliveryId, source); }}>{(['remaining_estimate', 'manual', 'unknown'] as const).map((source) => <option key={source} value={source}>{checkText(source)}</option>)}</Combobox></Field>
+    </div>
+    <div className="min-w-0 border-b border-border pb-3">{job ? <JobSummary job={job} /> : <p className="text-sm font-medium">{t('unknownStop')}</p>}</div>
+    {job ? <>
+      <Field label={t('workSelection')}><Combobox aria-label={t('workSelection')} data-route-work-choice value={appointmentId ?? ''} onChange={(event) => onAppointment(deliveryId, event.target.value)}>
+        <option value="" disabled={job.hasAvailableRemaining === false}>{t('availableWork')}</option>
+        {appointmentId && !appointments.some(({ id }) => id === appointmentId) ? <option value={appointmentId} disabled>{t('unavailableAppointment')}</option> : null}
+        {appointments.map((appointment) => <option key={appointment.id} value={appointment.id} disabled={appointment.needsReview}>
+          {t('appointmentWorkOption', { start: formatDateTime(appointment.startsAt, locale), end: formatDateTime(appointment.endsAt, locale) })}
+          {appointment.needsReview ? ` · ${t('scopeNeedsReview')}` : ''}
+        </option>)}
+      </Combobox></Field>
+      <p className="text-xs text-muted-foreground">{t('workSelectionHelp')}</p>
+      {!workMatches ? <p role="status" className="text-xs text-muted-foreground">{t('updatingWork')}</p> : <JobRemaining job={job} />}
+      {job.workReviewReason ? <Notice>{job.workReviewReason === 'prior_work_review' ? workText('prior_work_review') : t(job.workReviewReason === 'stock_pending' ? 'stockPendingHelp' : 'reviewWorkHelp')}</Notice> : null}
+      {routeStopRequiresAppointment(job, appointmentId) ? <Notice>{t('chooseAppointmentWork')}</Notice> : null}
+    </> : null}
+    {job?.suggestedWorkMinutes === null ? <p className="rounded-md border border-warning-foreground/25 bg-warning px-3 py-2 text-xs text-warning-foreground"><strong>{t('reviewDuration')}</strong> {t('reviewDurationHelp')}</p> : null}
+    {job?.addressKey ? <div className="flex flex-wrap items-center gap-2">
+      <EntranceReviewAction deliveryId={deliveryId} onSaved={(value) => onEntranceSaved(deliveryId, value)} />
+      {job.demoLabel ? <DemoPointLabel label={job.demoLabel} showHelp /> : job.entranceConfirmed ? <span className="badge success">{entranceText('saved')}</span> : null}
+    </div> : null}
+    {job?.geocoding && !job.demoLabel ? <div className="space-y-1 text-xs text-muted-foreground"><GeocodingAttribution /><p className="[overflow-wrap:anywhere]">{job.geocoding.attribution}</p></div> : null}
+    {job?.addressKey && !routeJobHasStoredPoint(job) ? <details className="text-xs">
+      <summary className="cursor-pointer text-muted-foreground">{t('stopCoordinates')}</summary>
+      <div className="mt-2 grid gap-2">
+        <p className="text-muted-foreground">{t('coordinateHelp')}</p>
+        {stale ? <Notice>{t('staleCoordinates')}</Notice> : null}
+        <div className="grid grid-cols-2 gap-2">
+          <Field label={t('latitude')}><Input inputMode="decimal" maxLength={20} value={currentPin?.latitude ?? ''} placeholder={job.point ? String(job.point.latitude) : undefined} aria-invalid={invalid || undefined} onChange={(event) => onCoordinate(deliveryId, 'latitude', event.target.value)} /></Field>
+          <Field label={t('longitude')}><Input inputMode="decimal" maxLength={20} value={currentPin?.longitude ?? ''} placeholder={job.point ? String(job.point.longitude) : undefined} aria-invalid={invalid || undefined} onChange={(event) => onCoordinate(deliveryId, 'longitude', event.target.value)} /></Field>
+        </div>
+        {invalid ? <p role="status" className="text-destructive">{t('invalidCoordinates')}</p> : null}
+      </div>
+    </details> : null}
+    {stopWorkChanged(stop, job) ? <div className="grid gap-2"><p className="text-xs text-warning-foreground">{checkText('workChanged')}</p><Button type="button" variant="outline" size="sm" disabled={!workMatches} onClick={() => onReview(deliveryId)}>{checkText('review')}</Button></div> : null}
+    <RouteWindowFields value={customerWindow} initialWindow={appointments.find(({ id }) => id === appointmentId)} onChange={(value) => onWindow(deliveryId, value)} />
   </Card>;
 }
 
@@ -140,15 +260,26 @@ export function JobRemaining({ job }: { job: RouteJob }) {
   </details> : null;
 }
 
-export function NearbyWork({ jobs, revision, selectedIds, onAdd }: { jobs: RouteJob[]; revision: number; selectedIds: string[]; onAdd: (job: RouteJob) => void }) {
+export function NearbyWork({ jobs, revision, selectedIds, onAdd, dayWork, defaultAnchor }: {
+  jobs: RouteJob[]; revision: number; selectedIds: string[]; onAdd: (jobs: readonly RouteJob[]) => void; dayWork?: DayWorkDraft; defaultAnchor?: RouteJob;
+}) {
   const t = useTranslations('routes');
   const locale = useLocale();
+  const searchInput = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState('');
-  const [selectedAnchor, setSelectedAnchor] = useState<RouteJob | null>(null);
+  const [manualAnchor, setManualAnchor] = useState<RouteJob | null>(null);
+  const [showAllJobs, setShowAllJobs] = useState(false);
   const [radius, setRadius] = useState('10');
   const [limit, setLimit] = useState(6);
+  const [selection, setSelection] = useState<{ scope: string; ids: string[] } | null>(null);
+  const [lastAdded, setLastAdded] = useState<{ kind: 'single'; id: string; name: string } | { kind: 'batch'; ids: string[] } | null>(null);
   const [result, setResult] = useState<{ query: string; revision: number; jobs: RouteJob[]; hasCoordinates?: boolean | null; error?: unknown } | null>(null);
-  const anchorId = selectedAnchor?.deliveryId ?? '';
+  const anchorJobs = new Map([...(manualAnchor ? [manualAnchor] : []), ...jobs, ...(result?.jobs ?? []), ...(defaultAnchor ? [defaultAnchor] : [])]
+    .map((job) => [job.deliveryId, job]));
+  const preferred = manualAnchor ?? defaultAnchor;
+  const preferredAnchor = preferred ? anchorJobs.get(preferred.deliveryId) ?? preferred : undefined;
+  const anchor = showAllJobs ? undefined : preferredAnchor;
+  const anchorId = anchor?.deliveryId ?? '';
   const parsedRadius = nearbyRadiusSchema.safeParse(radius);
   const validRadius = !anchorId || parsedRadius.success;
   const params = new URLSearchParams();
@@ -158,8 +289,6 @@ export function NearbyWork({ jobs, revision, selectedIds, onAdd }: { jobs: Route
     if (parsedRadius.success) params.set('radiusKm', String(parsedRadius.data));
   }
   const query = validRadius ? params.toString() : '';
-  const anchorJobs = new Map([...(selectedAnchor ? [selectedAnchor] : []), ...jobs, ...(result?.jobs ?? [])].map((job) => [job.deliveryId, job]));
-  const anchor = anchorJobs.get(anchorId);
 
   useEffect(() => {
     if (!query) return;
@@ -176,40 +305,117 @@ export function NearbyWork({ jobs, revision, selectedIds, onAdd }: { jobs: Route
   }, [query, revision]);
 
   const searching = !!query && (result?.query !== query || result.revision !== revision);
-  const choices = !validRadius ? [] : query ? result?.jobs ?? [] : jobs;
+  const offered = !validRadius ? [] : query ? result?.jobs ?? [] : jobs;
+  const choices = [...new Map(offered.map((job) => [job.deliveryId, job])).values()];
+  const visibleJobs = choices.slice(0, limit);
   const current = result?.query === query && result.revision === revision ? result : null;
+  const routeIds = new Set(selectedIds);
+  const remainingSlots = Math.max(0, 30 - routeIds.size);
+  const scope = JSON.stringify([validRadius, query, revision]);
+  if (selection && selection.scope !== scope) setSelection(null);
+  const chosenIds = new Set(selection?.scope === scope ? selection.ids : []);
+  const batchJobs = visibleJobs.filter((job) => chosenIds.has(job.deliveryId) && canAdd(job)).slice(0, remainingSlots);
+  const batchIds = new Set(batchJobs.map(({ deliveryId }) => deliveryId));
 
-  function addButton(job: RouteJob, label: string) {
-    const alreadyAdded = selectedIds.includes(job.deliveryId);
-    return <Button type="button" size="sm" variant="outline" disabled={searching || !!current?.error || alreadyAdded || selectedIds.length >= 30 || job.planningStatus === 'unavailable'} onClick={() => onAdd(job)}>{alreadyAdded ? t('added') : label}</Button>;
+  function canAdd(job: RouteJob) {
+    return validRadius && !searching && !current?.error && remainingSlots > 0 && !routeIds.has(job.deliveryId) && job.planningStatus !== 'unavailable';
   }
 
-  return <Card className="grid min-w-0 gap-4 p-4 sm:p-5">
-    <div><h2 className="text-base font-semibold">{t('nearby')}</h2><p className="mt-1 text-xs text-muted-foreground">{t('nearbyHelp')}</p></div>
-    <Field label={t('search')}><Input type="search" value={search} maxLength={100} onChange={(event) => { setSearch(event.target.value); setLimit(6); }} onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault(); }} /></Field>
-    <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
-      <Field label={t('anchor')}><Combobox value={anchorId} onChange={(event) => { setSelectedAnchor(anchorJobs.get(event.target.value) ?? null); setLimit(6); }}>
-        <option value="">{t('anyLocation')}</option>
-        {[...anchorJobs.values()].map((job) => <option key={job.deliveryId} value={job.deliveryId}>{job.customerName} · {job.pickingName}</option>)}
-      </Combobox></Field>
-      <Field label={t('radius')}><Input inputMode="decimal" value={radius} aria-invalid={!validRadius || undefined} disabled={!anchorId} onChange={(event) => { setRadius(event.target.value); setLimit(6); }} /></Field>
+  function addSelected() {
+    if (!batchJobs.length) return;
+    onAdd(batchJobs);
+    setSelection(null);
+    setLastAdded({ kind: 'batch', ids: [...batchIds] });
+    searchInput.current?.focus({ preventScroll: true });
+  }
+
+  function changeAreaMode(all: boolean) {
+    setShowAllJobs(all);
+    setLimit(6);
+  }
+
+  function addButton(job: RouteJob, label: string) {
+    const alreadyAdded = routeIds.has(job.deliveryId);
+    return <Button type="button" size="sm" variant="outline" data-nearby-add={job.deliveryId}
+      disabled={!canAdd(job)}
+      onClick={({ currentTarget }) => {
+        const scopeWillChange = !showAllJobs && !preferredAnchor && !!job.point;
+        const buttons = Array.from(currentTarget.closest('[data-nearby-work]')?.querySelectorAll<HTMLButtonElement>('[data-nearby-add]:enabled') ?? []);
+        const next = scopeWillChange || remainingSlots <= 1 ? undefined
+          : buttons.slice(buttons.indexOf(currentTarget) + 1).find((candidate) => candidate.dataset.nearbyAdd !== job.deliveryId);
+        onAdd([job]);
+        if (chosenIds.has(job.deliveryId)) setSelection({ scope, ids: [...batchIds].filter((id) => id !== job.deliveryId) });
+        setLastAdded({ kind: 'single', id: job.deliveryId, name: job.pickingName });
+        (next ?? searchInput.current)?.focus({ preventScroll: true });
+      }}>{alreadyAdded ? t('added') : label}</Button>;
+  }
+
+  return <Card data-nearby-work className="grid min-w-0 gap-3 p-3">
+    <Field label={t('search')}><Input ref={searchInput} type="search" value={search} maxLength={100} onChange={(event) => {
+      const value = event.target.value;
+      setSearch(value);
+      setLimit(6);
+      if (!preferredAnchor && value.trim()) setShowAllJobs(true);
+    }} onKeyDown={(event) => { if (event.key === 'Enter') event.preventDefault(); }} /></Field>
+    <div className="flex flex-wrap gap-2">
+      {preferredAnchor ? <Button type="button" size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal aria-pressed:border-ring aria-pressed:bg-accent"
+        aria-pressed={!!anchor} onClick={() => changeAreaMode(false)}>{t('nearbyAround', { name: preferredAnchor.pickingName })}</Button> : null}
+      <Button type="button" size="sm" variant="outline" className="aria-pressed:border-ring aria-pressed:bg-accent" aria-pressed={!anchor} onClick={() => changeAreaMode(true)}>{t('nearbyAll')}</Button>
     </div>
-    {anchor ? <div className="grid gap-2 rounded-md border border-border bg-muted/45 p-3">
+    <details className="min-w-0 rounded-md border border-border p-3">
+      <summary className="cursor-pointer rounded text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">{t('nearbyFilters')}</summary>
+      <p className="mt-2 text-xs text-muted-foreground">{t('nearbyHelp')}</p>
+      <div className="mt-2 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_6rem]">
+        <Field label={t('anchor')}><Combobox value={anchorId} onChange={(event) => {
+          const selected = anchorJobs.get(event.target.value);
+          if (selected) setManualAnchor(selected);
+          changeAreaMode(!selected);
+        }}>
+          <option value="">{t('anyLocation')}</option>
+          {[...anchorJobs.values()].map((job) => <option key={job.deliveryId} value={job.deliveryId}>{job.customerName} · {job.pickingName}</option>)}
+        </Combobox></Field>
+        <Field label={t('radius')}><Input inputMode="decimal" value={radius} aria-invalid={!validRadius || undefined}
+          disabled={!anchorId} onChange={(event) => { setRadius(event.target.value); setLimit(6); }} /></Field>
+      </div>
+    </details>
+    {dayWork ? <RouteDayWorkSuggestion draft={dayWork} anchor={anchor ?? dayWork.anchor}
+      radiusKm={parsedRadius.success ? parsedRadius.data : undefined} search={search} revision={revision} /> : null}
+    {anchor && !routeIds.has(anchor.deliveryId) ? <div className="grid gap-2 rounded-md border border-border bg-muted/45 p-3">
       <p className="text-xs font-medium text-muted-foreground">{t('anchor')}</p>
       <JobSummary job={anchor} /><JobRemaining job={anchor} />
       <div>{addButton(anchor, t('addAnchor'))}</div>
     </div> : null}
-    <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground" role="status">
-      <span>{searching ? t('searching') : t('matches', { count: choices.length })}</span>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="grid gap-1 text-xs text-muted-foreground" role="status">
+        <span>{searching ? t('searching') : t('matches', { count: choices.length })}</span>
+        {lastAdded?.kind === 'single' && routeIds.has(lastAdded.id) ? <span>{t('nearbyAddedStatus', { name: lastAdded.name, count: routeIds.size })}</span> : null}
+        {lastAdded?.kind === 'batch' && lastAdded.ids.every((id) => routeIds.has(id)) ? <span>{t('nearbyAddedBatch', { count: lastAdded.ids.length, total: routeIds.size })}</span> : null}
+      </div>
+      <Button type="button" size="sm" disabled={!batchJobs.length} onClick={addSelected}>{t('nearbyAddSelected', { count: batchJobs.length })}</Button>
     </div>
     {current?.error ? <Notice tone="error">{errorMessage(current.error, locale)}</Notice> : null}
     {anchor && current?.hasCoordinates === false ? <Notice>{t('missingCoordinates')}</Notice> : null}
     {!validRadius ? <Notice>{t('invalidRadius')}</Notice> : null}
     {choices.length ? <ul className="grid gap-2" aria-busy={searching}>
-      {choices.slice(0, limit).map((job) => <li key={job.deliveryId} className="grid min-w-0 gap-2 rounded-md border border-border p-3">
-        <JobSummary job={job} /><JobRemaining job={job} />
-        <div>{addButton(job, t('addStop'))}</div>
-      </li>)}
+      {visibleJobs.map((job) => {
+        const checked = batchIds.has(job.deliveryId);
+        return <li key={job.deliveryId} className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2 rounded-md border border-border p-3">
+          <label className="grid size-8 cursor-pointer place-items-center has-disabled:cursor-not-allowed">
+            <Input type="checkbox" className="focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+              aria-label={t('nearbySelectPick', { name: [job.pickingName, job.customerName].filter(Boolean).join(' · ') })}
+              checked={checked} disabled={!canAdd(job) || (!checked && batchJobs.length >= remainingSlots)}
+              onChange={(event) => {
+                const ids = [...batchIds].filter((id) => id !== job.deliveryId);
+                if (event.currentTarget.checked) ids.push(job.deliveryId);
+                setSelection({ scope, ids });
+              }} />
+          </label>
+          <div className="grid min-w-0 gap-2">
+            <JobSummary job={job} /><JobRemaining job={job} />
+            <div>{addButton(job, t('addStop'))}</div>
+          </div>
+        </li>;
+      })}
     </ul> : !searching && !current?.error ? <p className="text-sm text-muted-foreground">{t('noMatches')}</p> : null}
     {choices.length > limit ? <div><Button type="button" variant="ghost" size="sm" onClick={() => setLimit((value) => value + 6)}>{t('showMore')}</Button></div> : null}
   </Card>;

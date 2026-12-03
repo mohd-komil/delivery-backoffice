@@ -42,21 +42,19 @@ function fixture(): CrewRoute {
     draft: { departAt: '2026-11-11T08:00:00Z', startPointId: 'warehouse', endPointId: 'warehouse',
       stops: [{ deliveryId, workMinutes: 30 }], planning: { transferBufferMinutes: 10 } },
     review: { timeline: { departAt: '2026-11-11T08:00:00Z', returnAt: '2026-11-11T10:00:00Z', returnTravelMinutes: 25 } },
-    runtime: { departed: null, returning: null, returned: null, aborted: null, cancelled: null, closed: null, skipped: [] },
+    runtime: { departed: null, returning: null, returned: null, aborted: null, cancelled: null, closed: null },
     resources: { crew: { id: crewId, name: 'DEMO Crew' }, vehicle: { id: vehicleId, name: 'DEMO Van', plate: 'DEMO 1' },
       driver: { kind: 'participant', person }, participants: [person], start: { id: 'warehouse', name: 'DEMO warehouse' }, end: { id: 'warehouse', name: 'DEMO warehouse' } },
     routeResponsible: person, nextAppointmentId: appointmentId,
-    stops: [{ deliveryId, appointmentId, sequence: 1, source: 'created', pickingName: 'DEMO/OUT/01', customerName: 'DEMO customer',
-      address: 'Piazza Duomo', city: 'Catania', entrance: { latitude: 37.5021, longitude: 15.0872, addressKey: 'demo-destination' },
+    stops: [{ deliveryId, appointmentId, sequence: 1, pickingName: 'DEMO/OUT/01', customerName: 'DEMO customer',
+      address: 'Piazza Duomo', city: 'Catania', entrance: { latitude: 37.5021, longitude: 15.0872 },
       customerWindow: { kind: 'work_end', startsAt: '2026-11-11T08:30:00Z', endsAt: '2026-11-11T10:00:00Z' },
       eta: '2026-11-11T08:30:00Z', workStartAt: '2026-11-11T08:30:00Z', workEndAt: '2026-11-11T09:00:00Z',
       status: 'booked', confirmationStatus: 'awaiting_customer_confirmation', responsibleParticipant: person,
-      canStart: false, startBlocker: 'Record departure first', startBlockerCode: 'ROUTE_DEPARTURE_REQUIRED', skipped: false, reported: false }],
-    lines: [11, 12].map((sourceLineId, index) => ({ deliveryId, appointmentId, sourceLineId, orderName: index ? 'Order B' : 'Order A', productName: 'Identical chair', uom: 'unit',
-      plannedDeliveryMilli: index ? 500 : 1000, plannedInstallationMilli: 0, plannedCollectionMilli: 0,
-      deliveredMilli: 0, installedMilli: 0, collectedMilli: 0, remainingDeliveryMilli: 2000, remainingInstallationMilli: 0, remainingCollectionMilli: 0,
-      reportMissing: false, incompleteWork: [] })),
-    capabilities: { canDepart: false, canReturn: false, canMarkReturned: false, departBlocker: 'The next customer must confirm before departure', returnBlocker: null,
+      canStart: false, startBlockerCode: 'ROUTE_DEPARTURE_REQUIRED', skipped: false, reported: false }],
+    lines: [11, 12].map((sourceLineId, index) => ({ appointmentId, sourceLineId, orderName: index ? 'Order B' : 'Order A', productName: 'Identical chair', uom: 'unit',
+      plannedDeliveryMilli: index ? 500 : 1000, plannedInstallationMilli: 0, plannedCollectionMilli: 0 })),
+    capabilities: { canDepart: false, canReturn: false, canMarkReturned: false,
       departBlockerCode: 'CUSTOMER_CONFIRMATION_REQUIRED', returnBlockerCode: null },
   };
 }
@@ -66,6 +64,33 @@ void test('Crew route contract validates capabilities and keeps identical SKU li
   assert.deepEqual(route.lines.map((line) => [line.sourceLineId, line.orderName, line.plannedDeliveryMilli]), [[11, 'Order A', 1000], [12, 'Order B', 500]]);
   assert.equal(crewRouteSchema.safeParse({ ...route, capabilities: { ...route.capabilities, canDepart: 'true' } }).success, false);
   assert.equal(crewRouteSchema.safeParse({ ...route, version: -1 }).success, false);
+});
+
+void test('previously saved route data keeps operational details without restoring staff notes', () => {
+  const route = fixture();
+  const [stop] = route.stops;
+  assert.ok(stop?.entrance);
+  const returnAt = '2026-11-11T10:30:00Z';
+  const privateNote = 'Synthetic dispatcher-only note';
+  const legacy = {
+    ...route, status: 'returned',
+    history: [{ reason: privateNote }],
+    runtime: { ...route.runtime, returned: { at: returnAt, actualReturnedAt: returnAt, actor: person, note: privateNote },
+      skipped: [{ appointmentId: stop.appointmentId, at: returnAt, actor: person, note: privateNote }],
+      warehouseReceipts: [{ reason: privateNote }] },
+    stops: [{ ...stop, status: 'completed', entrance: { ...stop.entrance, addressKey: 'synthetic-address-identity' } }],
+    resources: { ...route.resources, driver: { kind: 'external', name: 'DEMO driver', phone: '+390000000012' } },
+    lines: route.lines.map((line) => ({ ...line, declaration: { note: privateNote } })),
+  };
+  const parsed = crewRouteSchema.parse(legacy);
+  assert.deepEqual(parsed.runtime.returned, { at: returnAt, actualReturnedAt: returnAt, actor: { name: person.name } });
+  assert.deepEqual(parsed.stops[0]?.entrance, stop.entrance);
+  assert.deepEqual(parsed.resources.driver, { kind: 'external', name: 'DEMO driver' });
+  assert.doesNotMatch(JSON.stringify(parsed), /"history"|"warehouseReceipts"|"declaration"|Synthetic dispatcher-only note/);
+  const html = renderLocalized(createElement(RouteContent, { route: parsed, actions }));
+  assert.ok(html.includes(person.name));
+  assert.ok(html.includes(routeMessages.en.actualReturn));
+  assert.ok(!html.includes(privateNote));
 });
 
 void test('route grouping keeps overdue active travel visible and finished future routes out of Upcoming', () => {
@@ -234,7 +259,7 @@ void test('the route action dock follows lifecycle and server capabilities', () 
   assert.match(departure, /data-route-action-inline="true"/);
 
   const readyToDepart = renderActions({ ...route, capabilities: {
-    ...route.capabilities, canDepart: true, departBlocker: null, departBlockerCode: null,
+    ...route.capabilities, canDepart: true, departBlockerCode: null,
   } });
   assert.match(readyToDepart, /data-route-action-bar/);
   assert.ok(readyToDepart.includes(routeMessages.en.depart));
@@ -242,7 +267,7 @@ void test('the route action dock follows lifecycle and server capabilities', () 
   assert.doesNotMatch(readyToDepart, /data-route-action-inline/);
 
   const inProgress: CrewRoute = { ...route, status: 'in_progress', capabilities: {
-    ...route.capabilities, canMarkReturned: true, returnBlocker: 'Some stops require reports', returnBlockerCode: 'ROUTE_UNFINISHED_STOPS',
+    ...route.capabilities, canMarkReturned: true, returnBlockerCode: 'ROUTE_UNFINISHED_STOPS',
   } };
   const blockedReturn = renderActions(inProgress);
   assert.match(blockedReturn, /data-route-action-bar/);
@@ -252,7 +277,7 @@ void test('the route action dock follows lifecycle and server capabilities', () 
   assert.ok(blockedReturn.includes(routeMessages.en.recordReturn), 'Actual return remains available when a planned report is missing');
 
   const returning = renderActions({ ...inProgress, status: 'returning', capabilities: {
-    ...inProgress.capabilities, returnBlocker: null, returnBlockerCode: null,
+    ...inProgress.capabilities, returnBlockerCode: null,
   } });
   assert.match(returning, /data-route-action-bar/);
   assert.match(returning, /aria-haspopup="dialog"/);
@@ -351,8 +376,8 @@ function roadFixture(): CrewRoute {
   const original = fixture();
   const stop = original.stops[0]; assert.ok(stop);
   const stops = [
-    { ...stop, status: 'completed', reported: true, entrance: { latitude: 1, longitude: 1, addressKey: 'first' } },
-    { ...stop, sequence: 2, appointmentId: '10000000-0000-4000-8000-000000000007', deliveryId: '10000000-0000-4000-8000-000000000008', entrance: { latitude: 2, longitude: 2, addressKey: 'second' } },
+    { ...stop, status: 'completed', reported: true, entrance: { latitude: 1, longitude: 1 } },
+    { ...stop, sequence: 2, appointmentId: '10000000-0000-4000-8000-000000000007', deliveryId: '10000000-0000-4000-8000-000000000008', entrance: { latitude: 2, longitude: 2 } },
   ];
   const point = { latitude: 0, longitude: 0 };
   const ids = ['warehouse', deliveryId, '10000000-0000-4000-8000-000000000008', 'warehouse'];
@@ -399,7 +424,7 @@ void test('three completed or skipped stops advance the next leg to the fixed re
   const savedRoad = original.road;
   assert.ok(first && second && savedRoad?.status === 'ready');
   const third = { ...second, sequence: 3, deliveryId: '10000000-0000-4000-8000-000000000009',
-    appointmentId: '10000000-0000-4000-8000-000000000010', entrance: { latitude: 3, longitude: 3, addressKey: 'third' } };
+    appointmentId: '10000000-0000-4000-8000-000000000010', entrance: { latitude: 3, longitude: 3 } };
   const plannedStops = [first, second, third].map((stop) => ({ ...stop, status: 'booked' as const, reported: false, skipped: false }));
   const pointIds = ['warehouse', first.deliveryId, second.deliveryId, third.deliveryId, 'warehouse'];
   const points = [{ latitude: 0, longitude: 0 }, { latitude: 1, longitude: 1 }, { latitude: 2, longitude: 2 },

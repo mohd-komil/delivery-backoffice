@@ -8,6 +8,8 @@ import { ApiError, errorMessage } from '../src/lib/api';
 import { ApiFixture, button, click, deliveryId, detailFixture, dialogWithTitle, domHarness, editInput, hasToast, openVisitBooking, user, waitFor } from './refresh-fixtures';
 
 const appointmentId = '57000000-0000-4000-8000-000000000001';
+const combinedService = 'delivery_installation_collection';
+const combinedServiceLabel = 'Delivery + installation + Collection';
 const bookingBody = z.object({ version: z.number().int().positive(), requestId: z.uuid(), startsAt: z.string(), endsAt: z.string(), workLines: z.array(workLineSchema), returnRequestId: z.uuid().optional() }).strict();
 const scopeBody = z.object({ version: z.number().int().positive(), requestId: z.uuid(), workLines: z.array(workLineSchema), reason: z.string() }).strict();
 
@@ -56,15 +58,15 @@ async function fillDates(form: HTMLFormElement) {
 async function submit(form: HTMLFormElement) {
   await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
 }
-async function openPanel(api: ApiFixture, tab = 'Visits & tasks') {
+async function openPanel(api: ApiFixture, section = 'Visits & tasks') {
   const page = await domHarness(api);
   try {
     const { DeliveryPanel } = await import('../src/components/delivery-panel');
     const render = (refreshKey: number) => page.render(createElement(DeliveryPanel, { id: deliveryId, user, refreshKey, onClose: () => undefined, onChanged: () => undefined }));
     await render(0);
     const document = page.dom.window.document;
-    await waitFor(() => document.querySelector('.product-row') !== null, 'delivery details');
-    if (tab !== 'Overview') await click(button(document, tab));
+    await waitFor(() => document.querySelector('.delivery-drawer-content') !== null, 'delivery details');
+    await click(button(document, section));
     return { page, document, refresh: () => render(1) };
   } catch (error: unknown) { await page.close(); throw error; }
 }
@@ -202,6 +204,77 @@ void test('Francesca changes a four-unit line to two installations and can book 
   } finally { await page.close(); }
 });
 
+void test('combined line service saves independently required quantities and books a subset of all three operations on the same line', { concurrency: false }, async () => {
+  const api = new ApiFixture();
+  const item = api.detail.delivery.source.items[0]; assert.ok(item);
+  api.detail.delivery.source.items = [{ ...item, quantity: 4 }];
+  api.detail.delivery.servicePlan = { defaultService: 'delivery_only', overrides: [] };
+  api.detail.lineServices = [status(item.sourceLineId, { service: 'delivery_only', canEditRequiredQuantities: true,
+    totalDeliveryMilli: 4000, remainingDeliveryMilli: 4000, availableDeliveryMilli: 4000,
+    totalInstallationMilli: 0, remainingInstallationMilli: 0, availableInstallationMilli: 0 })];
+  const { page, document } = await openPanel(api, 'Overview');
+  try {
+    const lineEditor = Array.from(document.querySelectorAll('button')).find((entry) => entry.getAttribute('aria-label')?.startsWith('Edit line service ·'));
+    assert.ok(lineEditor); await click(lineEditor);
+    const serviceForm = button(document, 'Save service').closest('form'); assert.ok(serviceForm instanceof HTMLFormElement);
+    const select = serviceForm.querySelector('select[name="service"]'); assert.ok(select instanceof HTMLSelectElement);
+    assert.equal(select.querySelector(`option[value="${combinedService}"]`)?.textContent, combinedServiceLabel);
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set; assert.ok(setter);
+    await act(async () => { setter.call(select, combinedService); select.dispatchEvent(new Event('change', { bubbles: true })); });
+    const servicePath = `/deliveries/${deliveryId}/services`;
+    const savedService = api.defer(servicePath, 'PATCH');
+    await submit(serviceForm);
+    assert.deepEqual(api.calls.find(({ pathname, method }) => pathname === servicePath && method === 'PATCH')?.body,
+      { version: 1, sourceLineId: item.sourceLineId, service: combinedService });
+    const line = status(item.sourceLineId, { service: combinedService, inherited: false, canEditRequiredQuantities: true,
+      totalDeliveryMilli: 4000, remainingDeliveryMilli: 4000, availableDeliveryMilli: 4000,
+      totalInstallationMilli: 4000, remainingInstallationMilli: 4000, availableInstallationMilli: 4000,
+      totalCollectionMilli: 4000, remainingCollectionMilli: 4000, availableCollectionMilli: 4000 });
+    api.detail = { ...api.detail, delivery: { ...api.detail.delivery, version: 2,
+      servicePlan: { defaultService: 'delivery_only', overrides: [{ sourceLineId: item.sourceLineId, service: combinedService }] } }, lineServices: [line] };
+    await act(async () => { savedService.reply(api.detail); });
+    await waitFor(() => document.querySelector('.product-row .badge.info')?.textContent === combinedServiceLabel, 'combined service shown');
+    await click(button(document, 'Edit required quantities'));
+    const modal = document.querySelector('.dialog-content.dialog'); assert.ok(modal);
+    const delivery = input(modal, 'input[name="deliveryMilli"]');
+    const installation = input(modal, 'input[name="installationMilli"]');
+    const collection = input(modal, 'input[name="collectionMilli"]');
+    assert.deepEqual([delivery.value, installation.value, collection.value], ['4', '4', '4']);
+    const reason = 'Deliver three, install two and collect one';
+    await editInput(delivery, '3'); await editInput(collection, '1');
+    await editInput(input(modal, 'input[name="reason"]'), reason);
+    const quantitiesPath = `/deliveries/${deliveryId}/work-quantities`;
+    await click(button(modal, 'Save required quantities'));
+    await waitFor(() => modal.querySelector('[role="alert"]')?.textContent?.includes('Required installation cannot exceed required delivery for this service.') === true,
+      'totals validation');
+    assert.equal(api.calls.some(({ pathname, method }) => pathname === quantitiesPath && method === 'PATCH'), false);
+    await editInput(installation, '2');
+    const savedQuantities = api.defer(quantitiesPath, 'PATCH');
+    await click(button(modal, 'Save required quantities'));
+    assert.deepEqual(api.calls.find(({ pathname, method }) => pathname === quantitiesPath && method === 'PATCH')?.body,
+      { version: 2, sourceLineId: item.sourceLineId, quantities: { deliveryMilli: 3000, installationMilli: 2000, collectionMilli: 1000 }, reason });
+    api.detail = { ...api.detail, delivery: { ...api.detail.delivery, version: 3 }, lineServices: [{ ...line, requiredQuantitiesCustomized: true,
+      totalDeliveryMilli: 3000, remainingDeliveryMilli: 3000, availableDeliveryMilli: 3000,
+      totalInstallationMilli: 2000, remainingInstallationMilli: 2000, availableInstallationMilli: 2000,
+      totalCollectionMilli: 1000, remainingCollectionMilli: 1000, availableCollectionMilli: 1000 }] };
+    await act(async () => { savedQuantities.reply(api.detail); });
+    await waitFor(() => hasToast(document, 'Required quantities saved'), 'combined quantity update');
+    await click(button(document, 'Visits & tasks'));
+    const bookingForm = await openVisitBooking(document);
+    const plannedDelivery = operation(bookingForm, item.sourceLineId, 'Delivery');
+    const plannedInstallation = operation(bookingForm, item.sourceLineId, 'Installation');
+    const plannedCollection = operation(bookingForm, item.sourceLineId, 'Collection');
+    assert.deepEqual([plannedDelivery.max, plannedInstallation.max, plannedCollection.max], ['3', '2', '1']);
+    await editInput(plannedDelivery, '2'); await editInput(plannedInstallation, '1'); await editInput(plannedCollection, '0.5');
+    await fillDates(bookingForm);
+    const booking = api.defer(`/deliveries/${deliveryId}/appointments`, 'POST');
+    await submit(bookingForm);
+    assert.deepEqual(bookingBody.parse(api.calls.find(({ method }) => method === 'POST')?.body).workLines,
+      [{ sourceLineId: item.sourceLineId, deliveryMilli: 2000, installationMilli: 1000, collectionMilli: 500 }]);
+    await act(async () => { booking.reply({ ...api.detail, delivery: { ...api.detail.delivery, version: 4 } }); });
+  } finally { await page.close(); }
+});
+
 void test('booking keeps edited quantities and dates when applying new availability across table pages', { concurrency: false }, async () => {
   const api = new ApiFixture(); const item = api.detail.delivery.source.items[0]; assert.ok(item);
   api.detail.delivery.source.items = Array.from({ length: 11 }, (_, index) => ({ ...item, sourceLineId: index + 1, name: `DEMO chair ${index + 1}`, quantity: 2 }));
@@ -290,11 +363,12 @@ void test('default-service preview protects explicit overrides and recorded work
     const form = button(document, 'Save service').closest('form'); assert.ok(form instanceof HTMLFormElement);
     const select = form.querySelector('select'); assert.ok(select);
     const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set; assert.ok(setter);
-    await act(async () => { setter.call(select, 'delivery_only'); select.dispatchEvent(new Event('change', { bubbles: true })); });
+    assert.equal(select.querySelector(`option[value="${combinedService}"]`)?.textContent, combinedServiceLabel);
+    await act(async () => { setter.call(select, combinedService); select.dispatchEvent(new Event('change', { bubbles: true })); });
     assert.match(form.textContent ?? '', /Will change \(2\).*line 30.*line 40.*Will be kept \(2\).*line 10.*line 20/s);
     assert.equal(api.calls.some((entry) => entry.method !== 'GET'), false, 'Preview never mutates');
     const response = api.defer(`/deliveries/${deliveryId}/services`, 'PATCH'); await submit(form);
-    assert.deepEqual(api.calls.find((entry) => entry.method === 'PATCH')?.body, { version: 1, defaultService: 'delivery_only' });
+    assert.deepEqual(api.calls.find((entry) => entry.method === 'PATCH')?.body, { version: 1, defaultService: combinedService });
     await act(async () => { response.reply({ message: 'DEMO review again' }, 409); });
     await waitFor(() => form.textContent?.includes('DEMO review again') === true, 'preview retained');
   } finally { await page.close(); }

@@ -21,7 +21,7 @@ import { deviceOutbox } from '@/shared/offline/outbox';
 import { deviceFormDrafts } from '@/shared/offline/form-drafts';
 import { cachedResources } from '@/shared/offline/resource-cache';
 import { clearOfflinePageCache } from '@/shared/offline/navigation-cache';
-import { suspendOfflineSending } from '@/shared/offline/runtime';
+import { suspendOfflineSending, watchOfflineAccountChanges } from '@/shared/offline/runtime';
 import { watchConfirmedReports } from '@/_pages/visit-detail';
 
 export function CrewWorkspace({ children }: { children: ReactNode }) {
@@ -34,6 +34,7 @@ export function CrewWorkspace({ children }: { children: ReactNode }) {
   const [signingOut, setSigningOut] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   useEffect(watchConfirmedReports, []);
+  useEffect(watchOfflineAccountChanges, []);
 
   async function logout() {
     if (signingOut) return;
@@ -101,7 +102,7 @@ export function CrewWorkspace({ children }: { children: ReactNode }) {
     <main id="main-content" tabIndex={-1} className="workspace-main">
       {resource.state === 'loading' ? <Loading>{t('loading')}</Loading> : null}
       {resource.state === 'error' ? <ResourceError status={resource.status} retry={refresh} /> : null}
-      {resource.state === 'ready' ? <CrewParticipant.Provider value={resource.data.id}>
+      {resource.state === 'ready' ? <CrewParticipant.Provider key={resource.data.id} value={resource.data.id}>
         <NetworkStatus ownerId={resource.data.id} savedAt={resource.offline ? resource.savedAt : undefined} />
         {children}
       </CrewParticipant.Provider> : null}

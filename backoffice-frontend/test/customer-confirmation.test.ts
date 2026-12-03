@@ -30,7 +30,7 @@ void test('the visit displays the saved customer confirmation and retains it in 
     const { DeliveryPanel } = await import('../src/components/delivery-panel');
     await page.render(createElement(DeliveryPanel, { id: deliveryId, user, onClose: () => undefined, onChanged: () => undefined }));
     const document = page.dom.window.document;
-    await waitFor(() => document.querySelector('.panel-meta') !== null, 'delivery details');
+    await waitFor(() => document.querySelector('.delivery-drawer-content') !== null, 'delivery details');
     await click(button(document, 'Visits & tasks'));
 
     const unstaffedChoice = document.querySelector(`button[data-appointment-id="${unstaffedVisit.id}"]`);

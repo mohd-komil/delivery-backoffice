@@ -2,7 +2,7 @@ import { Body, Controller, Get, HttpCode, HttpException, Inject, Injectable, Par
 import { createHash } from 'node:crypto';
 import { IdSchema, type OperatorActor } from '../domain/model';
 import { applyCustomerConfirmation } from '../domain/rules';
-import { actor, Public } from '../identity/identity';
+import { actor, Public, VisitConfirmationAccess } from '../identity/identity';
 import { DeliveryStore } from './store';
 import { VisitEmails } from './visit-emails';
 import { PublicVisitConfirmationSchema, ResendVisitEmailSchema, VisitEmailTokenInputSchema } from './visit-email-contracts';
@@ -66,8 +66,8 @@ export class VisitEmailController {
   resend(@Param('id') id: string,@Param('appointmentId') appointmentId: string,@Body() body: unknown,@Req() request: unknown) {
     return this.actions.resend(IdSchema.parse(id),IdSchema.parse(appointmentId),body,actor(request));
   }
-  @Public() @Post('public/visit-confirmation/preview') @HttpCode(200)
+  @Public() @VisitConfirmationAccess() @Post('public/visit-confirmation/preview') @HttpCode(200)
   preview(@Body() body: unknown,@Req() request: unknown) { return this.actions.publicCommand(body,false,request); }
-  @Public() @Post('public/visit-confirmation/confirm') @HttpCode(200)
+  @Public() @VisitConfirmationAccess() @Post('public/visit-confirmation/confirm') @HttpCode(200)
   confirm(@Body() body: unknown,@Req() request: unknown) { return this.actions.publicCommand(body,true,request); }
 }

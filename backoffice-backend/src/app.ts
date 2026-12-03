@@ -25,6 +25,7 @@ import { RoutingModule } from './routing/module';
 import { DispatcherModule } from './dispatcher/module';
 import { TimeStandardsModule } from './planning/time-standards-module';
 import { EmailMonitorModule } from './operations/email-monitor';
+import { VisitEmailSettings } from './operations/visit-email-settings';
 import { DOCUMENT_UPLOAD_JSON_MAX_BYTES } from './evidence/files';
 
 export { OperationsModule } from './operations/module';
@@ -69,6 +70,7 @@ export class AppModule {}
 const crewFinishUpload = /^\/api\/crew\/visits\/([^/]+)\/finish\/?$/i;
 const crewIssueUpload = /^\/api\/crew\/visits\/([^/]+)\/issues\/?$/i;
 const deliveryFileUpload = /^\/api\/deliveries\/([^/]+)\/files\/?$/i;
+const publicConfirmationPath = /^\/api\/public\/visit-confirmation\/(?:preview|confirm)\/?$/i;
 
 function uploadId(request: IncomingMessage, route: RegExp): string | undefined {
   if (request.method !== 'POST') return undefined;
@@ -89,9 +91,15 @@ export function configureApplication(app:NestExpressApplication) {
   // The separate frontend and API use different loopback ports but the same site.
   app.use(helmet({crossOriginResourcePolicy:{policy:'same-site'}}));
   const backofficeCors = {origin:config().FRONTEND_ORIGIN,credentials:true,methods:['GET','POST','PATCH','DELETE','OPTIONS'],allowedHeaders:['Content-Type']};
+  const emailSettings = app.get(VisitEmailSettings);
   app.enableCors((request: Request, callback) => {
     // Crew requests use a same-origin proxy. Cookies on loopback can span ports.
     const crew = /^\/api\/crew(?:\/|$)/i.test(request.path);
+    if (publicConfirmationPath.test(request.path)) {
+      const allowedOrigin = emailSettings.httpsPublicOrigin() ?? backofficeCors.origin;
+      callback(null, { origin: request.get('origin') === allowedOrigin ? allowedOrigin : false, methods: ['POST', 'OPTIONS'], allowedHeaders: ['Content-Type'] });
+      return;
+    }
     callback(null, crew ? { origin: false } : backofficeCors);
   });
   const access = app.get(AccessGuard);

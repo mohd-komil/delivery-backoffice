@@ -2,6 +2,8 @@
 
 Francesca sets the total promised work in **Delivery details → Overview → Product lines → Edit required quantities**. Each operation included in the selected service defaults to the full source quantity. Change the amounts only where the order needs an exception. A reason is required; History records the change and keeps prior signed visit reports intact.
 
+**Delivery + installation + Collection** enables all three operations on one source line. Each quantity is bounded by the source quantity. The required installation quantity cannot exceed the required delivery quantity. Collection has its own requirement, reservation, and completion and does not consume stock available for installation.
+
 **Visits & tasks → Book a new appointment** determines the work for one visit. It offers only unreserved work and checks that there is stock at the customer for installation. The required amount, completed work, reservations and remaining work are separate. A dispatcher must adjust conflicting reservations before reducing a required quantity. Totals and booking inputs use up to three decimal places.
 
 The override is stored by source line ID in the existing delivery JSONB. It survives repeat imports; an incompatible source revision requires reconciliation. No schema migration or Odoo write is required for this feature.

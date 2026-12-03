@@ -4,6 +4,7 @@ import test from 'node:test';
 import { act, createElement } from 'react';
 import { detailSchema, type DeliveryDetail } from '../src/lib/contracts';
 import { sourceChangeValue, sourceReviewInputSchema, sourceReviewSchema, type SourceReview } from '../src/lib/source-review';
+import { en as deliveryMessages } from '../src/i18n/messages/delivery';
 import { en, it, ru, uz } from '../src/i18n/messages/source-review';
 import { ApiFixture, button, click, deliveryId, detailFixture, domHarness, hasToast, user, waitFor } from './refresh-fixtures';
 
@@ -47,13 +48,33 @@ void test('source review contracts require candidate identity and reason, and in
   assert.equal(sourceChangeValue('2'), '2'); assert.match(sourceChangeValue('{"city":"Messina"}'), /"city": "Messina"/);
 });
 
-void test('source decision compares exact same-SKU order lines and unknown-outcome retry uses the same guarded command', async () => {
-  const api = new ApiFixture(); api.detail = twoOrders(); api.defer(endpoint).reply(pending()); const page = await domHarness(api);
+void test('the regular Overview hides source review and does not request it', async () => {
+  const api = new ApiFixture();
+  const page = await domHarness(api);
+  try {
+    const { DeliveryPanel } = await import('../src/components/delivery-panel');
+    await page.render(createElement(DeliveryPanel, { id: deliveryId, user, onChanged: () => undefined, onClose: () => undefined,
+      page: { onTabChange: () => undefined, backLabel: 'Back to deliveries' } }));
+    await waitFor(() => page.container.querySelector('.product-row') !== null, 'Overview product lines');
+    assert.equal(page.container.textContent?.includes(en.title), false);
+    assert.equal(page.container.textContent?.includes(deliveryMessages.drawerReviewSource), false);
+    assert.equal(api.calls.some((call) => call.pathname === endpoint), false);
+  } finally { await page.close(); }
+});
+
+void test('the source review dialog compares exact same-SKU order lines and retries with the same guarded command', async () => {
+  const api = new ApiFixture(); api.detail = twoOrders(); api.detail.delivery.sourceChanged = true;
+  api.defer(endpoint).reply(pending()); const page = await domHarness(api);
   try {
     const { DeliveryPanel } = await import('../src/components/delivery-panel');
     await page.render(createElement(DeliveryPanel, { id: deliveryId, user, onChanged: () => undefined, onClose: () => undefined }));
     const document = page.dom.window.document;
+    await waitFor(() => document.querySelector('.product-row') !== null, 'Overview product lines');
+    assert.equal(api.calls.some((call) => call.pathname === endpoint), false);
+    await click(button(document, deliveryMessages.drawerReviewSource));
     await waitFor(() => document.querySelector('textarea[name="sourceDecisionReason"]') !== null, 'source decision form');
+    const dialog = reason(document).closest('[role="dialog"]'); assert.ok(dialog);
+    assert.equal(document.getElementById(dialog.getAttribute('aria-labelledby') ?? '')?.textContent, en.title);
     const section = reason(document).closest('section'); assert.ok(section);
     assert.ok(section.textContent?.includes('ORDER FIRST')); assert.ok(section.textContent?.includes('ORDER SECOND'));
     assert.ok(section.textContent?.includes(en.unavailableCoverage)); assert.ok(section.textContent?.includes(en.clockHelp));
@@ -72,7 +93,8 @@ void test('source decision compares exact same-SKU order lines and unknown-outco
     const next = twoOrders(); next.delivery.version = 2; api.detail = next;
     await act(async () => { success.reply(next); });
     await waitFor(() => hasToast(document, en.saved) && document.querySelector('textarea[name="sourceDecisionReason"]') === null, 'accepted decision refresh');
-    assert.ok(document.body.textContent?.includes(en.current));
+    await waitFor(() => dialog.textContent?.includes(en.current) === true, 'current decision state');
+    assert.equal(dialog.isConnected, true);
   } finally { await page.close(); }
 });
 
@@ -170,7 +192,9 @@ void test('History uses frozen order identities, localizes the decision and rend
     const { DeliveryPanel } = await import('../src/components/delivery-panel');
     await page.render(createElement(DeliveryPanel, { id: deliveryId, user, onChanged: () => undefined, onClose: () => undefined }));
     await waitFor(() => page.container.querySelector('.product-row') !== null || page.dom.window.document.querySelector('.product-row') !== null, 'detail');
-    const document = page.dom.window.document; await click(button(document, 'History'));
+    const document = page.dom.window.document;
+    await waitFor(() => document.querySelector('.delivery-drawer-content') !== null, 'loaded delivery');
+    await click(button(document, 'History'));
     assert.ok(document.body.textContent?.includes(en.eventKept)); const history = document.querySelector('.history-list'); assert.ok(history);
     assert.ok(history.textContent?.includes('ORDER FIRST')); assert.ok(history.textContent?.includes('ORDER SECOND'));
     assert.ok(history.textContent?.includes('Same table')); assert.equal(history.textContent?.includes('Current renamed item'), false);

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { Injectable } from '@nestjs/common';
+import { Injectable, Module } from '@nestjs/common';
 import { z } from 'zod';
+import { isExactHttpsOrigin } from '../config';
 import { GmailApiOptionsSchema } from './gmail-api';
 
 const common = {
@@ -19,7 +20,7 @@ export const VisitEmailSettingsSchema = z.discriminatedUnion('mode', [SmtpVisitE
   const url = new URL(settings.publicUrl);
   const localHosts = new Set(['mailpit','localhost','127.0.0.1']);
   if (url.username || url.password || url.search || url.hash || url.pathname !== '/' ||
-    (url.protocol !== 'https:' && !(url.protocol === 'http:' && localHosts.has(url.hostname)))) {
+    (!isExactHttpsOrigin(url.origin) && !(url.protocol === 'http:' && localHosts.has(url.hostname)))) {
     context.addIssue({ code: 'custom', path: ['publicUrl'], message: 'Use an HTTPS application origin or local HTTP origin' });
   }
   if (settings.mode === 'local' && !localHosts.has(settings.smtp.host.toLowerCase())) {
@@ -35,6 +36,13 @@ export type VisitEmailConfiguration = z.infer<typeof VisitEmailSettingsSchema>;
 export class VisitEmailSettings {
   private cached: VisitEmailConfiguration | null | undefined;
 
+  httpsPublicOrigin(): string | undefined {
+    const settings = this.get();
+    if (!settings) return undefined;
+    const url = new URL(settings.publicUrl);
+    return url.protocol === 'https:' ? url.origin : undefined;
+  }
+
   get(): VisitEmailConfiguration | null {
     if (this.cached !== undefined) return this.cached;
     const path = process.env['VISIT_EMAIL_SETTINGS_FILE'];
@@ -48,3 +56,6 @@ export class VisitEmailSettings {
     }
   }
 }
+
+@Module({ providers: [VisitEmailSettings], exports: [VisitEmailSettings] })
+export class VisitEmailSettingsModule {}

@@ -2,7 +2,7 @@ import { Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { Database, rows } from '../database/database';
 import { AppointmentSchema, DeliverySchema, DocumentSnapshotSchema, IdSchema, InstructionsSchema, SourceSchema } from '../domain/model';
-import { appointmentScopeReviewReason, crewAssignments, customerConfirmationStatus, effectiveResults, lineServiceStatuses, signatureRefusalStatus, unfinishedChecklistCount } from '../domain/rules';
+import { appointmentScopeReviewReason, crewAssignments, customerConfirmationStatus, effectiveResults, installationRequiresDelivery, lineServiceStatuses, signatureRefusalStatus, unfinishedChecklistCount } from '../domain/rules';
 import { Files } from '../evidence/files';
 import { recordedActualStart } from '../execution/visit';
 import { CREW_VISIT_LIST_LIMIT, type CrewProfile, type CrewVisitDetail, type CrewVisitSummary } from './contracts';
@@ -83,7 +83,7 @@ function crewVisitDetail(row: Omit<VisitRow, 'deliveryId'>, participantId: strin
       if (!status) throw new Error('Visit item is missing its service status');
       const { service, remainingDeliveryMilli, remainingInstallationMilli, remainingCollectionMilli, deliveredMilli, installedMilli } = status;
       const planned=scope?.lines.find((line)=>line.sourceLineId===sourceLineId);
-      const availableInstallationMilli = service === 'delivery_installation'
+      const availableInstallationMilli = installationRequiresDelivery(service)
         ? Math.min(remainingInstallationMilli, Math.max(0, deliveredMilli - installedMilli)) : planned?.customerStockConfirmed===true?remainingInstallationMilli:0;
       const orderName = saleOrderId === undefined ? source.saleOrderName : orders.get(saleOrderId) ?? source.saleOrderName;
       return {

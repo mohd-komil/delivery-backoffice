@@ -8,6 +8,7 @@ import { DeliverySchema, IdSchema, LineServiceStatusSchema, type WorkLineInput }
 import { AuditSchema } from '../src/operations/contracts';
 import { RouteDetailSchema } from '../src/routing/http-contracts';
 import { RouteOperationsSchema } from '../src/routing/lifecycle-contracts';
+import { CrewRouteSchema } from '../src/routing/crew-route-contracts';
 import { PublicationReviewSchema, PublicationSummarySchema } from '../src/routing/publication-contracts';
 import { routeJob } from '../src/routing/service';
 
@@ -48,7 +49,7 @@ async function run() {
   await operator('/auth/login', z.object({ id: IdSchema }), 'POST', manifest.operator);
   await crew('/crew/auth/login', CrewProfileSchema, 'POST', { login: demo.crew.login, password: demo.crew.password });
   try {
-    let route = await crew(`/crew/routes/${demo.id}`, RouteOperationsSchema);
+    let route = await crew(`/crew/routes/${demo.id}`, CrewRouteSchema);
     assert.equal(route.name, 'DEMO Stage 10 · Partial delivery and Customer absent');
     assert.equal(route.status, 'published', 'Use a fresh demo namespace; completed scenarios are preserved for inspection');
     assert.equal(route.stops.length, 2);
@@ -68,7 +69,7 @@ async function run() {
         await operator(`/deliveries/${stop.deliveryId}/appointments/${stop.appointmentId}/confirm-customer`, Detail, 'POST', { version: detail.delivery.version });
       }
     }
-    route = await crew(`/crew/routes/${demo.id}/depart`, RouteOperationsSchema, 'POST', { version: route.version, requestId: randomUUID() });
+    route = await crew(`/crew/routes/${demo.id}/depart`, CrewRouteSchema, 'POST', { version: route.version, requestId: randomUUID() });
     let visit = await crew(`/crew/visits/${stopA.appointmentId}`, CrewVisitDetailSchema);
     visit = await crew(`/crew/visits/${visit.id}/start`, CrewVisitDetailSchema, 'POST', { version: visit.version, requestId: randomUUID() });
     for (const item of visit.tasks.flatMap(({ checklist }) => checklist)) {
@@ -115,21 +116,23 @@ async function run() {
     assert.deepEqual(absentBeforeReplay.lineServices.map(({ remainingDeliveryMilli, remainingInstallationMilli }) =>
       [remainingDeliveryMilli, remainingInstallationMilli]), [[2000, 2000], [2000, 2000]]);
 
-    route = await crew(`/crew/routes/${demo.id}`, RouteOperationsSchema);
-    route = await crew(`/crew/routes/${demo.id}/returning`, RouteOperationsSchema, 'POST', { version: route.version, requestId: randomUUID() });
-    route = await crew(`/crew/routes/${demo.id}/return`, RouteOperationsSchema, 'POST', { version: route.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString(), note: 'DEMO physical return recorded independently of reports.' });
+    route = await crew(`/crew/routes/${demo.id}`, CrewRouteSchema);
+    const returning = await crew(`/crew/routes/${demo.id}/returning`, CrewRouteSchema, 'POST', { version: route.version, requestId: randomUUID() });
+    const returned = await crew(`/crew/routes/${demo.id}/return`, CrewRouteSchema, 'POST', { version: returning.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString(), note: 'DEMO physical return recorded independently of reports.' });
+    assert.equal(returned.status, 'returned');
+    const operations = await operator(`/routes/${demo.id}/operations`, RouteOperationsSchema);
     const [owner] = await operator('/routes/reconciliation-owners', z.array(z.object({ id: IdSchema }))); assert.ok(owner);
-    route = await operator(`/routes/${demo.id}/reconcile`, RouteOperationsSchema, 'POST', {
-      version: route.version, requestId: randomUUID(), reason: 'DEMO dispatcher independently verified remaining work and warehouse custody.',
-      lines: route.lines.map((line) => ({ appointmentId: line.appointmentId, sourceLineId: line.sourceLineId, ownerUserId: owner.id, note: 'DEMO exact order line reconciliation.',
+    const reconciled = await operator(`/routes/${demo.id}/reconcile`, RouteOperationsSchema, 'POST', {
+      version: operations.version, requestId: randomUUID(), reason: 'DEMO dispatcher independently verified remaining work and warehouse custody.',
+      lines: operations.lines.map((line) => ({ appointmentId: line.appointmentId, sourceLineId: line.sourceLineId, ownerUserId: owner.id, note: 'DEMO exact order line reconciliation.',
         nextActions: [...(line.remainingDeliveryMilli ? [{ operation: 'delivery', action: 'ready_for_repeat', ownerUserId: owner.id, note: 'DEMO plan remaining delivery.' }] : []),
           ...(line.remainingInstallationMilli ? [{ operation: 'installation', action: 'installation_visit', ownerUserId: owner.id, note: 'DEMO plan remaining installation.' }] : [])],
         cargo: line.plannedDeliveryMilli > line.deliveredMilli ? [{ kind: 'undelivered', location: 'warehouse', quantityMilli: line.plannedDeliveryMilli - line.deliveredMilli,
           note: 'DEMO explicit dispatcher custody check: these undelivered chairs are at the warehouse.' }] : [],
       })),
     });
-    route = await operator(`/routes/${demo.id}/close`, RouteOperationsSchema, 'POST', { version: route.version, requestId: randomUUID(), reason: 'DEMO trip ended; unfinished Picking work stays open.' });
-    assert.equal(route.status, 'closed');
+    const closedRoute = await operator(`/routes/${demo.id}/close`, RouteOperationsSchema, 'POST', { version: reconciled.version, requestId: randomUUID(), reason: 'DEMO trip ended; unfinished Picking work stays open.' });
+    assert.equal(closedRoute.status, 'closed');
     assert.equal((await operator(`/deliveries/${stopA.deliveryId}`, Detail)).delivery.completedAt, null);
     assert.equal((await operator(`/deliveries/${stopB.deliveryId}`, Detail)).delivery.completedAt, null);
 
@@ -137,17 +140,17 @@ async function run() {
       [{ sourceLineId: 101, deliveryMilli: 0, installationMilli: 1000, collectionMilli: 0 }, { sourceLineId: 102, deliveryMilli: 1000, installationMilli: 2000, collectionMilli: 0 }],
       [101, 102].map((sourceLineId) => ({ sourceLineId, deliveryMilli: 2000, installationMilli: 2000, collectionMilli: 0 })),
     ];
-    const details = await Promise.all(route.stops.map(({ deliveryId }) => operator(`/deliveries/${deliveryId}`, Detail)));
+    const details = await Promise.all(closedRoute.stops.map(({ deliveryId }) => operator(`/deliveries/${deliveryId}`, Detail)));
     const tomorrow = new Date(); tomorrow.setUTCDate(tomorrow.getUTCDate() + 1); tomorrow.setUTCHours(8, 0, 0, 0);
     const departAt = tomorrow.toISOString();
-    const planning = route.draft.planning; assert.ok(planning);
-    const draft = await operator('/routes', RouteDetailSchema, 'POST', { ...route.draft, requestId: randomUUID(), name: 'DEMO Stage 10 · Repeat ONLY remaining work', departAt,
+    const planning = closedRoute.draft.planning; assert.ok(planning);
+    const draft = await operator('/routes', RouteDetailSchema, 'POST', { ...closedRoute.draft, requestId: randomUUID(), name: 'DEMO Stage 10 · Repeat ONLY remaining work', departAt,
       stops: details.map(({ delivery }) => ({ deliveryId: delivery.id, workMinutes: 45, workDurationSource: 'manual', workFingerprint: routeJob(delivery).workFingerprint, customerWindow: { kind: 'unrestricted' } })),
       planning: { ...planning, participantAvailability: planning.participantIds.map((participantId) => ({ participantId,
         workingIntervals: [{ startsAt: new Date(tomorrow.getTime() - 3_600_000).toISOString(), endsAt: new Date(tomorrow.getTime() + 8 * 3_600_000).toISOString() }], unavailableIntervals: [] })) },
     });
     const reviewInput = { version: draft.version, stops: details.map(({ delivery }, index) => {
-      const previous = delivery.appointments.find(({ id }) => id === route.stops[index]?.appointmentId); assert.ok(previous);
+      const previous = delivery.appointments.find(({ id }) => id === closedRoute.stops[index]?.appointmentId); assert.ok(previous);
       const templateIds = [...new Set(previous.assignments.flatMap(({ tasks }) => tasks.map(({ templateId }) => templateId)))];
       assert.ok(templateIds.length > 0, 'Repeat visits preserve the checked task templates');
       return { mode: 'create', deliveryId: delivery.id, responsibleParticipantId: demo.crew.id, templateIds, workLines: remaining[index] };
@@ -155,17 +158,18 @@ async function run() {
     const review = await operator(`/routes/${draft.id}/publication-review`, PublicationReviewSchema, 'POST', reviewInput);
     assert.equal(review.feasibility.status, 'feasible_estimate', JSON.stringify(review.feasibility.findings));
     await operator(`/routes/${draft.id}/publish`, PublicationSummarySchema, 'POST', { ...reviewInput, requestId: randomUUID(), fingerprint: review.fingerprint, acknowledgeEstimates: true });
-    const followUp = await crew(`/crew/routes/${draft.id}`, RouteOperationsSchema);
+    const followUp = await crew(`/crew/routes/${draft.id}`, CrewRouteSchema);
     for (const [index, stop] of followUp.stops.entries()) {
-      assert.deepEqual(stop.workScope?.lines.map(({ sourceLineId, deliveryMilli, installationMilli, collectionMilli }) =>
+      const visit = await crew(`/crew/visits/${stop.appointmentId}`, CrewVisitDetailSchema);
+      assert.deepEqual(visit.workScope?.lines.map(({ sourceLineId, deliveryMilli, installationMilli, collectionMilli }) =>
         ({ sourceLineId, deliveryMilli, installationMilli, collectionMilli })), remaining[index]);
     }
     assert.deepEqual((await operator(`/deliveries/${stopA.deliveryId}`, Detail)).delivery.appointments.find(({ id }) => id === stopA.appointmentId)?.results[0], originalReport);
     assert.deepEqual((await operator(`/deliveries/${stopB.deliveryId}`, Detail)).delivery.appointments.find(({ id }) => id === stopB.appointmentId), failed);
-    const result = { schema: manifest.schema, database: manifest.database, checkedAt: new Date().toISOString(), routeId: route.id, routeStatus: route.status,
+    const result = { schema: manifest.schema, database: manifest.database, checkedAt: new Date().toISOString(), routeId: closedRoute.id, routeStatus: closedRoute.status,
       followUpRouteId: followUp.id, followUpStatus: followUp.status, customerAbsentReason: failure.reason,
       deliveries: details.map(({ delivery }, index) => ({ id: delivery.id, picking: delivery.source.pickingName, customer: delivery.source.customer.name,
-        originalVisitId: route.stops[index]?.appointmentId, followUpVisitId: followUp.stops[index]?.appointmentId, remainingWork: remaining[index] })),
+        originalVisitId: closedRoute.stops[index]?.appointmentId, followUpVisitId: followUp.stops[index]?.appointmentId, remainingWork: remaining[index] })),
       verified: ['Distinct Picking/order/line identity', 'Partial report with per-line photos and two DEMO signatures', 'Customer absent without signatures',
         'Same-command replay does not duplicate either result', 'Actual return and independent dispatcher reconciliation', 'Route closure keeps unfinished Pickings open',
         'Published follow-up reserves only exact remaining operations', 'Original reports and absence history unchanged'],

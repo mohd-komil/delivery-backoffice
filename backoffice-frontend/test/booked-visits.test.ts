@@ -61,8 +61,9 @@ void test('Visits separates booked scheduling and in-progress responsibility whi
     const { DeliveryPanel } = await import('../src/components/delivery-panel');
     await page.render(createElement(DeliveryPanel, { id: deliveryId, user, onClose: () => undefined, onChanged: () => undefined }));
     const document = page.dom.window.document;
-    await waitFor(() => document.querySelector('.panel-meta') !== null, 'delivery detail');
-    await click(button(document, 'Visits & tasks'));
+    await waitFor(() => document.querySelector('.delivery-drawer-content') !== null, 'delivery detail');
+    const visits = button(document, 'Visits & tasks');
+    await click(visits);
     const bookedChoice = visitChoice(document, bookedVisitId);
     assert.match(bookedChoice.textContent ?? '', /Visit 4/);
     assert.equal(bookedChoice.getAttribute('aria-pressed'), 'true');
@@ -94,8 +95,9 @@ void test('Visits separates booked scheduling and in-progress responsibility whi
     assert.match(document.querySelector('.empty')?.textContent ?? '', /no booked/i);
     assert.ok(button(document, 'Book visit'), 'The booking form remains available');
 
-    await click(button(document, 'History'));
-    const body = document.querySelector('.panel-body'); assert.ok(body);
+    const history = button(document, 'History');
+    await click(history);
+    const body = document.querySelector('.detail-tab-history'); assert.ok(body);
     assert.match(body.textContent ?? '', /Recorded visits/);
     assert.match(body.textContent ?? '', /Visit 1.*cancelled/s);
     assert.match(body.textContent ?? '', /Visit 2.*completed/s);
@@ -117,8 +119,10 @@ void test('Visits separates booked scheduling and in-progress responsibility whi
     assert.equal(body.querySelector('.visit-editor'), null, 'Recorded visits are read-only');
     assert.equal(api.calls.some((call) => call.method !== 'GET'), false, 'Filtering and History navigation never mutate data');
 
-    await click(button(document, 'Visits & tasks'));
-    const activeSection = document.querySelector('section[aria-label="Visit work in progress"]');
+    assert.equal(visits.getAttribute('aria-expanded'), 'true');
+    await click(history);
+    assert.equal(history.getAttribute('aria-expanded'), 'false');
+    const activeSection = document.querySelector('.detail-tab-visits section[aria-label="Visit work in progress"]');
     assert.ok(activeSection);
     assert.match(activeSection.textContent ?? '', /Visit 3/);
     await click(visitChoice(activeSection, activeVisitId));

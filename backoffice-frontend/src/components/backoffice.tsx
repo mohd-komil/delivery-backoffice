@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import Link from 'next/link';
 import { toast } from 'sonner';
@@ -11,10 +11,14 @@ import { DataTable } from './ui/data-table';
 import { z } from 'zod';
 import { Input } from './ui/input';
 import { apiRequest, ApiError, errorMessage, mutate } from '@/lib/api';
-import { logoutSchema, deliveryListSchema, importSchema, userSchema, views, type DeliveryFocus, type DeliveryList, type DeliveryTab, type ImportRun, type User, type View, type WorkspaceSection } from '@/lib/contracts';
+import { detailSchema, logoutSchema, deliveryListSchema, importSchema, userSchema, views, type DeliveryFocus, type DeliveryList, type DeliveryTab, type ImportRun, type User, type View, type WorkspaceSection } from '@/lib/contracts';
 import { formatDateTime } from '@/lib/time';
+import { deliveryPageHref, readDeliveryPage, type DeliveryPageLocation } from '@/lib/delivery-page-navigation';
+import { nextInboxPicking, type NextInboxPicking, type NextInboxResult } from '@/lib/inbox-planning-sequence';
+import { deliveryDrawerSummary } from '@/lib/delivery-drawer';
 import { ActionForm, Empty, Field, Notice, Pending, textField } from './ui';
 import { DeliveryPanel } from './delivery-panel';
+import type { BookingConfirmation, BookingNextStatus } from './booking-sequence-feedback';
 import { InboxGeographyFilters, inboxGeographyQuery, selectSoleGeographyOptions, type InboxGeography } from './inbox-geography-filters';
 import { InboxDeliveryMap } from './inbox-delivery-map';
 import { appendInboxMapArea, type InboxMapArea } from '@/lib/inbox-map-area';
@@ -38,6 +42,9 @@ import { WorkspaceNav, WorkspaceShell } from './workspace-shell';
 import { useWorkspaceSource, workspaceSourceMessages, type WorkspaceSource } from '@/lib/workspace-source';
 
 type Section = WorkspaceSection | 'participant-calendar';
+type PageOrigin = { x: number; y: number; opener: HTMLElement | null; query: string };
+type InboxSequence = { filterQuery: string; page: number };
+type InboxLookup = { anchor: string; revision: number; outcome: NextInboxResult | { kind: 'error' } };
 
 function inboxFilterQuery(geography: InboxGeography, area: InboxMapArea | null) {
   const query = new URLSearchParams(inboxGeographyQuery(geography));
@@ -45,7 +52,11 @@ function inboxFilterQuery(geography: InboxGeography, area: InboxMapArea | null) 
   return query.toString();
 }
 
-export function Backoffice({ participantId, initialSection = 'deliveries', initialView = 'inbox', initialDirectoryTab = 'crews' }: { participantId?: string; initialSection?: WorkspaceSection; initialView?: View; initialDirectoryTab?: 'crews' | 'participants' } = {}) {
+export function Backoffice({ participantId, initialSection = 'deliveries', initialView = 'inbox', initialDirectoryTab = 'crews', initialDeliveryPage = null, initialRouteDraftId = '' }: {
+  participantId?: string; initialSection?: WorkspaceSection; initialView?: View; initialDirectoryTab?: 'crews' | 'participants';
+  initialDeliveryPage?: DeliveryPageLocation | null;
+  initialRouteDraftId?: string;
+} = {}) {
   const t = useTranslations('workspace');
   const filterText = useTranslations('deliveryFilters');
   const geographyText = useTranslations('inboxGeography');
@@ -75,7 +86,15 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
   const [documentUpload, setDocumentUpload] = useState<{ id: string; open: boolean } | null>(null);
   const [selectedTab, setSelectedTab] = useState<DeliveryTab>('overview');
   const [selectedFocus, setSelectedFocus] = useState<DeliveryFocus | undefined>(undefined);
-  const [routeDraftId, setRouteDraftId] = useState('');
+  const [deliveryPage, setDeliveryPage] = useState(initialDeliveryPage);
+  const pageOrigin = useRef<PageOrigin | null>(null);
+  const restoreOrigin = useRef<PageOrigin | null>(null);
+  const drawerOpener = useRef<HTMLElement | null>(null);
+  const workspaceContent = useRef<HTMLDivElement>(null);
+  const [inboxSequence, setInboxSequence] = useState<InboxSequence | null>(null);
+  const [nextPickingLookup, setNextPickingLookup] = useState<InboxLookup | null>(null);
+  const [nextPickingRevision, setNextPickingRevision] = useState(0);
+  const [routeDraftId, setRouteDraftId] = useState(initialRouteDraftId);
   const [refreshKey, setRefreshKey] = useState(0);
   const [listSnapshot, setListSnapshot] = useState<{ data: DeliveryList; view: View; geographyQuery: string; filterQuery: string; facetScope: string } | null>(null);
   const data = listSnapshot?.data;
@@ -94,6 +113,59 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
   }, []);
 
   const ready = auth.status === 'ready';
+  const openDeliveryId = deliveryPage?.id;
+  const opensBooking = deliveryPage?.openBooking === true;
+  useEffect(() => {
+    function readHistory() {
+      const query = new URLSearchParams(window.location.search);
+      const next = readDeliveryPage((key) => query.get(key));
+      if (!next) restoreOrigin.current = pageOrigin.current;
+      setSelected(null);
+      setNextPickingRevision((revision) => revision + 1);
+      setDeliveryPage(next);
+    }
+    window.addEventListener('popstate', readHistory);
+    return () => window.removeEventListener('popstate', readHistory);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!ready) return;
+    if (openDeliveryId) {
+      window.scrollTo({ left: 0, top: 0, behavior: 'instant' });
+      return;
+    }
+    const origin = restoreOrigin.current;
+    if (!origin) return;
+    restoreOrigin.current = null;
+    const focusTarget = origin.opener?.isConnected ? origin.opener : workspaceContent.current;
+    focusTarget?.focus({ preventScroll: true });
+    window.scrollTo({ left: origin.x, top: origin.y, behavior: 'instant' });
+  }, [openDeliveryId, ready]);
+
+  useEffect(() => {
+    if (!ready || !openDeliveryId || !opensBooking || !inboxSequence) return;
+    const controller = new AbortController();
+    const readPage = (candidatePage: number) => apiRequest(`/deliveries?view=inbox&page=${candidatePage}${inboxSequence.filterQuery ? `&${inboxSequence.filterQuery}` : ''}`,
+      deliveryListSchema, { signal: controller.signal });
+    async function canBook(candidateId: string) {
+      try {
+        const detail = await apiRequest(`/deliveries/${candidateId}`, detailSchema, { signal: controller.signal });
+        return deliveryDrawerSummary(detail).action.kind === 'book';
+      } catch (failure) {
+        if (failure instanceof ApiError && failure.status === 404) return false;
+        throw failure;
+      }
+    }
+    void nextInboxPicking(openDeliveryId, inboxSequence.page, readPage, canBook).then((outcome) => {
+      if (!controller.signal.aborted) setNextPickingLookup({ anchor: openDeliveryId, revision: nextPickingRevision, outcome });
+    }, () => {
+      if (!controller.signal.aborted) {
+        setNextPickingLookup({ anchor: openDeliveryId, revision: nextPickingRevision, outcome: { kind: 'error' } });
+      }
+    });
+    return () => controller.abort();
+  }, [ready, openDeliveryId, opensBooking, inboxSequence, nextPickingRevision]);
+
   useEffect(() => {
     if (!ready) return;
     const controller = new AbortController();
@@ -133,7 +205,88 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
 
   const refresh = useCallback(() => { setListState({ busy: true, error: null }); setRefreshKey((value) => value + 1); }, []);
 
+  function writeDeliveryPage(next: DeliveryPageLocation) {
+    if (!deliveryPage) {
+      const query = new URLSearchParams(window.location.search);
+      query.set('section', section === 'participant-calendar' ? 'calendar' : section);
+      query.set('view', view);
+      const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      pageOrigin.current = { x: window.scrollX, y: window.scrollY,
+        opener: selected ? drawerOpener.current : focused, query: query.toString() };
+      window.history.pushState(null, '', deliveryPageHref(next, pageOrigin.current.query));
+    } else {
+      window.history.replaceState(null, '', deliveryPageHref(next, window.location.search));
+    }
+    setSelected(null);
+    setDeliveryPage(next);
+  }
+
+  function openDeliveryWorkspace(location: DeliveryPageLocation) {
+    setInboxSequence(null);
+    setNextPickingLookup(null);
+    writeDeliveryPage(location);
+  }
+
+  function openDeliveryPage(id: string, tab: DeliveryTab = 'overview', focus?: DeliveryFocus) {
+    openDeliveryWorkspace({ id, tab, focus });
+  }
+
+  function openInboxPlan(id: string) {
+    const currentListPage = listSnapshot?.view === 'inbox' && listSnapshot.filterQuery === filterQuery ? listSnapshot.data.page : page;
+    setInboxSequence({ filterQuery, page: currentListPage });
+    setNextPickingLookup(null);
+    writeDeliveryPage({ id, tab: 'visits', openBooking: true });
+  }
+
+  function advanceInboxPlan(next: NextInboxPicking) {
+    setInboxSequence((current) => current ? { ...current, page: next.page } : null);
+    setNextPickingLookup(null);
+    writeDeliveryPage({ id: next.id, tab: 'visits', openBooking: true });
+  }
+
+  function dismissDeliveryPage() {
+    if (!deliveryPage) return;
+    window.history.replaceState(null, '', deliveryPageHref(null, window.location.search));
+    pageOrigin.current = null;
+    restoreOrigin.current = null;
+    setDeliveryPage(null);
+    setInboxSequence(null);
+    setNextPickingLookup(null);
+  }
+
+  function returnFromDeliveryPage() {
+    if (pageOrigin.current) window.history.back();
+    else dismissDeliveryPage();
+  }
+
+  function showBookedVisit(confirmed: BookingConfirmation) {
+    toast.success(t('bookingConfirmed', {
+      picking: confirmed.picking,
+      startsAt: formatDateTime(confirmed.startsAt, locale),
+      endsAt: formatDateTime(confirmed.endsAt, locale),
+    }));
+  }
+
+  function writeWorkspaceLocation(nextSection: Section, nextView: View, nextRouteDraftId = routeDraftId) {
+    if (participantId || nextSection === 'participant-calendar' || (section !== 'routes' && nextSection !== 'routes')) return;
+    const query = new URLSearchParams(window.location.search);
+    query.set('section', nextSection);
+    query.set('view', nextView);
+    if (nextSection === 'routes' && nextRouteDraftId) query.set('routeDraft', nextRouteDraftId);
+    else query.delete('routeDraft');
+    const href = deliveryPageHref(null, query.toString());
+    const { pathname, search, hash } = window.location;
+    if (href !== pathname + search + hash) window.history.replaceState(null, '', href);
+  }
+
+  function rememberRouteDraft(id: string) {
+    setRouteDraftId(id);
+    writeWorkspaceLocation('routes', view, id);
+  }
+
   function chooseView(next: View) {
+    dismissDeliveryPage();
+    writeWorkspaceLocation('deliveries', next);
     pendingGeographySelection.current = null;
     setListState({ busy: true, error: null }); setView(next); setSection('deliveries'); setPage(1); setSelected(null); setRefreshKey((value) => value + 1);
   }
@@ -156,9 +309,25 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
     pendingGeographySelection.current = null;
     setArea(next); setPage(1); setListState({ busy: true, error: null });
   }
-  function chooseSection(next: Section) { if (next === 'decisions') setDecisionsOpened(true); if (next === 'calendar') setCalendarOpened(true); setSection(next); setSelected(null); }
-  function openRouteDraft(id: string) { setRouteDraftId(id); setSelected(null); setSection('routes'); }
-  function openDelivery(id: string, tab: DeliveryTab = 'overview', focus?: DeliveryFocus) { setSelectedFocus(focus); setSelectedTab(tab); setSelected(id); }
+  function chooseSection(next: Section) {
+    dismissDeliveryPage();
+    writeWorkspaceLocation(next, view);
+    if (next === 'decisions') setDecisionsOpened(true);
+    if (next === 'calendar') setCalendarOpened(true);
+    setSection(next);
+    setSelected(null);
+  }
+
+  function openRouteDraft(id: string) {
+    dismissDeliveryPage();
+    rememberRouteDraft(id);
+    setSelected(null);
+    setSection('routes');
+  }
+  function openDelivery(id: string, tab: DeliveryTab = 'overview', focus?: DeliveryFocus) {
+    if (!selected) drawerOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSelectedFocus(focus); setSelectedTab(tab); setSelected(id);
+  }
 
   async function signOut() {
     setSigningOut(true);
@@ -178,8 +347,16 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
 
   const activeViewLabel = t(view);
   const hasFilters = filterQuery !== '';
+  const lookup = nextPickingLookup && nextPickingLookup.anchor === openDeliveryId && nextPickingLookup.revision === nextPickingRevision
+    ? nextPickingLookup.outcome : undefined;
+  const nextStatus: BookingNextStatus | undefined = inboxSequence ? lookup?.kind === 'error'
+    ? { kind: 'error', retry: () => setNextPickingRevision((revision) => revision + 1) }
+    : lookup ?? { kind: 'checking' } : undefined;
+  const queuedPicking = nextStatus?.kind === 'found' ? nextStatus.next : undefined;
+  const backLabel = t('backToWorkspace', { workspace: section === 'deliveries' ? activeViewLabel
+    : t(section === 'participant-calendar' ? 'calendar' : section === 'email' ? 'emailDelivery' : section) });
   return <WorkspaceShell navigation={<>
-      <Link href="/" className="brand" aria-label={t('brandHome')}><span className="brand-mark">m</span><span className="brand-copy">MOHD<span className="brand-sub">{t('brandSubtitle')}</span></span></Link>
+      <Link href="/" className="brand" aria-label={t('brandHome')} onClick={dismissDeliveryPage}><span className="brand-mark">m</span><span className="brand-copy">MOHD<span className="brand-sub">{t('brandSubtitle')}</span></span></Link>
       <div className="workspace-label"><span className="status-dot" />{t(sourceMessages.workspace)}</div>
       <p className="nav-label">{t('workspaceNav')}</p>
       <nav aria-label={t('sections')}>
@@ -197,7 +374,7 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
       <p className="nav-label spaced">{t('catalogTitle')}</p><nav aria-label={t('catalogNav')}><WorkspaceNav href={participantId ? '/?section=skills' : undefined} className={section === 'skills' ? 'nav-item selected' : 'nav-item'} onClick={() => chooseSection('skills')} icon="✧" label={t('skills')} /><WorkspaceNav href={participantId ? '/?section=vehicles' : undefined} className={section === 'vehicles' ? 'nav-item selected' : 'nav-item'} onClick={() => chooseSection('vehicles')} icon="▱" label={t('vehicles')} /><WorkspaceNav href={participantId ? '/?section=planning' : undefined} className={section === 'planning' ? 'nav-item selected' : 'nav-item'} onClick={() => chooseSection('planning')} icon="▦" label={t('planning')} /></nav>
       <div className="sidebar-bottom"><div className="demo-stamp">{t(sourceMessages.badge)}</div><p>{t(sourceMessages.description)}<br />{t('calendarZone')}</p><div className="profile"><span className="avatar" title={auth.user.name}>{auth.user.name.slice(0, 1)}</span><span className="profile-copy"><strong>{auth.user.name}</strong><small>{t(auth.user.role === 'admin' ? 'administrator' : 'operator')}</small></span><button title={t('signOut')} aria-label={t('signOut')} disabled={signingOut} onClick={() => { void signOut(); }}>↗</button></div></div>
     </>} header={<><div className="workspace-breadcrumb"><span className="breadcrumb">{t('workspace')}</span><span className="breadcrumb-divider">/</span><strong>{t(section === 'participant-calendar' ? 'participantCalendar' : section)}</strong></div><AppearanceControls /></>}>
-      <div className="page-content">
+      <div ref={workspaceContent} className="page-content" tabIndex={-1} hidden={deliveryPage !== null}>
         {section === 'deliveries' ? <>
           <div className="page-heading"><div><p className="eyebrow">{t('deliveryManagement')}</p><PageHeadingTitle title={activeViewLabel} topic={view}><span className="heading-count">{data?.counts[view] ?? '—'}</span></PageHeadingTitle><p className="subtitle">{t('deliverySubtitle')}</p></div><button className="button secondary" onClick={refresh} disabled={listState.busy}>↻ &nbsp; {t('refresh')}</button></div>
           <Card className="summary-strip"><div><span className="metric-label">{t('toPlan')}</span><strong>{data?.counts.inbox ?? '—'}</strong><span>{t('awaitingVisit')}</span></div><div><span className="metric-label">{t('workInProgress')}</span><strong>{data?.counts.in_progress ?? '—'}</strong><span>{t('workUnderWay')}</span></div><div><span className="metric-label">{t('needsAttention')}</span><strong>{data?.counts.issues ?? '—'}</strong><span>{t('openIssues')}</span></div><div><span className="metric-label">{t('workCompleted')}</span><strong>{data?.counts.completed ?? '—'}</strong><span>{t('verifiedClosed')}</span></div></Card>
@@ -225,17 +402,34 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
           {!viewData && listState.busy ? <Pending>{t('loadingDeliveries')}</Pending> : null}
           {viewData?.items.length === 0 ? <Empty title={hasFilters ? geographyText('empty') : t('emptyView')}>{hasFilters ? view === 'inbox' ? geographyText('emptyHelp') : filterText('emptyHelp') : t('emptyViewHelp')}</Empty> : null}
           {data && data.items.length > 0 ? <div hidden={!viewSnapshot}>
-            <DeliveryListTable items={data.items} selected={selected} onOpen={openDelivery} onUpload={(id) => setDocumentUpload({ id, open: true })} view={view}
+            <DeliveryListTable items={data.items} selected={selected} onOpen={openDeliveryPage} onPlan={openInboxPlan}
+              onPrepareRoute={(id) => openDeliveryWorkspace({ id, tab: 'overview', openNearbyWork: true })} onUpload={(id) => setDocumentUpload({ id, open: true })} view={view}
               includeHistory={Boolean(viewFilters.crew || viewFilters.dateFrom || viewFilters.dateTo)}
               pagination={{ page: data.page, pageSize: data.pageSize, total: data.total, disabled: listState.busy, onPageChange: (next) => { setListState({ busy: true, error: null }); setPage(next); } }} />
           </div> : null}
           </div>
-        </> : section === 'participant-calendar' && participantId ? <ParticipantCalendar participantId={participantId} refreshKey={refreshKey} onOpen={openDelivery} /> : section === 'calendar' ? null : section === 'routes' ? <RouteDrafts initialDraftId={routeDraftId} onOpenDelivery={openDelivery} /> : section === 'planning' ? <PlanningReferences /> : section === 'email' ? <EmailDelivery onOpen={(id) => openDelivery(id, 'visits')} /> : section === 'decisions' ? null : section === 'staffing' ? <Staffing onOpen={openDelivery} /> : section === 'directory' ? <Directory user={auth.user} initialTab={initialDirectoryTab} /> : section === 'skills' ? <SkillsDirectory user={auth.user} /> : section === 'vehicles' ? <VehiclesDirectory user={auth.user} /> : <Imports onChanged={refresh} workspaceSource={workspaceSource} />}
-        {calendarOpened ? <div hidden={section !== 'calendar'}><Calendar key={auth.user.id} userId={auth.user.id} active={section === 'calendar' && selected === null} refreshKey={refreshKey} onOpen={openDelivery} onOpenRoute={openRouteDraft} /></div> : null}
-        {decisionsOpened ? <div hidden={section !== 'decisions'}><DispatcherQueue active={section === 'decisions' && selected === null} refreshKey={refreshKey} onOpenDelivery={openDelivery} onOpenRouteDraft={openRouteDraft} /></div> : null}
+        </> : section === 'participant-calendar' && participantId ? <ParticipantCalendar participantId={participantId} refreshKey={refreshKey} onOpen={openDelivery} /> : section === 'calendar' ? null : section === 'routes' ? <RouteDrafts initialDraftId={routeDraftId} onDraftChange={rememberRouteDraft} onOpenDelivery={openDelivery} /> : section === 'planning' ? <PlanningReferences /> : section === 'email' ? <EmailDelivery onOpen={(id) => openDelivery(id, 'visits')} /> : section === 'decisions' ? null : section === 'staffing' ? <Staffing onOpen={openDelivery} /> : section === 'directory' ? <Directory user={auth.user} initialTab={initialDirectoryTab} /> : section === 'skills' ? <SkillsDirectory user={auth.user} /> : section === 'vehicles' ? <VehiclesDirectory user={auth.user} /> : <Imports onChanged={refresh} workspaceSource={workspaceSource} />}
+        {calendarOpened ? <div hidden={section !== 'calendar'}><Calendar key={auth.user.id} userId={auth.user.id} active={section === 'calendar' && selected === null && deliveryPage === null} refreshKey={refreshKey} onOpen={openDelivery} onOpenRoute={openRouteDraft} /></div> : null}
+        {decisionsOpened ? <div hidden={section !== 'decisions'}><DispatcherQueue active={section === 'decisions' && selected === null && deliveryPage === null} refreshKey={refreshKey} onOpenDelivery={openDeliveryPage} onOpenRouteDraft={openRouteDraft} /></div> : null}
         <footer className="page-footer">{t('metadataTitle')} <span>{t('footer')}</span></footer>
       </div>
-    {selected ? <DeliveryPanel key={`${selected}:${selectedTab}`} id={selected} initialTab={selectedTab} initialFocus={selectedFocus} user={auth.user} refreshKey={refreshKey} onClose={() => setSelected(null)} onChanged={refresh} onOpenRouteDraft={section === 'deliveries' && view === 'inbox' ? openRouteDraft : undefined} /> : null}
+    {deliveryPage ? <div className="page-content pb-8">
+      <DeliveryPanel key={deliveryPage.id} id={deliveryPage.id} initialTab={deliveryPage.tab} initialFocus={deliveryPage.focus} user={auth.user}
+        refreshKey={refreshKey} onClose={returnFromDeliveryPage} onChanged={refresh} onOpenRouteDraft={section === 'deliveries' && view === 'inbox' ? openRouteDraft : undefined}
+        page={{ backLabel, openBooking: opensBooking, openNearbyWork: deliveryPage.openNearbyWork,
+          onTabChange: (tab) => writeDeliveryPage({ ...deliveryPage, tab, openNearbyWork: tab === 'overview' && deliveryPage.openNearbyWork }),
+          bookingNavigation: opensBooking ? {
+            returnToInbox: (confirmed) => { showBookedVisit(confirmed); returnFromDeliveryPage(); },
+            next: queuedPicking ? { picking: queuedPicking.picking, open: (confirmed) => {
+              showBookedVisit(confirmed);
+              advanceInboxPlan(queuedPicking);
+            } } : undefined,
+            status: nextStatus,
+          } : undefined }} />
+    </div> : null}
+    {selected ? <DeliveryPanel key={`${selected}:${selectedTab}`} id={selected} initialTab={selectedTab} initialFocus={selectedFocus} user={auth.user} refreshKey={refreshKey}
+      onClose={() => setSelected(null)} onChanged={refresh} onOpenRouteDraft={section === 'deliveries' && view === 'inbox' ? openRouteDraft : undefined}
+      onOpenPage={(tab, focus) => openDeliveryPage(selected, tab, focus ?? selectedFocus)} /> : null}
     {documentUpload ? <DeliveryDocumentUploadDialog key={documentUpload.id} id={documentUpload.id} open={documentUpload.open} refreshKey={refreshKey}
       onClose={() => setDocumentUpload((current) => current ? { ...current, open: false } : null)} onUploaded={refresh} /> : null}
   </WorkspaceShell>;

@@ -7,8 +7,7 @@ import { z } from 'zod';
 import { formatLocale } from '@/i18n/config';
 import type { Appointment, Crew, DeliveryDetail, Skill, TaskTemplate, Vehicle } from '@/lib/contracts';
 import { CALENDAR_ZONE, formatDateTime, romeOffset } from '@/lib/time';
-import { visitConfirmationState } from '@/lib/visit-confirmation';
-import { visitWorkReviewReason } from '@/lib/visit-work';
+import { recordVisitConfirmation, visitConfirmationState } from '@/lib/visit-confirmation';
 import { AppointmentBookingDialog } from './appointment-booking-form';
 import { DeliveryDetailCard } from './delivery-detail-card';
 import { DetailHeading, DetailIcon, deliveryStatusLabel } from './delivery-detail-presentation';
@@ -29,20 +28,20 @@ type VisitCommand = (path: string, body: unknown, method?: string) => Promise<nu
 type VisitEntry = { appointment: Appointment; number: number };
 type VisitResources = { crews: Crew[]; templates: TaskTemplate[]; skills: Skill[]; vehicles: Vehicle[] };
 
-function visitInterval({ startsAt, endsAt }: Appointment, locale: string) {
+export function visitInterval({ startsAt, endsAt }: Appointment, locale: string) {
   if (romeOffset(startsAt) !== romeOffset(endsAt)) return `${formatDateTime(startsAt, locale)} → ${formatDateTime(endsAt, locale)}`;
   return new Intl.DateTimeFormat(formatLocale(locale), {
     timeZone: CALENDAR_ZONE, day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).formatRange(new Date(startsAt), new Date(endsAt));
 }
 
-export function VisitWorkspace({ detail, crews, templates, skills, vehicles, initialAppointmentId, refreshKey, command, refresh, renderResults }: VisitResources & {
-  detail: DeliveryDetail; initialAppointmentId?: string | null; refreshKey: number; command: VisitCommand; refresh: () => void;
+export function VisitWorkspace({ detail, crews, templates, skills, vehicles, selectedAppointmentId, onSelectAppointment, refreshKey, command, refresh, renderResults }: VisitResources & {
+  detail: DeliveryDetail; selectedAppointmentId?: string | null; onSelectAppointment: (id: string) => void;
+  refreshKey: number; command: VisitCommand; refresh: () => void;
   renderResults: (appointment: Appointment) => ReactNode;
 }) {
   const t = useTranslations('delivery');
   const workspace = useTranslations('visitWorkspace');
-  const [selection, setSelection] = useState(initialAppointmentId);
   const selectionRegion = useId();
   const listHeading = useRef<HTMLElement>(null);
   const { delivery } = detail;
@@ -50,7 +49,7 @@ export function VisitWorkspace({ detail, crews, templates, skills, vehicles, ini
   const booked = entries.filter(({ appointment }) => appointment.status === 'booked');
   const inProgress = delivery.completedAt ? [] : entries.filter(({ appointment }) => appointment.status === 'in_progress');
   const active = [...booked, ...inProgress];
-  const selected = active.find(({ appointment }) => appointment.id === selection) ?? active[0];
+  const selected = active.find(({ appointment }) => appointment.id === selectedAppointmentId) ?? active[0];
   const selectedId = selected?.appointment.id;
 
   return <div className="grid min-w-0 gap-4" aria-label={workspace('visits')}>
@@ -60,15 +59,15 @@ export function VisitWorkspace({ detail, crews, templates, skills, vehicles, ini
           <DetailHeading icon="calendar">{workspace('visits')}</DetailHeading>
           <span className="badge neutral" aria-label={workspace('bookedCount', { count: booked.length })}>{booked.length}</span>
         </div>
-        <AppointmentBookingDialog delivery={delivery} lineServices={detail.lineServices} command={command} triggerLabel={workspace('bookVisit')}
-          closeLabel={workspace('closeDialog')} primary={active.length === 0} />
+        <AppointmentBookingDialog delivery={delivery} lineServices={detail.lineServices} remainingWorkEstimate={detail.remainingWorkEstimate} command={command} triggerLabel={workspace('bookVisit')}
+          closeLabel={workspace('closeDialog')} />
       </header>
-      {booked.length > 0 ? <VisitList entries={booked} title={t('visitsCrews')} selectedId={selectedId} onSelect={setSelection} selectionRegion={selectionRegion} />
+      {booked.length > 0 ? <VisitList entries={booked} title={t('visitsCrews')} selectedId={selectedId} onSelect={onSelectAppointment} selectionRegion={selectionRegion} />
         : <div className="p-4"><Empty title={t('noBooked')} /></div>}
     </section>
     {inProgress.length > 0 ? <section aria-label={t('activeVisitResults')} className="min-w-0 overflow-hidden rounded-xl border border-border bg-card shadow-xs">
       <header className="border-b border-border px-4 py-3"><DetailHeading icon="clock" tone="warning">{t('activeVisitResults')}</DetailHeading></header>
-      <VisitList entries={inProgress} title={t('activeVisitResults')} selectedId={selectedId} onSelect={setSelection} selectionRegion={selectionRegion} />
+      <VisitList entries={inProgress} title={t('activeVisitResults')} selectedId={selectedId} onSelect={onSelectAppointment} selectionRegion={selectionRegion} />
     </section> : null}
     {selected ? <div id={selectionRegion} className="min-w-0"><SelectedVisit key={selected.appointment.id} entry={selected} detail={detail}
       crews={crews} templates={templates} skills={skills} vehicles={vehicles} refreshKey={refreshKey} command={command} refresh={refresh} renderResults={renderResults}
@@ -124,8 +123,6 @@ function SelectedVisit({ entry, detail, crews, templates, skills, vehicles, refr
   const planning = detail.appointmentPlanning?.find(({ appointmentId }) => appointmentId === appointment.id);
   const staffed = appointment.assignments.some(({ people }) => people.length > 0);
   const confirmation = visitConfirmationState(appointment, staffed);
-  const reviewReason = visitWorkReviewReason(appointment.workScope, planning);
-  const requiresWorkReview = !!planning?.canEdit && !!detail.lineServices && !!reviewReason && reviewReason !== 'stock_pending';
 
   function restoreSchedulingFocus(event: Event) {
     const opener = action === 'assign' ? assignTrigger.current : menuTrigger.current;
@@ -160,7 +157,7 @@ function SelectedVisit({ entry, detail, crews, templates, skills, vehicles, refr
         <DeliveryDetailCard title={workspace('peopleAndTasks')} icon="crew" badge={appointment.assignments.length}>
           <div className="grid min-w-0 gap-3">
             {appointment.assignments.length > 0 ? <p className="text-sm font-medium break-words">{appointment.assignments.map(({ crewName }) => crewName).join(' · ')}</p> : <p className="text-sm text-muted-foreground">{t('noCrew')}</p>}
-            {mutable ? <Button ref={assignTrigger} type="button" variant={!staffed && !requiresWorkReview ? 'default' : 'outline'} size="sm"
+            {mutable ? <Button ref={assignTrigger} type="button" variant="outline" size="sm"
               className="h-auto min-h-9 w-fit whitespace-normal text-left" aria-haspopup="dialog" onClick={() => setAction('assign')}>{t('assignSnapshots')}</Button> : null}
             {appointment.assignments.length > 0 ? <CrewChecklist appointment={appointment} crews={crews} waiver={mutable ? <WaiverForm appointment={appointment} version={delivery.version} command={command} /> : null} /> : null}
             {!delivery.completedAt ? <VisitResponsibleForm appointment={appointment} version={delivery.version} command={command} compact /> : null}
@@ -169,7 +166,7 @@ function SelectedVisit({ entry, detail, crews, templates, skills, vehicles, refr
       {active || appointment.customerConfirmation ? <VisitCustomerConfirmation compact appointment={appointment} deliveryId={delivery.id}
         onConfirmed={refresh} version={delivery.version} refreshKey={refreshKey}
         onResend={mutable ? (requestId) => command(`/appointments/${appointment.id}/confirmation-email/resend`, { version: delivery.version, requestId }) : undefined}
-        onConfirm={mutable && !appointment.lineWorkReviewRequired ? () => command(`/appointments/${appointment.id}/confirm-customer`, { version: delivery.version }) : undefined} /> : null}
+        onConfirm={mutable && !appointment.lineWorkReviewRequired ? () => recordVisitConfirmation(appointment.id, delivery.version, command) : undefined} /> : null}
       <VisitTransport compact deliveryId={delivery.id} version={delivery.version} appointment={appointment} vehicles={vehicles}
         closed={delivery.completedAt !== null} sourceReview={delivery.sourceReview} refreshKey={refreshKey} command={command} />
     </div></div>

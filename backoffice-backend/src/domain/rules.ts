@@ -99,7 +99,7 @@ function reservedCustomerStock(delivery: LineWorkScope, sourceLineId: number, ex
   return delivery.appointments.filter((appointment) => appointment.status === 'in_progress' && appointment.id !== excludeAppointmentId)
     .reduce((sum, appointment) => {
       const line = appointment.workScope?.lines.find((line) => line.sourceLineId === sourceLineId);
-      return sum + (line?.service === 'delivery_installation' ? Math.max(0, line.installationMilli - line.deliveryMilli) : 0);
+      return line && installationRequiresDelivery(line.service) ? sum + Math.max(0, line.installationMilli - line.deliveryMilli) : sum;
     }, 0);
 }
 
@@ -126,11 +126,16 @@ export function deliveredMilli(delivery: VisitResultsScope<ResultQuantities> & P
   return workAmounts(effectiveResults(delivery), delivery).get(sourceLineId)?.deliveredMilli ?? 0;
 }
 
+export function installationRequiresDelivery(service: ServiceType | null): boolean {
+  return service === 'delivery_installation' || service === 'delivery_installation_collection';
+}
+
 export function requiredWork(service: ServiceType | null, quantity: number): WorkAmounts {
+  const deliversAndInstalls = installationRequiresDelivery(service);
   return {
-    deliveredMilli: service === 'delivery_only' || service === 'delivery_installation' ? quantity : 0,
-    installedMilli: service === 'installation_only' || service === 'delivery_installation' ? quantity : 0,
-    collectedMilli: service === 'collection_only' ? quantity : 0,
+    deliveredMilli: service === 'delivery_only' || deliversAndInstalls ? quantity : 0,
+    installedMilli: service === 'installation_only' || deliversAndInstalls ? quantity : 0,
+    collectedMilli: service === 'collection_only' || service === 'delivery_installation_collection' ? quantity : 0,
   };
 }
 
@@ -222,7 +227,7 @@ export function confirmPriorWork(delivery: Delivery, input: {
   if (input.deliveredMilli > line.expected.deliveredMilli || input.installedMilli > line.expected.installedMilli || input.collectedMilli > line.expected.collectedMilli) {
     throw new DomainError('EXCESS_PRIOR_WORK', 'Prior work cannot exceed the current picking line and its selected operations');
   }
-  if (line.service === 'delivery_installation' && input.installedMilli > input.deliveredMilli) {
+  if (installationRequiresDelivery(line.service) && input.installedMilli > input.deliveredMilli) {
     throw new DomainError('INSTALLATION_REQUIRES_DELIVERY', 'Prior installed quantity cannot exceed prior delivered quantity');
   }
   const previous = latestPriorWork(delivery).get(input.sourceLineId);
@@ -465,7 +470,7 @@ export function changeRequiredWork(delivery: Delivery, change: RequiredWorkInput
   if (!hasWorkAmounts(required) || workOperations.some(({ expected }) => required[expected] > defaults[expected])) {
     throw new DomainError('INVALID_REQUIRED_WORK', 'Enter positive work for the selected service within the source line quantity', 400);
   }
-  if (status.service === 'delivery_installation' && required.installedMilli > required.deliveredMilli) {
+  if (installationRequiresDelivery(status.service) && required.installedMilli > required.deliveredMilli) {
     throw new DomainError('INSTALLATION_REQUIRES_DELIVERY', 'Required installation cannot exceed required delivery', 400);
   }
   if (required.deliveredMilli < status.deliveredMilli || required.installedMilli < status.installedMilli || required.collectedMilli < status.collectedMilli) {
@@ -532,7 +537,8 @@ export function appointmentScopeReviewReason(delivery: LineWorkScope, appointmen
     if (status?.planningBlockedReason === 'damage_hold' && !options?.allowDamageHold) return 'damage_hold';
     if (!status || status.service !== line.service || status.planningBlockedReason === 'legacy_scope_review'
       || line.deliveryMilli > status.availableDeliveryMilli || line.installationMilli > status.availableInstallationMilli || line.collectionMilli > status.availableCollectionMilli) return 'work_changed';
-    if (line.service === 'delivery_installation' && line.installationMilli > Math.max(0, status.deliveredMilli - status.installedMilli - reservedCustomerStock(delivery, line.sourceLineId, appointment.id)) + line.deliveryMilli) return 'stock_pending';
+    if (installationRequiresDelivery(line.service)
+      && line.installationMilli > Math.max(0, status.deliveredMilli - status.installedMilli - reservedCustomerStock(delivery, line.sourceLineId, appointment.id)) + line.deliveryMilli) return 'stock_pending';
     if (line.service === 'installation_only' && line.installationMilli > 0 && line.customerStockConfirmed !== true) return 'work_changed';
   }
   return null;
@@ -1174,10 +1180,10 @@ function validateReportedWork(delivery: Delivery, command: ExecutionInput, super
     if (actual.collectedMilli > expected.collectedMilli) {
       throw new DomainError('EXCESS_COLLECTION', 'Collected quantity exceeds the planned collection');
     }
-    if (service === 'delivery_installation' && actual.installedMilli > actual.deliveredMilli) {
+    if (installationRequiresDelivery(service) && actual.installedMilli > actual.deliveredMilli) {
       throw new DomainError('INSTALLATION_REQUIRES_DELIVERY', 'Installed quantity cannot exceed the quantity already delivered');
     }
-    if (service === 'delivery_installation' && actual.installedMilli + reservedCustomerStock(delivery, item.sourceLineId, appointment.id) > actual.deliveredMilli) {
+    if (installationRequiresDelivery(service) && actual.installedMilli + reservedCustomerStock(delivery, item.sourceLineId, appointment.id) > actual.deliveredMilli) {
       throw new DomainError('CUSTOMER_STOCK_RESERVED', 'This installation would consume products reserved by another visit already in progress');
     }
     const reserved = reservations.get(item.sourceLineId);

@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { Database, rows } from '../database/database';
 import { config } from '../config';
 import type { OperatorActor } from '../domain/model';
+import { VisitEmailSettings, VisitEmailSettingsModule } from '../operations/visit-email-settings';
 import { CrewIdentity } from './crew-identity';
 import { verifyLoginPassword } from './password';
 import { header, LoginAttempts, sessionDigest, sessionToken } from './session';
@@ -26,6 +27,7 @@ export function actor(request: unknown): OperatorActor {
 export const Public = () => SetMetadata('public',true);
 export const Admin = () => SetMetadata('admin',true);
 export const CrewAccess = () => SetMetadata('crew', true);
+export const VisitConfirmationAccess = () => SetMetadata('visit-confirmation', true);
 @Injectable()
 export class Identity {
   constructor(@Inject(Database) private readonly db:Database) {}
@@ -75,13 +77,16 @@ export class AccessGuard implements CanActivate {
     @Inject(Identity) private readonly identity:Identity,
     @Inject(CrewIdentity) private readonly crewIdentity:CrewIdentity,
     @Inject(Reflector) private readonly reflector:Reflector,
+    @Inject(VisitEmailSettings) private readonly emailSettings: VisitEmailSettings,
   ) {}
   async canActivate(context:ExecutionContext) {
     const request:unknown=context.switchToHttp().getRequest<unknown>();
     const endpoints=[context.getHandler(),context.getClass()];
     const crew=this.reflector.getAllAndOverride<boolean>('crew',endpoints) === true;
-    this.assertRequestPolicy(request, crew);
-    if(this.reflector.getAllAndOverride<boolean>('public',endpoints)) return true;
+    const publicEndpoint = this.reflector.getAllAndOverride<boolean>('public', endpoints) === true;
+    const confirmation = publicEndpoint && this.reflector.getAllAndOverride<boolean>('visit-confirmation', endpoints) === true;
+    this.assertRequestPolicy(request, crew ? 'crew' : confirmation ? 'confirmation' : 'backoffice');
+    if (publicEndpoint) return true;
     if(crew) {
       await this.authenticateCrew(request);
       return true;
@@ -92,18 +97,21 @@ export class AccessGuard implements CanActivate {
   }
 
   async authorizeUpload(request: unknown, scope: 'crew' | 'backoffice'): Promise<void> {
-    this.assertRequestPolicy(request, scope === 'crew');
+    this.assertRequestPolicy(request, scope);
     if (scope === 'crew') await this.authenticateCrew(request);
     else await this.identity.authenticate(request);
   }
 
-  private assertRequestPolicy(request: unknown, crew: boolean): void {
+  private assertRequestPolicy(request: unknown, scope: 'crew' | 'backoffice' | 'confirmation'): void {
     const method = typeof request==='object' && request!==null && 'method' in request ? request.method : undefined;
     const safeMethod=method==='GET'||method==='HEAD'||method==='OPTIONS';
     const origin=header(request,'origin');
+    const crew = scope === 'crew';
     if(!safeMethod || (crew && origin!==undefined)) {
       const environment=config();
-      const allowedOrigin=crew?environment.CREW_FRONTEND_ORIGIN:environment.FRONTEND_ORIGIN;
+      const allowedOrigin = crew
+        ? environment.CREW_FRONTEND_ORIGIN
+        : (scope === 'confirmation' ? this.emailSettings.httpsPublicOrigin() : undefined) ?? environment.FRONTEND_ORIGIN;
       const allowed=origin!==undefined && (origin===allowedOrigin || (crew && origin===environment.CREW_LAN_ORIGIN));
       if(!allowed) throw new ForbiddenException('Request origin is not allowed');
     }
@@ -134,5 +142,5 @@ export class IdentityController {
   }
 }
 @Global()
-@Module({providers:[Identity,CrewIdentity,AccessGuard],controllers:[IdentityController],exports:[Identity,CrewIdentity,AccessGuard]})
+@Module({imports:[VisitEmailSettingsModule],providers:[Identity,CrewIdentity,AccessGuard],controllers:[IdentityController],exports:[Identity,CrewIdentity,AccessGuard]})
 export class IdentityModule {}

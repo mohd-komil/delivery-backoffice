@@ -1,12 +1,12 @@
 import { type ZodType } from 'zod';
-import { crewUserSchema, signedOutSchema, visitDetailSchema, visitsSchema } from './contracts';
+import { crewUserSchema, signedOutSchema, visitDetailSchema, visitsSchema, type CrewUser } from './contracts';
 import { networkRequest, type ApiResult } from './transport';
 import { cachedResources, isCacheableCrewResource } from '../offline/resource-cache';
 import { isOutboxDestination } from '../offline/outbox';
-import { activateOfflineOwner, currentOfflineOwner, offlineOwnerEpoch, reportNetworkFailure, reportOfflineStatus, sendDurableCommand } from '../offline/runtime';
-import { offlineSendingSuspended } from '../offline/runtime';
+import { activateOfflineOwner, currentOfflineOwner, notifyOfflineAccountChanged, offlineOwnerEpoch, offlineSendingSuspended, reportNetworkFailure, reportOfflineStatus, sendDurableCommand } from '../offline/runtime';
 import { crewRoutesSchema } from './route-contracts';
 import { clearOfflinePageCache } from '../offline/navigation-cache';
+import { createRequestId } from '../lib/request-id';
 
 export type { ApiError, ApiResult } from './transport';
 
@@ -21,27 +21,37 @@ export async function request<T>(path: string, schema: ZodType<T>, init?: Reques
   const protectedRead = method === 'GET' && path !== '/auth/me' && ownerId !== null;
   const headers = new Headers(init?.headers);
   if (protectedRead) headers.set('X-Crew-Participant-Id', ownerId);
-  const result = await networkRequest(path, schema, { ...init, headers });
-  if (!browser || method !== 'GET' || !isCacheableCrewResource(path) || init?.signal?.aborted) return result;
-  if (offlineSendingSuspended()) return result;
-  // Responses from a previous account cannot enter the current view or its cache.
-  if (!current()) return stale();
+  const load = () => networkRequest(path, schema, { ...init, headers });
+  if (!browser || method !== 'GET' || !isCacheableCrewResource(path)) return load();
   const cache = cachedResources();
-  if (!cache) { reportOfflineStatus({ storageFailed: true }); return result; }
+  if (!cache) { reportOfflineStatus({ storageFailed: true }); return load(); }
+  const transition = await cache.signInState().catch(() => null);
+  if (!current() || transition?.pending) return stale();
+  const result = await load();
+  if (!current()) return stale();
+  if (init?.signal?.aborted || offlineSendingSuspended()) return result;
+  if (!transition) { reportOfflineStatus({ storageFailed: true }); return result; }
+
+  const sameAccount = async () => {
+    if (!current()) return false;
+    const state = await cache.signInState();
+    return current() && !state.pending && state.revision === transition.revision;
+  };
   try {
+    // Another tab can change the session cookie while this request is in flight.
+    if (!await sameAccount()) return stale();
     if (result.ok) {
       reportOfflineStatus({ network: 'online' });
       if (path === '/auth/me') {
         const user = crewUserSchema.safeParse(result.data);
         if (user.success) {
+          const previous = await cache.identity();
+          if (!await sameAccount()) return stale();
+          if (previous && previous.user.id !== user.data.id) await clearOfflinePageCache();
+          if (!current() || !await cache.rememberIdentity(user.data, Date.now(), transition.revision)) return stale();
+          if (!await sameAccount()) return stale();
           activateOfflineOwner(user.data.id);
           epoch = offlineOwnerEpoch();
-          const previous = await cache.identity();
-          if (!current()) return stale();
-          if (previous && previous.user.id !== user.data.id) await clearOfflinePageCache();
-          if (!current()) return stale();
-          await cache.rememberIdentity(user.data);
-          if (!current()) { await cache.clearOwner(user.data.id); return stale(); }
         }
       }
       const identity = await cache.identity();
@@ -60,12 +70,14 @@ export async function request<T>(path: string, schema: ZodType<T>, init?: Reques
           if (list.success) await cache.reconcile(cacheOwner, 'routes', list.data.routes.map((route) => route.id));
         }
       }
-      return current() ? result : stale();
+      return await sameAccount() ? result : stale();
     }
     if (result.status === 401 || result.status === 403) {
+      const cleared = ownerId
+        ? await cache.clearOwner(ownerId, transition.revision)
+        : await cache.forgetIdentity(undefined, transition.revision);
+      if (!cleared || !await sameAccount()) return stale();
       activateOfflineOwner(null);
-      if (ownerId) await cache.clearOwner(ownerId);
-      await cache.forgetIdentity(ownerId ?? undefined);
       await clearOfflinePageCache();
       return result;
     }
@@ -74,7 +86,7 @@ export async function request<T>(path: string, schema: ZodType<T>, init?: Reques
     if (result.status !== 0 && result.status < 500) return result;
     reportNetworkFailure();
     const identity = await cache.identity();
-    if (!current()) return stale();
+    if (!await sameAccount()) return stale();
     if (!identity) return result;
     if (path === '/auth/me') {
       const parsed = schema.safeParse(identity.user);
@@ -86,20 +98,51 @@ export async function request<T>(path: string, schema: ZodType<T>, init?: Reques
     }
     if (ownerId === null || identity.user.id !== ownerId) return stale();
     const snapshot = await cache.read(identity.user.id, path);
-    if (!current() || currentOfflineOwner() !== ownerId) return stale();
+    if (!await sameAccount() || currentOfflineOwner() !== ownerId) return stale();
     const parsed = snapshot ? schema.safeParse(snapshot.value) : null;
     return parsed?.success && snapshot ? { ok: true, data: parsed.data, offline: true, savedAt: snapshot.savedAt } : result;
-  } catch { reportOfflineStatus({ storageFailed: true }); return current() ? result : stale(); }
+  } catch {
+    reportOfflineStatus({ storageFailed: true });
+    return await sameAccount().catch(() => false) ? result : stale();
+  }
 }
 
 const jsonHeaders = { 'Content-Type': 'application/json' };
 
-export function signIn(login: string, password: string) {
-  return request('/auth/login', crewUserSchema, {
+export function signIn(login: string, password: string): Promise<ApiResult<CrewUser>> {
+  const load = () => networkRequest('/auth/login', crewUserSchema, {
     method: 'POST',
     headers: jsonHeaders,
     body: JSON.stringify({ login, password }),
   });
+  if (typeof window === 'undefined') return load();
+  const cache = cachedResources();
+  if (!cache) return load();
+
+  const signInWithCache = async (): Promise<ApiResult<CrewUser>> => {
+    const revision = createRequestId();
+    try {
+      await cache.beginSignIn(revision);
+      notifyOfflineAccountChanged();
+      await clearOfflinePageCache().catch(() => reportOfflineStatus({ storageFailed: true }));
+      const result = await load();
+      const accepted = await cache.finishSignIn(revision, result.ok ? result.data : null);
+      notifyOfflineAccountChanged();
+      if (!accepted) return { ok: false, status: 401, code: 'CREW_ACCOUNT_CHANGED' };
+      if (result.ok) {
+        activateOfflineOwner(result.data.id);
+        reportOfflineStatus({ network: 'online', storageFailed: false });
+      }
+      return result;
+    } catch {
+      reportOfflineStatus({ storageFailed: true });
+      return { ok: false, status: 0, code: 'OFFLINE_STORAGE_FAILED' };
+    }
+  };
+
+  return typeof navigator !== 'undefined' && navigator.locks
+    ? navigator.locks.request('mohd-crew-sign-in', signInWithCache)
+    : signInWithCache();
 }
 
 export function signOut() {

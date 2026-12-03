@@ -6,15 +6,17 @@ An appointment now reserves explicit operations and quantities from the remainin
 
 ## Product-line service and identity
 
-Supported services are `delivery_only`, `delivery_installation`, `installation_only` and `collection_only`. The delivery default applies to each inheriting product line. An operator may override an individual line on an unstarted standalone booking. Changing the default preserves explicit overrides and the effective service of lines with planned or recorded work.
+Supported services are `delivery_only`, `delivery_installation`, `installation_only`, `collection_only` and `delivery_installation_collection`. The delivery default applies to each inheriting product line. An operator may override an individual line on an unstarted standalone booking. Changing the default preserves explicit overrides and the effective service of lines with planned or recorded work.
 
 Each line is identified by `sourceLineId` and retains its sales order. A product ID or SKU is not a work-accounting key: two orders containing the same chair have independent quantities, reservations, reports and evidence.
 
-The teaching source maps exact codes `delivery` → `delivery_only` and `delivery_and_assembly` → `delivery_installation`, and accepts the four canonical service codes. Unknown values require an explicit operator decision; no fuzzy label matching is used. The mapping does not establish the real client's Odoo schema. Existing local service decisions are retained. A legacy row with recorded work and no local service plan is not silently reinterpreted through a newly recognised source code.
+The teaching source maps exact codes `delivery` → `delivery_only` and `delivery_and_assembly` → `delivery_installation`, and accepts the canonical service codes. Unknown values require an explicit operator decision; no fuzzy label matching is used. The mapping does not establish the real client's Odoo schema. Existing local service decisions are retained. A legacy row with recorded work and no local service plan is not silently reinterpreted through a newly recognised source code.
 
 ## Total, actual, remaining and available
 
 Delivery, installation and collection have separate counters, stored as integer thousandths of the source unit: `1000` means one unit and `500` means half a unit.
+
+For `delivery_installation_collection`, each operation initially uses the source line quantity. Backoffice can set a different total for each operation within that quantity. Installation is limited to the delivery total. Collection has its own total and can be booked independently.
 
 For each line and operation:
 

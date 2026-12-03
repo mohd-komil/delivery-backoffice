@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createElement } from 'react';
+import { act, createElement } from 'react';
 import { deliveryListSchema, deliveryPlanningSchema, type DeliveryList } from '../src/lib/contracts';
-import { ApiFixture, button, click, domHarness, listFixture } from './refresh-fixtures';
+import { ApiFixture, click, domHarness, listFixture, user, waitFor } from './refresh-fixtures';
 
 const firstVisitId = '60000000-0000-4000-8000-000000000001';
 const secondVisitId = '60000000-0000-4000-8000-000000000002';
@@ -77,12 +77,94 @@ void test('delivery list shows required planning fields and remaining estimate w
     assert.match(cell(document, 'Source').textContent ?? '', /Imported.*Odoo/);
     assert.doesNotMatch(tableRow(document).textContent ?? '', /Historical crew only|01 Oct|2026-10-01/);
     assert.match(document.body.textContent ?? '', /excludes travel/);
-    await click(button(document, 'DEMO/TABLE/01'));
-    const openIcon = document.querySelector('button[aria-label="Open DEMO/TABLE/01"]');
-    assert.ok(openIcon instanceof HTMLButtonElement);
-    await click(openIcon);
+    const reference = document.querySelector('a.reference');
+    const openIcon = document.querySelector('a[aria-label="Open DEMO/TABLE/01"]');
+    assert.ok(reference instanceof page.dom.window.HTMLAnchorElement && openIcon instanceof page.dom.window.HTMLAnchorElement);
+    assert.equal(new URL(reference.href).searchParams.get('delivery'), item.id);
+    assert.equal(new URL(reference.href).searchParams.get('detailTab'), 'overview');
+    await act(async () => { reference.click(); openIcon.click(); });
     assert.deepEqual(opened, [item.id, item.id]);
     assert.deepEqual(api.calls, []);
+  } finally { await page.close(); }
+});
+
+void test('the Inbox Plan visit link opens the booking page and back restores the mounted list, focus and scroll', async () => {
+  const api = new ApiFixture();
+  const item = rowFixture();
+  api.list = { ...listFixture(), items: [item] };
+  api.detail = { ...api.detail, delivery: item };
+  const page = await domHarness(api);
+  const win = page.dom.window;
+  let scrolledY = 300;
+  Object.defineProperty(win, 'scrollY', { get: () => scrolledY });
+  win.scrollTo = (left?: number | ScrollToOptions, top?: number) => {
+    scrolledY = (typeof left === 'object' ? left.top : top) ?? 0;
+  };
+  try {
+    const { Backoffice } = await import('../src/components/backoffice');
+    await page.render(createElement(Backoffice));
+    const document = win.document;
+    const plan = document.querySelector('a[aria-label="Plan visit for DEMO/TABLE/01"]');
+    assert.ok(plan instanceof win.HTMLAnchorElement);
+    const table = plan.closest('table');
+    const tableScroll = plan.closest('.table-wrap');
+    assert.ok(table && tableScroll);
+    tableScroll.scrollLeft = 220;
+    plan.focus();
+    await act(async () => { plan.click(); });
+    await waitFor(() => document.querySelector('#delivery-plan-form form') !== null, 'standalone booking form');
+    assert.equal(new URL(win.location.href).searchParams.get('plan'), '1');
+    assert.equal(new URL(win.location.href).searchParams.get('detailTab'), 'visits');
+    assert.equal(scrolledY, 0);
+    assert.ok(table.closest('[hidden]'));
+
+    const back = Array.from(document.querySelectorAll('button')).find((entry) => entry.textContent?.includes('Back to Inbox to plan'));
+    assert.ok(back instanceof win.HTMLButtonElement);
+    await click(back);
+    await waitFor(() => win.location.search === '' && table.closest('[hidden]') === null, 'return to the mounted Inbox');
+    assert.equal(document.querySelector('table'), table);
+    assert.equal(tableScroll.scrollLeft, 220);
+    assert.equal(scrolledY, 300);
+    assert.equal(document.activeElement, plan);
+  } finally { await page.close(); }
+});
+
+void test('Inbox explains source review and open issues and links to the action that resolves each blocker', async () => {
+  const page = await domHarness(new ApiFixture());
+  try {
+    const { DeliveryListTable } = await import('../src/components/delivery-list-table');
+    const source = rowFixture();
+    source.sourceReview = true;
+    const issueId = '60000000-0000-4000-8000-000000000005';
+    const blocked = rowFixture();
+    blocked.id = '60000000-0000-4000-8000-000000000006';
+    blocked.source.pickingName = 'DEMO/TABLE/02';
+    blocked.issues = [{
+      id: issueId, type: 'damage', description: 'Synthetic damage report',
+      itemIds: [], photoIds: [], notes: null, status: 'open', createdAt: '2026-11-09T09:00:00Z',
+      authorId: user.id, authorName: user.name, source: 'operator', resolution: null, resolvedAt: null, resolvedBy: null,
+    }];
+    await page.render(createElement(DeliveryListTable, {
+      items: [source, blocked], selected: null, onOpen: () => undefined, onPlan: () => undefined,
+    }));
+    const document = page.dom.window.document;
+    const sourceRow = tableRow(document);
+    const issueRow = tableRow(document, 1);
+    assert.ok(sourceRow.textContent?.includes('Review the source data before planning a visit.'));
+    assert.ok(issueRow.textContent?.includes('Review the open issue before planning this delivery.'));
+    assert.equal(sourceRow.querySelector('a[aria-label="Plan visit for DEMO/TABLE/01"]'), null);
+    assert.equal(issueRow.querySelector('a[aria-label="Plan visit for DEMO/TABLE/02"]'), null);
+
+    const reviewSource = [...sourceRow.querySelectorAll('a')].find((link) => link.textContent === 'Review source');
+    const reviewIssue = [...issueRow.querySelectorAll('a')].find((link) => link.textContent === 'Review issue');
+    assert.ok(reviewSource && reviewIssue);
+    const sourceQuery = new URL(reviewSource.href).searchParams;
+    assert.equal(sourceQuery.get('delivery'), source.id);
+    assert.equal(sourceQuery.get('detailTab'), 'overview');
+    const issueQuery = new URL(reviewIssue.href).searchParams;
+    assert.equal(issueQuery.get('delivery'), blocked.id);
+    assert.equal(issueQuery.get('detailTab'), 'issues');
+    assert.equal(issueQuery.get('issue'), issueId);
   } finally { await page.close(); }
 });
 

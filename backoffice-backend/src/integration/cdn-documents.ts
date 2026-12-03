@@ -135,7 +135,7 @@ export class CdnDocuments {
       const name = instructionFilename(key, attachmentId);
       const file = inspectDocumentBytes(name, Buffer.concat(chunks, received));
       if (file.mime !== mime) throw new Error('Assembly document MIME and content disagree');
-      await validateFileContent(file);
+      await validateFileContent(file, signal);
       signal.throwIfAborted();
       return { ...file, name, digest: createHash('sha256').update(file.bytes).digest('hex') };
     } finally {

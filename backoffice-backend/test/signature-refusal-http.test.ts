@@ -5,7 +5,7 @@ import sharp from 'sharp';
 import { CrewVisitDetailSchema } from '../src/crew/contracts';
 import { DispatcherDetailSchema, DispatcherListSchema } from '../src/dispatcher/contracts';
 import type { WorkLineInput } from '../src/domain/model';
-import { RouteOperationsSchema } from '../src/routing/lifecycle-contracts';
+import { CrewRouteSchema } from '../src/routing/crew-route-contracts';
 import { DeliveryDetail, ErrorCode, lifecycleFixture } from './support/route-lifecycle-fixture';
 
 const lines = [31, 32];
@@ -154,7 +154,7 @@ void test('a refusal review cannot reduce a collection below actual warehouse re
     assert.ok(stop);
     await h.confirm(stop.deliveryId, stop.appointmentId);
     const path = `/crew/routes/${published.id}`;
-    let route = RouteOperationsSchema.parse(await h.ok(path, { cookie: f.cookie }));
+    let route = CrewRouteSchema.parse(await h.ok(path, { cookie: f.cookie }));
     await h.ok(`${path}/depart`, { method: 'POST', cookie: f.cookie, body: { version: route.version, requestId: randomUUID() } });
     const visit = await h.start(stop.appointmentId, f.cookie);
     const quantities = lines.map((sourceLineId) => ({ sourceLineId, deliveredMilli: 0, collectedMilli: 1000 }));
@@ -163,8 +163,8 @@ void test('a refusal review cannot reduce a collection below actual warehouse re
       signatureRefusal: { reason: 'Customer declined to sign for collection.', noPhotoReason: 'Customer prohibited photography.' }, photos: [],
       crewSignature: { strokes: [[{ x: 100, y: 200 }, { x: 180, y: 220 }, { x: 300, y: 150 }]] },
     } });
-    route = RouteOperationsSchema.parse(await h.ok(path, { cookie: f.cookie }));
-    route = RouteOperationsSchema.parse(await h.ok(`${path}/return`, { method: 'POST', cookie: f.cookie, body: {
+    route = CrewRouteSchema.parse(await h.ok(path, { cookie: f.cookie }));
+    route = CrewRouteSchema.parse(await h.ok(`${path}/return`, { method: 'POST', cookie: f.cookie, body: {
       version: route.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString(),
     } }));
     assert.equal(route.status, 'returned');

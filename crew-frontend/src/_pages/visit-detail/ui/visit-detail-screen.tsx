@@ -156,6 +156,7 @@ const serviceLabels = {
   delivery_installation: 'serviceDeliveryInstallation',
   installation_only: 'serviceInstallationOnly',
   collection_only: 'serviceCollectionOnly',
+  delivery_installation_collection: 'serviceDeliveryInstallationCollection',
 } as const;
 
 function VisitItems({ visit }: { visit: VisitDetail }) {
