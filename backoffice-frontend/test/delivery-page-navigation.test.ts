@@ -18,9 +18,9 @@ function readLink(href: string) {
 void test('a delivery link round-trips the exact focus and booking intent across tabs', () => {
   const location: DeliveryPageLocation = { id: deliveryId, tab: 'files', openBooking: true,
     focus: { issueId, appointmentId, resultId, sourceLineId: 19 } };
-  const href = deliveryPageHref(location, 'section=decisions&view=inbox&plan=0&line=33');
+  const href = deliveryPageHref(location, 'section=calendar&view=inbox&plan=0&line=33');
   assert.deepEqual(readLink(href), location);
-  assert.equal(deliveryPageHref(null, new URL(href, 'http://backoffice.test').search), '/?section=decisions&view=inbox');
+  assert.equal(deliveryPageHref(null, new URL(href, 'http://backoffice.test').search), '/?section=calendar&view=inbox');
 
   const nearby: DeliveryPageLocation = { id: deliveryId, tab: 'overview', openNearbyWork: true };
   const nearbyHref = deliveryPageHref(nearby, 'view=inbox');

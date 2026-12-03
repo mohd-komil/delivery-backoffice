@@ -2,9 +2,9 @@
 
 When the furniture was handed over or another planned operation was performed, the responsible participant can choose **Customer refused to sign** in **Finish visit**. The report contains actual quantities for each line, a reason for the refusal, the Crew signature and completion photos. If the customer prohibits photos, choose **Customer prohibited photos** and record a separate explanation. The customer signature is absent. When no work was done because the customer was absent, use the separate **Customer absent** action.
 
-The visit ends while the report is pending. In Backoffice, open **Decision queue → Signature refusal → Open delivery History** to see the original quantities, the reason, photos or the no-photo explanation, and the Crew signature. Choose **Review signature refusal** to accept the quantities or record a supported correction. The original report is preserved; History shows the reviewer's decision, reason and timestamp.
+The visit ends while the report is pending. In Backoffice, open the delivery's **History** to see the original quantities, the reason, photos or the no-photo explanation, and the Crew signature. Choose **Review signature refusal** to accept the quantities or record a supported correction. The original report is preserved; History shows the reviewer's decision, reason and timestamp.
 
-After review, the same case stays available under **Resolved**. A correction can reduce reported quantities on the original lines when the reservation and custody records allow it; it never edits the Crew's signed submission.
+A correction can reduce reported quantities on the original lines when the reservation and custody records allow it; it never edits the Crew's signed submission.
 
 An unresolved refusal blocks delivery closure. Completing the review removes this blocker. Any remaining work, open issues or other closure blockers still apply. A refused signature cannot stand in for completion of work that was not performed.
 

@@ -26,7 +26,6 @@ import * as workTimes from './messages/work-times';
 import * as workTimeAdjustments from './messages/work-time-adjustments';
 import * as priorWork from './messages/prior-work';
 import * as sourceReview from './messages/source-review';
-import * as dispatcher from './messages/dispatcher';
 import * as planning from './messages/planning';
 import * as operationsFlow from './messages/operations-flow';
 import * as routeChecks from './messages/route-checks';
@@ -66,7 +65,6 @@ export function messagesForLocale(locale: Locale) {
     workTimeAdjustments: workTimeAdjustments[locale],
     priorWork: priorWork[locale],
     sourceReview: sourceReview[locale],
-    dispatcher: dispatcher[locale],
     planning: planning[locale],
     operationsFlow: operationsFlow[locale],
     routeChecks: routeChecks[locale],

@@ -237,7 +237,7 @@ export const participantCalendarSchema = z.object({
   })),
 });
 export type ParticipantCalendarData = z.infer<typeof participantCalendarSchema>;
-export const workspaceSections = ['deliveries', 'routes', 'decisions', 'calendar', 'staffing', 'directory', 'imports', 'skills', 'vehicles', 'planning', 'email'] as const;
+export const workspaceSections = ['deliveries', 'routes', 'calendar', 'staffing', 'directory', 'imports', 'skills', 'vehicles', 'planning', 'email'] as const;
 export type WorkspaceSection = typeof workspaceSections[number];
 export type DeliveryTab = 'overview' | 'visits' | 'issues' | 'files' | 'history';
 export type DeliveryFocus = { issueId: string | null; appointmentId: string | null; sourceLineId: number | null; resultId?: string | null };

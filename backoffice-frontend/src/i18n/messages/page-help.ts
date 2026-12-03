@@ -16,7 +16,6 @@ type PageHelpMessages = Record<PageHelpTopic | 'label', string>;
 export const en = {
   email: "Track customer confirmation emails and failures. Refresh only reads data; sending a new link invalidates the old one.",
   planning: 'Maintain shared participant shifts, breaks and absences, departure and return locations, and agreed work-time standards. Changes preserve history; published routes and applied line estimates keep their recorded versions.',
-  decisions: 'Review source changes, missing map points, Issues, evidence and warehouse follow-ups. Assign a coordinator and next action, then open the original record to resolve the cause. Cases close automatically when that cause is resolved.',
   label: 'About {title}',
   routes: 'Draft a route with stops from different pickings and find remaining work nearby. Change the stop order or work duration to recalculate estimated arrivals and the return time.',
   calendar: 'Inspect exact visits in Calendar or Agenda. Resources shows people and vehicles with visits, shifts, breaks, absences and route reservations. A departed route keeps its resources reserved until actual return is recorded. Missing shifts or empty lanes do not confirm availability. Your view and filters are remembered in this browser.',
@@ -44,7 +43,6 @@ export const en = {
 export const it = {
   email: "Controlla conferme e errori email. Aggiorna legge i dati; un nuovo link invalida quello precedente.",
   planning: 'Gestisci turni, pause, assenze, luoghi di partenza e rientro e standard dei tempi concordati. Le modifiche conservano la cronologia; giri pubblicati e tempi applicati alle righe mantengono le versioni registrate.',
-  decisions: 'Controlla modifiche della fonte, punti mappa mancanti, Problemi, prove e attività di magazzino. Assegna coordinatore e prossima azione, poi apri il documento originale. I casi si chiudono automaticamente quando la causa è risolta.',
   label: 'Informazioni su {title}',
   routes: 'Crea una bozza di percorso con tappe di più picking e trova le attività rimanenti nelle vicinanze. Cambia l’ordine delle tappe o la durata del lavoro per ricalcolare gli arrivi e il rientro.',
   calendar: 'Consulta le visite esatte in Calendario o Agenda. Risorse mostra persone e veicoli con visite, turni, pause, assenze e prenotazioni dei giri. Un giro partito mantiene le risorse riservate fino alla registrazione del rientro effettivo. Turni mancanti o righe vuote non confermano la disponibilità. Vista e filtri vengono ricordati in questo browser.',
@@ -72,7 +70,6 @@ export const it = {
 export const ru = {
   email: "Проверяйте подтверждения и ошибки писем. Обновление читает данные; новая ссылка аннулирует старую.",
   planning: 'Ведите общие смены, перерывы и отсутствия, точки выезда и возврата и согласованные нормы времени. Изменения сохраняют историю; опубликованные рейсы и применённые к позициям нормы сохраняют записанные версии.',
-  decisions: 'Проверяйте изменения источника, отсутствующие точки карты, Issues, доказательства и складские действия. Назначьте координатора и следующий шаг, затем откройте исходную запись. Случай закроется автоматически после устранения причины.',
   label: 'О разделе «{title}»',
   routes: 'Соберите черновик рейса из адресов разных Picking и найдите работы поблизости. Меняйте порядок остановок или длительность работ, чтобы пересчитать время прибытия и возврата.',
   calendar: 'Просматривайте конкретные визиты в Calendar или Agenda. Resources показывает людей и транспорт: визиты, смены, перерывы, отсутствия и резервы рейсов. После выезда ресурсы остаются занятыми до отметки о фактическом возврате. Отсутствие смены или пустая строка не подтверждают доступность. Вид и фильтры сохраняются в этом браузере.',
@@ -100,7 +97,6 @@ export const ru = {
 export const uz = {
   email: "Tasdiq xatlari va xatolarni tekshiring. Yangilash faqat o‘qiydi; yangi havola avvalgisini bekor qiladi.",
   planning: 'Umumiy smena, tanaffus, yo‘qlik, chiqish va qaytish joylari hamda kelishilgan vaqt me’yorlarini boshqaring. O‘zgarishlar tarixni saqlaydi; e’lon qilingan reys va qo‘llangan vaqtlar qayd etilgan versiyani saqlaydi.',
-  decisions: 'Manba o‘zgarishlari, xaritada yo‘q manzillar, muammolar, dalillar va ombor ishlarini ko‘ring. Muvofiqlashtiruvchi va keyingi amalni belgilang, so‘ng asl yozuvni oching. Sabab bartaraf etilganda holat avtomatik yopiladi.',
   label: '{title} haqida',
   routes: 'Turli Picking manzillaridan marshrut qoralamasini tuzing va yaqin atrofdagi qolgan ishlarni toping. Bekatlar tartibini yoki ish davomiyligini o‘zgartirsangiz, yetib borish va qaytish vaqtlari qayta hisoblanadi.',
   calendar: 'Calendar yoki Agenda orqali aniq tashriflarni ko‘ring. Resources odamlar va transportning tashriflari, smenalari, tanaffuslari, yo‘qliklari va marshrut bandlovlarini ko‘rsatadi. Yo‘lga chiqqan marshrut qaytish qayd etilguncha resurslarni band saqlaydi. Smena yo‘qligi yoki bo‘sh qator mavjudlikni tasdiqlamaydi. Ko‘rinish va filtrlar shu brauzerda saqlanadi.',

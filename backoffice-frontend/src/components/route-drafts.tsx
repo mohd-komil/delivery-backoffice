@@ -166,7 +166,14 @@ export function RouteDrafts({ initialDraftId = '', onDraftChange, onOpenDelivery
             onChange={selectDraft} />
         </div>
         <Button type="button" size="sm" variant="outline" onClick={() => selectDraft('')}>{t('newDraft')}</Button>
-        <Button type="button" size="sm" variant="ghost" disabled={loadedRevision !== revision} onClick={refresh}>{t('refresh')}</Button>
+        <Button type="button" variant="outline"
+          className="shrink-0 border-info-foreground/50 bg-info px-3 text-sm font-semibold text-info-foreground hover:border-info-foreground hover:bg-info"
+          disabled={loadedRevision !== revision} onClick={refresh}>
+          <svg aria-hidden="true" className="size-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M20 11a8 8 0 1 0-2 6m2-12v6h-6" />
+          </svg>
+          {t('refresh')}
+        </Button>
       </div> : null}
     </div>
     {catalogError ? <Notice tone="error">{errorMessage(catalogError, locale)}</Notice> : null}
@@ -606,7 +613,7 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
                 const reordered = ids.flatMap((id) => { const stop = stopsById.get(id); return stop ? [stop] : []; });
                 if (reordered.length === fields.stops.length) { update('stops', reordered); setProposed(false); }
               }} /></div>
-              <RouteTimeline preview={visiblePreview} pointName={pointName} stale={previewStale}
+              <RouteTimeline compact preview={visiblePreview} pointName={pointName} stale={previewStale}
                 loading={!!previewKey && !previewCurrent && !previewFailureCurrent}
                 roadLoading={false}
                 onRoadRetry={() => undefined}
