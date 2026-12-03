@@ -136,7 +136,7 @@ void test('delivery refresh warns about active fleet maintenance while preservin
   const api = fixture(); const visit = api.detail.delivery.appointments[0]; assert.ok(visit); visit.transportAllocations = [allocation()]; const page = await domHarness(api);
   try {
     const { DeliveryPanel } = await import('../src/components/delivery-panel'); await page.render(createElement(DeliveryPanel, { id: deliveryId, user, onClose: () => undefined, onChanged: () => undefined })); const doc = page.dom.window.document;
-    await waitFor(() => doc.querySelector('.panel-meta') !== null, 'delivery'); await click(button(doc, 'Visits & tasks'));
+    await waitFor(() => doc.querySelector('.delivery-drawer-content') !== null, 'delivery'); await click(button(doc, 'Visits & tasks'));
     await click(button(doc, 'Vehicle reservation details'));
     const replaceButton = doc.querySelector('button[aria-label="Replace DEMO van"]'); assert.ok(replaceButton instanceof HTMLButtonElement); await click(replaceButton); await waitFor(() => doc.querySelector('input[name="vehicleId"]') !== null, 'replacement availability'); await selectRadio(doc, replacementId);
     const reason = doc.querySelector('textarea[name="reason"]'); assert.ok(reason instanceof HTMLTextAreaElement); reason.value = 'DEMO unsaved breakdown note'; const dialog = reason.closest('.dialog'); assert.ok(dialog instanceof HTMLElement); dialog.scrollTop = 140;

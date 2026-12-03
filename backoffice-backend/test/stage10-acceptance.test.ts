@@ -7,6 +7,7 @@ import { CrewFinishInput, CrewVisitDetailSchema } from '../src/crew/contracts';
 import { rows } from '../src/database/database';
 import type { WorkLineInput } from '../src/domain/model';
 import { RouteOperationsSchema } from '../src/routing/lifecycle-contracts';
+import { CrewRouteSchema } from '../src/routing/crew-route-contracts';
 import { DeliveryDetail, lifecycleFixture, type LifecycleFixture } from './support/route-lifecycle-fixture';
 
 async function operations(h: LifecycleFixture, routeId: string) {
@@ -129,11 +130,12 @@ void test('stage 10: one authenticated journey preserves two Picking identities 
     assert.deepEqual((await h.detail(pickingA.id)).delivery.appointments.find(({ id }) => id === stopA.appointmentId)?.results[0], savedReport);
 
     state = await operations(h, route.id);
-    state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}/returning`, { method: 'POST', cookie: f.cookie,
+    const returning = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}/returning`, { method: 'POST', cookie: f.cookie,
       body: { version: state.version, requestId: randomUUID() } }));
-    state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}/return`, { method: 'POST', cookie: f.cookie,
-      body: { version: state.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString() } }));
-    assert.equal(state.status, 'returned');
+    const returned = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}/return`, { method: 'POST', cookie: f.cookie,
+      body: { version: returning.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString() } }));
+    assert.equal(returned.status, 'returned');
+    state = await operations(h, route.id);
     const [owner] = z.array(z.object({ id: z.string().uuid() })).parse(await h.ok('/routes/reconciliation-owners')); assert.ok(owner);
     state = RouteOperationsSchema.parse(await h.ok(`/routes/${route.id}/reconcile`, { method: 'POST', body: {
       version: state.version, requestId: randomUUID(), reason: 'DEMO stage 10 dispatcher checked exact outstanding work',

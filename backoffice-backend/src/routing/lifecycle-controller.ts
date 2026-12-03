@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { IdSchema } from '../domain/model';
 import { CrewAccess, actor } from '../identity/identity';
 import { crewActor } from '../identity/crew-identity';
+import { CrewRouteSchema, CrewRoutesSchema } from './crew-route-contracts';
 import { RouteLifecycle } from './lifecycle';
 
 @Controller('routes')
@@ -33,9 +34,22 @@ export class RouteLifecycleController {
 @Controller('crew/routes')
 export class CrewRoutesController {
   constructor(@Inject(RouteLifecycle) private readonly routes: RouteLifecycle) {}
-  @Get() list(@Req() request: unknown) { return this.routes.list(crewActor(request)); }
-  @Get(':id') get(@Param('id') id: string, @Req() request: unknown) { return this.routes.get(IdSchema.parse(id).toLowerCase(), crewActor(request)); }
-  @Post(':id/depart') @HttpCode(200) depart(@Param('id') id: string, @Body() input: unknown, @Req() request: unknown) { return this.routes.depart(IdSchema.parse(id).toLowerCase(), input, crewActor(request), request); }
-  @Post(':id/returning') @HttpCode(200) returning(@Param('id') id: string, @Body() input: unknown, @Req() request: unknown) { return this.routes.returning(IdSchema.parse(id).toLowerCase(), input, crewActor(request), request); }
-  @Post(':id/return') @HttpCode(200) returned(@Param('id') id: string, @Body() input: unknown, @Req() request: unknown) { return this.routes.returned(IdSchema.parse(id).toLowerCase(), input, crewActor(request), request); }
+  @Get() async list(@Req() request: unknown) {
+    return CrewRoutesSchema.parse(await this.routes.list(crewActor(request)));
+  }
+  @Get(':id') async get(@Param('id') id: string, @Req() request: unknown) {
+    return CrewRouteSchema.parse(await this.routes.get(IdSchema.parse(id).toLowerCase(), crewActor(request)));
+  }
+  @Post(':id/depart') @HttpCode(200)
+  async depart(@Param('id') id: string, @Body() input: unknown, @Req() request: unknown) {
+    return CrewRouteSchema.parse(await this.routes.depart(IdSchema.parse(id).toLowerCase(), input, crewActor(request), request));
+  }
+  @Post(':id/returning') @HttpCode(200)
+  async returning(@Param('id') id: string, @Body() input: unknown, @Req() request: unknown) {
+    return CrewRouteSchema.parse(await this.routes.returning(IdSchema.parse(id).toLowerCase(), input, crewActor(request), request));
+  }
+  @Post(':id/return') @HttpCode(200)
+  async returned(@Param('id') id: string, @Body() input: unknown, @Req() request: unknown) {
+    return CrewRouteSchema.parse(await this.routes.returned(IdSchema.parse(id).toLowerCase(), input, crewActor(request), request));
+  }
 }

@@ -8,7 +8,7 @@ import { useState } from 'react';
 import type { VisitDetail } from '@/shared/api/contracts';
 import { formatLocale } from '@/shared/i18n/config';
 import { incompleteReasonMessages, incompleteWorkFieldName, incompleteWorkNoteMaxLength, incompleteWorkReasons, type IncompleteWorkError } from '../model/incomplete-work';
-import { enteredQuantityMilli, quantityFieldName, type quantityFields, type QuantityError } from '../model/quantity';
+import { enteredQuantityMilli, installationUsesDeliveryStock, quantityFieldName, type quantityFields, type QuantityError } from '../model/quantity';
 import { useReportField } from '../model/report-fields';
 
 export function FinishOperation({ item, field, headingId, hintId, error, clearError }: {
@@ -33,7 +33,7 @@ export function FinishOperation({ item, field, headingId, hintId, error, clearEr
   const quantityError = error?.field === 'quantity' && error.name === name ? error : null;
   const workError = error?.field === 'incompleteWork' && error.operation === operation ? error : null;
   const available = item.serviceWork?.availableInstallationMilli;
-  const showAvailable = operation === 'installation' && item.serviceWork?.service === 'delivery_installation'
+  const showAvailable = operation === 'installation' && installationUsesDeliveryStock(item.serviceWork?.service)
     && available !== undefined && available < limit;
   const noteRequired = reason === 'other';
 

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { z } from 'zod';
-import { workLineSchema, appointmentSchema, type Delivery } from '../src/lib/contracts';
+import { detailSchema, workLineSchema, appointmentSchema, type Delivery } from '../src/lib/contracts';
 import { ApiFixture, button, click, deliveryId, domHarness, editInput, openVisitBooking, user, waitFor } from './refresh-fixtures';
 
 const originId = '54000000-0000-4000-8000-000000000001';
@@ -73,6 +73,74 @@ async function fillTime(form: HTMLFormElement): Promise<void> {
 async function submit(form: HTMLFormElement): Promise<void> {
   await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
 }
+
+void test('inline Book & next keeps the draft on conflict and navigates only after the booking succeeds', { concurrency: false }, async () => {
+  const api = setupApi([]);
+  const page = await domHarness(api);
+  try {
+    const { AppointmentBookingForm } = await import('../src/components/appointment-booking-form');
+    const { mutate } = await import('../src/lib/api');
+    const actions: string[] = [];
+    const renderBooking = (delivery: Delivery) => page.render(createElement(AppointmentBookingForm, {
+      delivery,
+      lineServices: api.detail.lineServices,
+      command: async (path, data) => (await mutate(`/deliveries/${delivery.id}${path}`, detailSchema, data)).delivery.version,
+      navigation: { returnToInbox: () => actions.push('inbox'), next: { picking: 'DEMO/NEXT', open: () => actions.push('next') } },
+    }));
+    await renderBooking(api.detail.delivery);
+    const form = button(page.container, 'Book & return').closest('form');
+    assert.ok(form instanceof HTMLFormElement);
+    assert.match(form.textContent ?? '', /Next Picking: DEMO\/NEXT/);
+    await fillTime(form);
+    const path = `/deliveries/${deliveryId}/appointments`;
+    const failed = api.defer(path, 'POST');
+    await click(button(form, 'Book & next'));
+    assert.equal(failed.called, true);
+    assert.deepEqual(actions, []);
+    assert.equal(button(form, 'Book & return').disabled, true);
+    await act(async () => { failed.reply({ message: 'DEMO booking conflict' }, 409); });
+    await waitFor(() => (form.textContent ?? '').includes('DEMO booking conflict'), 'booking conflict');
+    assert.deepEqual(actions, []);
+    assert.equal(input(form, 'input[data-booking-field="startsAt"]').value, '2026-11-11T10:00');
+
+    const retry = api.defer(path, 'POST');
+    await click(button(form, 'Book & next'));
+    assert.equal(retry.called, true);
+    const payloads = api.calls.filter(({ pathname, method }) => pathname === path && method === 'POST').map(({ body }) => bookingBody.parse(body));
+    assert.equal(payloads.length, 2);
+    assert.deepEqual(payloads[1], payloads[0]);
+    await act(async () => { retry.reply({ ...api.detail, delivery: { ...api.detail.delivery, version: 2 } }); });
+    await waitFor(() => actions.length === 1, 'next delivery');
+    assert.deepEqual(actions, ['next']);
+
+    await renderBooking({ ...api.detail.delivery, id: '54000000-0000-4000-8000-000000000006' });
+    const nextForm = button(page.container, 'Book & return').closest('form');
+    assert.ok(nextForm instanceof HTMLFormElement);
+    assert.notEqual(nextForm, form);
+    assert.equal(input(nextForm, 'input[data-booking-field="startsAt"]').value, '');
+  } finally { await page.close(); }
+});
+
+void test('inline Book & return submits and returns from a filtered Inbox with no next candidate', { concurrency: false }, async () => {
+  const api = setupApi([]);
+  const page = await domHarness(api);
+  try {
+    const { AppointmentBookingForm } = await import('../src/components/appointment-booking-form');
+    let returned = false;
+    await page.render(createElement(AppointmentBookingForm, {
+      delivery: api.detail.delivery,
+      lineServices: api.detail.lineServices,
+      command: async () => 2,
+      navigation: { returnToInbox: () => { returned = true; } },
+    }));
+    const form = button(page.container, 'Book & return').closest('form');
+    assert.ok(form instanceof HTMLFormElement);
+    assert.equal(form.querySelector('button[name="alternateSubmit"]'), null);
+    await fillTime(form);
+    await click(button(form, 'Book & return'));
+    assert.equal(returned, true);
+  } finally { await page.close(); }
+});
 
 void test('regular bookings omit a return link and planned or resolved requests cannot be reused', { concurrency: false }, async () => {
   const api = setupApi([request(plannedReturnId, 'planned', 'Already planned'), request(resolvedReturnId, 'resolved', 'Already resolved')]);

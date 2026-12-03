@@ -25,14 +25,18 @@ void test('resolving the last issue updates the open drawer and lets the operato
     const document = page.dom.window.document;
     await waitFor(() => document.querySelector(`#issue-${issueId}`) !== null, 'open issue');
     const panel = document.querySelector('.delivery-panel');
-    const issueCard = panel?.querySelector(`#issue-${issueId}`);
-    const completion = panel?.querySelector('.close-section');
+    assert.ok(panel);
+    await click(button(panel, 'Completion review'));
+    const issueCard = panel.querySelector(`#issue-${issueId}`);
+    const completion = panel.querySelector('.close-section');
     const note = issueCard?.querySelector('textarea[name="resolution"]');
     const notesEditor = issueCard?.querySelector('details');
     const notesDraft = notesEditor?.querySelector('textarea[name="notes"]');
-    const registrationEditor = Array.from(panel?.querySelectorAll('details') ?? [])
+    const registrationEditor = Array.from(panel.querySelectorAll('details'))
       .find((element) => element.querySelector('summary')?.textContent?.trim() === 'Register an issue as operator');
-    assert.ok(panel && issueCard && completion);
+    assert.ok(issueCard && completion);
+    const issues = button(panel, 'Issues & returns');
+    assert.equal(issues.getAttribute('aria-expanded'), 'true');
     assert.ok(note instanceof HTMLTextAreaElement);
     assert.ok(notesEditor instanceof page.dom.window.HTMLDetailsElement);
     assert.ok(notesDraft instanceof HTMLTextAreaElement);
@@ -57,7 +61,8 @@ void test('resolving the last issue updates the open drawer and lets the operato
 
     await waitFor(() => completion.textContent?.includes('All completion conditions are satisfied.') === true, 'updated completion review');
     assert.equal(document.querySelector('.delivery-panel'), panel);
-    assert.equal(button(panel, 'Issues & returns').getAttribute('aria-pressed'), 'true');
+    assert.equal(button(panel, 'Issues & returns'), issues);
+    assert.equal(issues.getAttribute('aria-expanded'), 'true');
     assert.doesNotMatch(completion.textContent ?? '', /Open issues remain|The record has newer data|Use latest data/u);
     assert.doesNotMatch(registrationEditor.textContent ?? '', /The record has newer data|Use latest data/u);
     assert.match(panel.textContent ?? '', /All issues resolved/u);
@@ -100,7 +105,7 @@ void test('issue registration keeps selected products and text through refresh u
     await click(button(document, '↻ Refresh'));
     const unrelated = detailFixture(2, 'Updated customer display name');
     await act(async () => { unrelatedRefresh.reply(unrelated); });
-    await waitFor(() => document.querySelector('.panel-meta .mono')?.textContent === 'v2', 'unrelated revision');
+    await waitFor(() => document.querySelector('.delivery-panel')?.textContent?.includes('Updated customer display name') === true, 'unrelated revision');
     assert.doesNotMatch(form.textContent ?? '', /Use latest data/u);
     assert.equal(product.checked, true);
     assert.equal(description.value, 'Check the tabletop finish.');

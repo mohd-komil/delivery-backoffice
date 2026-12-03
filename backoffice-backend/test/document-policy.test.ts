@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
 import { BadRequestException } from '@nestjs/common';
 import { PDFDocument } from 'pdf-lib';
 import { DocumentProvenanceSchema, DocumentSnapshotSchema } from '../src/domain/model';
 import { inspectCrewPhoto, inspectDocument, inspectDocumentBytes, inspectFile, MAX_DOCUMENT_BYTES, MAX_FILE_BYTES, validateFileContent } from '../src/evidence/files';
+import { PdfValidator } from '../src/evidence/pdf-validation';
 import { apiDocument } from '../src/openapi';
 
 void test('20 MiB document boundary remains separate from the 5 MiB photo and Crew limits', async () => {
@@ -39,4 +41,11 @@ void test('OpenAPI describes optional reminders, private versioned removal and b
   for(const value of ['/deliveries/{id}/documentation-readiness','/deliveries/{id}/files/{fileId}/remove','20 MiB','zero files']) {
     assert.ok(document.includes(value),value);
   }
+});
+void test('Linux PDF workers inherit a fixed allocation limit and cannot write core dumps', {
+  skip: process.platform !== 'linux',
+}, async () => {
+  const worker = path.resolve(__dirname, 'support/check-pdf-worker-limits.ts');
+  const validator = new PdfValidator(MAX_DOCUMENT_BYTES, worker);
+  assert.equal(await validator.validate(Buffer.from('synthetic process probe')), true);
 });

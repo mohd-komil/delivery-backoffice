@@ -189,7 +189,7 @@ export const SignatureSchema = z.union([
   z.object({ status: z.literal('unavailable'), reason: TextSchema, at: InstantSchema }).strict(),
 ]);
 export type Signature = z.infer<typeof SignatureSchema>;
-export const ServiceTypeSchema = z.enum(['delivery_only', 'delivery_installation', 'installation_only', 'collection_only']);
+export const ServiceTypeSchema = z.enum(['delivery_only', 'delivery_installation', 'installation_only', 'collection_only', 'delivery_installation_collection']);
 export type ServiceType = z.infer<typeof ServiceTypeSchema>;
 /** Exact teaching-source codes only. Real Odoo's mapping must be agreed before connecting it. */
 export function mappedSourceService(value: SourceSnapshot['serviceType']): ServiceType | null {

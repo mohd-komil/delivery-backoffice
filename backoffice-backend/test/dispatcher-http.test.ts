@@ -13,6 +13,7 @@ import { AddressGeocoding } from '../src/routing/geocoding';
 import { testDeliveryStore } from './support/delivery-store';
 import { EntranceResponseSchema } from '../src/routing/entrances';
 import { RouteOperationsSchema, RouteRevisionSchema } from '../src/routing/lifecycle-contracts';
+import { CrewRouteSchema } from '../src/routing/crew-route-contracts';
 import { DeliveryDetail, ErrorCode, lifecycleFixture } from './support/route-lifecycle-fixture';
 
 type Case = z.infer<typeof DispatcherCaseSchema>;
@@ -174,8 +175,10 @@ void test('dispatcher queue derives exact cases and persists only authorized fol
       await h.finish(stop.appointmentId, f.cookie, [{ sourceLineId: 31, deliveredMilli: 0, collectedMilli: 1000 }, { sourceLineId: 32, deliveredMilli: 0, collectedMilli: 1000 }]);
       assert.equal((await list('?kind=cargo')).items.some(({ origin }) => origin.routeId === published.id), false, 'Before physical return goods are not waiting at the warehouse');
       route = await live(published.id);
-      route = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${published.id}/return`, { method: 'POST', cookie: f.cookie,
+      const returned = CrewRouteSchema.parse(await h.ok(`/crew/routes/${published.id}/return`, { method: 'POST', cookie: f.cookie,
         body: { version: route.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString() } }));
+      route = await live(published.id);
+      assert.equal(route.version, returned.version);
       route = RouteOperationsSchema.parse(await h.ok(`/routes/${published.id}/reconcile`, { method: 'POST', body: { version: route.version,
         requestId: randomUUID(), reason: 'Synthetic cargo verification', lines: route.lines.map((line) => ({
           appointmentId: line.appointmentId, sourceLineId: line.sourceLineId, ownerUserId: operator.id, note: 'Original workflow responsibility',

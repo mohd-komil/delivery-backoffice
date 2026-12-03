@@ -7,6 +7,7 @@ import { ExecutionContextHost } from '@nestjs/core/helpers/execution-context-hos
 import { Database } from '../src/database/database';
 import { CrewIdentity } from '../src/identity/crew-identity';
 import { AccessGuard, CrewAccess, Identity, Public } from '../src/identity/identity';
+import { VisitEmailSettings } from '../src/operations/visit-email-settings';
 
 @Public()
 class PublicOriginEndpoints {
@@ -63,7 +64,8 @@ void test('real request guard accepts PC and approved LAN Crew origins without b
   delete process.env['ODOO_SOURCE_CA_FILE'];
   try {
     const database = new Database(); // Constructs metadata only; no initialization, connection or queries.
-    const guard = new AccessGuard(new Identity(database), new CrewIdentity(database), new Reflector());
+    const settings = new VisitEmailSettings();
+    const guard = new AccessGuard(new Identity(database), new CrewIdentity(database), new Reflector(), settings);
     await suite.test('missing Origin never passes when optional LAN origin is absent', async () => {
       await assert.rejects(guard.canActivate(requestContext('POST', undefined)), ForbiddenException);
       assert.equal(await guard.canActivate(requestContext('POST', pc)), true);
@@ -99,7 +101,7 @@ void test('real request guard accepts PC and approved LAN Crew origins without b
       await assert.rejects(guard.canActivate(context), ForbiddenException);
     });
     await suite.test('queued actions accept a matching participant and preserve header-free requests', async () => {
-      const authenticatedGuard = new AccessGuard(new Identity(database), new FixedCrewIdentity(database, true), new Reflector());
+      const authenticatedGuard = new AccessGuard(new Identity(database), new FixedCrewIdentity(database, true), new Reflector(), settings);
       for (const expectedParticipant of [participantId, undefined]) {
         const headers: Record<string, string> = { origin: pc, 'content-type': 'application/json' };
         if (expectedParticipant !== undefined) headers['x-crew-participant-id'] = expectedParticipant;
@@ -109,7 +111,7 @@ void test('real request guard accepts PC and approved LAN Crew origins without b
       }
     });
     await suite.test('queued actions from another account and malformed participant headers return 403', async () => {
-      const authenticatedGuard = new AccessGuard(new Identity(database), new FixedCrewIdentity(database, true), new Reflector());
+      const authenticatedGuard = new AccessGuard(new Identity(database), new FixedCrewIdentity(database, true), new Reflector(), settings);
       for (const expectedParticipant of [otherParticipantId, '', 'not-a-uuid', `${participantId}, ${participantId}`]) {
         const context = new ExecutionContextHost([{ method: 'POST', headers: {
           origin: pc, 'content-type': 'application/json', 'x-crew-participant-id': expectedParticipant,
@@ -125,7 +127,7 @@ void test('real request guard accepts PC and approved LAN Crew origins without b
       }
     });
     await suite.test('a claimed participant never establishes authentication or changes an anonymous 401', async () => {
-      const anonymousGuard = new AccessGuard(new Identity(database), new FixedCrewIdentity(database, false), new Reflector());
+      const anonymousGuard = new AccessGuard(new Identity(database), new FixedCrewIdentity(database, false), new Reflector(), settings);
       for (const expectedParticipant of [participantId, otherParticipantId, 'not-a-uuid']) {
         const context = new ExecutionContextHost([{ method: 'POST', headers: {
           origin: pc, 'content-type': 'application/json', 'x-crew-participant-id': expectedParticipant,

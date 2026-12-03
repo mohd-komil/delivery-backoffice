@@ -10,8 +10,8 @@ import { DeliveryDetail, lifecycleFixture } from './support/route-lifecycle-fixt
 
 const firstLine = 31;
 const otherLine = 32;
-const visitWork = (sourceLineId: number, deliveryMilli: number, installationMilli: number): WorkLineInput =>
-  ({ sourceLineId, deliveryMilli, installationMilli, collectionMilli: 0 });
+const visitWork = (sourceLineId: number, deliveryMilli: number, installationMilli: number, collectionMilli = 0): WorkLineInput =>
+  ({ sourceLineId, deliveryMilli, installationMilli, collectionMilli });
 
 void test('Francesca sets per-line obligations and Crew installs two of four units across two visits', async () => {
   const h = await lifecycleFixture();
@@ -72,8 +72,6 @@ void test('Francesca sets per-line obligations and Crew installs two of four uni
     const firstVisit = firstBooked.delivery.appointments[0];
     assert.ok(firstVisit);
     assert.equal(firstBooked.lineServices[0]?.availableInstallationMilli, 1000);
-    assert.equal((await patch({ ...command, version: firstBooked.delivery.version,
-      quantities: { ...quantities, installationMilli: 0 } })).status, 409);
 
     async function assignAndStart(appointmentId: string, version: number) {
       const visitPath = `${bookPath}/${appointmentId}`;
@@ -90,6 +88,8 @@ void test('Francesca sets per-line obligations and Crew installs two of four uni
     assert.equal(firstActive.items[0]?.serviceWork?.plannedDeliveryMilli, 4000);
     assert.equal(firstActive.items[0]?.serviceWork?.plannedInstallationMilli, 1000);
     assert.equal(firstActive.items[0]?.serviceWork?.remainingInstallationMilli, 2000);
+    assert.equal((await patch({ ...command, version: firstActive.version,
+      quantities: { ...quantities, installationMilli: 0 } })).status, 409);
     await h.finish(firstVisit.id, f.cookie, [{ sourceLineId: firstLine, deliveredMilli: 4000, installedMilli: 1000 },
       { sourceLineId: otherLine, deliveredMilli: 4000, installedMilli: 4000 }]);
     const partial = await h.detail(delivery.id);
@@ -126,6 +126,85 @@ void test('Francesca sets per-line obligations and Crew installs two of four uni
     assert.ok(completed.delivery.completedAt);
     const completedVisit = CrewVisitDetailSchema.parse(await h.ok(`/crew/visits/${secondVisit.id}`, { cookie: f.cookie }));
     assert.equal(completedVisit.status, 'completed');
+  } finally {
+    await h.close();
+  }
+});
+
+void test('mixed service saves and books separate delivery, installation and collection quantities on one line', async () => {
+  const h = await lifecycleFixture();
+  try {
+    const f = await h.fixture({ count: 1, lineQuantity: 4 });
+    const delivery = f.deliveries[0];
+    assert.ok(delivery);
+    const path = `/deliveries/${delivery.id}`;
+    const service = 'delivery_installation_collection';
+    const override = DeliveryDetail.parse(await h.ok(`${path}/services`, { method: 'PATCH', body: {
+      version: delivery.version, sourceLineId: firstLine, service,
+    } }));
+    assert.deepEqual(override.lineServices.map((line) => [line.service, line.inherited, line.totalCollectionMilli]),
+      [[service, false, 4000], ['delivery_only', true, 0]]);
+    const inherited = DeliveryDetail.parse(await h.ok(`${path}/services`, { method: 'PATCH', body: {
+      version: override.delivery.version, defaultService: service,
+    } }));
+    assert.deepEqual(inherited.lineServices.map((line) => [line.service, line.inherited, line.totalCollectionMilli]),
+      [[service, false, 4000], [service, true, 4000]]);
+
+    const quantities = { deliveryMilli: 4000, installationMilli: 2000, collectionMilli: 3000 };
+    const patch = (selected: typeof quantities) => h.request(`${path}/work-quantities`, { method: 'PATCH', body: {
+      version: inherited.delivery.version, sourceLineId: firstLine, quantities: selected, reason: 'Agreed quantities per operation',
+    } });
+    assert.equal((await patch({ ...quantities, collectionMilli: 4001 })).status, 400);
+    const excessInstallation = await patch({ ...quantities, deliveryMilli: 1000 });
+    assert.equal(excessInstallation.status, 400);
+    assert.equal(z.object({ code: z.string() }).parse(excessInstallation.data).code, 'INSTALLATION_REQUIRES_DELIVERY');
+    const saved = DeliveryDetail.parse((await patch(quantities)).data);
+    assert.deepEqual(saved.lineServices.map((line) => [line.totalDeliveryMilli, line.totalInstallationMilli, line.totalCollectionMilli]),
+      [[4000, 2000, 3000], [4000, 4000, 4000]]);
+
+    const start = new Date(Date.now() - 3_600_000).toISOString();
+    const end = new Date(Date.now() + 3_600_000).toISOString();
+    const work = visitWork(firstLine, 4000, 1000, 2000);
+    const booked = DeliveryDetail.parse(await h.ok(`${path}/appointments`, { method: 'POST', body: {
+      version: saved.delivery.version, requestId: randomUUID(), startsAt: start, endsAt: end, workLines: [work],
+    } }));
+    const visit = booked.delivery.appointments[0];
+    assert.ok(visit);
+    const visitPath = `${path}/appointments/${visit.id}`;
+    const assigned = DeliveryDetail.parse(await h.ok(`${visitPath}/assign`, { method: 'POST', body: {
+      version: booked.delivery.version, requestId: randomUUID(), crewIds: [f.crew.id], templateIds: [f.template.id],
+    } }));
+    await h.ok(`${visitPath}/responsible`, { method: 'PATCH', body: {
+      version: assigned.delivery.version, participantId: f.participant.id,
+    } });
+    await h.confirm(delivery.id, visit.id);
+    const active = await h.start(visit.id, f.cookie);
+    assert.deepEqual(active.workScope?.lines, [{ ...work, service }]);
+    await h.finish(visit.id, f.cookie, [{ sourceLineId: firstLine, deliveredMilli: 4000, installedMilli: 1000, collectedMilli: 2000 }]);
+
+    const finished = await h.detail(delivery.id);
+    assert.deepEqual(finished.lineServices.map((line) => [line.remainingDeliveryMilli, line.remainingInstallationMilli, line.remainingCollectionMilli]),
+      [[0, 1000, 1000], [4000, 4000, 4000]]);
+    assert.equal(finished.delivery.appointments[0]?.results[0]?.workScopeSnapshot?.lines[0]?.service, service);
+    const repeat = DeliveryDetail.parse(await h.ok(`${path}/appointments`, { method: 'POST', body: {
+      version: finished.delivery.version, requestId: randomUUID(), startsAt: end, endsAt: new Date(Date.now() + 7_200_000).toISOString(),
+      workLines: [visitWork(firstLine, 0, 1000, 1000), visitWork(otherLine, 4000, 4000, 4000)],
+    } }));
+    const remainingWork = repeat.delivery.appointments[1]?.workScope?.lines[0];
+    assert.ok(remainingWork);
+    assert.deepEqual([remainingWork.sourceLineId, remainingWork.deliveryMilli, remainingWork.installationMilli, remainingWork.collectionMilli], [firstLine, 0, 1000, 1000]);
+    assert.ok(repeat.lineServices.every((line) => line.locked));
+    const priorDefault = DeliveryDetail.parse(await h.ok(`${path}/services`, { method: 'PATCH', body: {
+      version: repeat.delivery.version, defaultService: 'delivery_only',
+    } }));
+    assert.equal(priorDefault.delivery.servicePlan?.defaultService, 'delivery_only');
+    assert.deepEqual(priorDefault.lineServices.map((line) => [line.service, line.inherited]), [[service, false], [service, false]]);
+    const restoredDefault = DeliveryDetail.parse(await h.ok(`${path}/services`, { method: 'PATCH', body: {
+      version: priorDefault.delivery.version, defaultService: service,
+    } }));
+    assert.equal(restoredDefault.delivery.servicePlan?.defaultService, service);
+    assert.deepEqual(restoredDefault.lineServices, priorDefault.lineServices);
+    assert.deepEqual(restoredDefault.delivery.appointments, repeat.delivery.appointments);
   } finally {
     await h.close();
   }

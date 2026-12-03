@@ -72,3 +72,20 @@ void test('OpenAPI represents actual return, cancellation confirmations and live
   const capabilities = objectSchema.parse(output.properties['capabilities']);
   for (const key of ['departBlockerCode', 'returnBlockerCode', 'canMarkReturned', 'closureIssues']) assert.ok(capabilities.required?.includes(key), key);
 });
+
+void test('all Crew route responses document the same operator-free contract', () => {
+  const document = apiDocument();
+  const readResponse = (path: string, method: 'get' | 'post') => {
+    const operation = operationSchema.parse(document.paths[path]?.[method]);
+    return objectSchema.parse(operation.responses['200']?.content?.['application/json'].schema);
+  };
+  const detail = readResponse('/crew/routes/{id}', 'get');
+  const list = readResponse('/crew/routes', 'get');
+  const item = z.object({ items: objectSchema }).parse(list.properties['routes']).items;
+  assert.deepEqual(item, detail);
+  for (const action of ['depart', 'returning', 'return']) {
+    assert.deepEqual(readResponse(`/crew/routes/{id}/${action}`, 'post'), detail);
+  }
+  assert.doesNotMatch(JSON.stringify(detail), /"(?:history|reconciliation|warehouseReceipts|declaration|closureIssues|note)"\s*:/u);
+  for (const field of ['stops', 'runtime', 'resources', 'capabilities']) assert.ok(detail.required?.includes(field), field);
+});

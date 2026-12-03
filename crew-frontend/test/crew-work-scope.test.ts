@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createElement } from 'react';
-import type { VisitDetail } from '../src/shared/api/contracts';
+import { visitDetailSchema, type VisitDetail } from '../src/shared/api/contracts';
 import { renderLocalized } from './render-localized';
 import { quantityFields, readFinishQuantities } from '../src/_pages/visit-detail/model/quantity';
 import { FinishItems } from '../src/_pages/visit-detail/ui/finish-items';
@@ -54,6 +54,32 @@ void test('installation is bounded by stock and actual delivery in this report a
     error: { field: 'quantity', name: 'quantity-11-installation', lineId: 11, reason: 'over', limit: 1000 } });
   fields.set('quantity-11-installation', '1');
   assert.deepEqual(readFinishQuantities(scoped, fields), { ok: true, quantities: [{ sourceLineId: 11, deliveredMilli: 500, installedMilli: 1000 }] });
+});
+
+void test('one line can report delivery, installation and collection against separate booked quantities', () => {
+  const base = sameProductLines()[0];
+  assert.ok(base?.serviceWork);
+  const item = visitDetailSchema.shape.items.element.parse({ ...base, serviceWork: {
+    ...base.serviceWork, service: 'delivery_installation_collection',
+    remainingDeliveryMilli: 2000, remainingCollectionMilli: 1000, availableInstallationMilli: 250,
+    plannedDeliveryMilli: 2000, plannedInstallationMilli: 1500, plannedCollectionMilli: 500,
+  } });
+  const html = renderLocalized(createElement(FinishItems, { items: [item], error: null, clearError: () => undefined }));
+  assert.match(html, /Ready to install now/);
+  for (const operation of ['delivery', 'installation', 'collection']) assert.ok(html.includes(`quantity-11-${operation}`));
+
+  const fields = new FormData();
+  fields.set('quantity-11-delivery', '1');
+  fields.set('quantity-11-installation', '1.5');
+  fields.set('quantity-11-collection', '1');
+  assert.deepEqual(readFinishQuantities([item], fields), { ok: false,
+    error: { field: 'quantity', name: 'quantity-11-installation', lineId: 11, reason: 'over', limit: 1250 } });
+  fields.set('quantity-11-installation', '0.75');
+  assert.deepEqual(readFinishQuantities([item], fields), { ok: false,
+    error: { field: 'quantity', name: 'quantity-11-collection', lineId: 11, reason: 'over', limit: 500 } });
+  fields.set('quantity-11-collection', '0.5');
+  assert.deepEqual(readFinishQuantities([item], fields), { ok: true,
+    quantities: [{ sourceLineId: 11, deliveredMilli: 1000, installedMilli: 750, collectedMilli: 500 }] });
 });
 
 void test('Finish shows only planned inputs with the correct order, while unknown services do not become delivery inputs', () => {

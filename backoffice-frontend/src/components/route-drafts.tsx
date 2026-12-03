@@ -3,20 +3,24 @@
 import { Combobox } from './ui/combobox';
 
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { z } from 'zod';
+import { Tabs } from 'radix-ui';
 import { apiRequest, errorMessage, mutate } from '@/lib/api';
 import { crewSchema, participantSchema, vehicleSchema, type Crew, type Participant, type Vehicle } from '@/lib/contracts';
-import { nearestRoutePoint, parseRoutePin, routeWorkMinutes, routeJobHasStoredPoint, routeDraftInputSchema, routeDraftSchema, routeJobsSchema, routeListSchema, routePlanningWithoutDriver, routePreviewSchema, type RouteDraft, type RouteJob, type RouteList, type RouteManualContext, type RoutePinFields, type RoutePreview } from '@/lib/route-drafts';
+import { dayWorkStop } from '@/lib/day-work-suggestion';
+import { nearestRoutePoint, parseRoutePin, routeJobHasStoredPoint, routeStopRequiresAppointment, routeDraftInputSchema, routeDraftSchema, routeJobsSchema, routeListSchema, routePlanningWithoutDriver, routePreviewSchema, type RouteDraft, type RouteJob, type RouteList, type RouteManualContext, type RoutePinFields, type RoutePreview } from '@/lib/route-drafts';
 import type { EntranceReviewData } from '@/lib/delivery-entrance';
+import { formatDateTime } from '@/lib/time';
 import { DateTimeInput } from './date-time-fields';
-import { NearbyWork, RouteStops, RouteTimeline } from './route-planning-panels';
+import { NearbyWork, RouteStopDetails, RouteStops, RouteTimeline } from './route-planning-panels';
 import type { RouteCanvasPoint } from '@/lib/route-leaflet-map';
 import { RouteWorkspace } from './route-workspace';
 import { PageHeadingTitle } from './page-help';
 import { ActionForm, Empty, Field, Notice, Pending } from './ui';
-import { Button } from './ui/button';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './ui/accordion';
+import { Button, buttonVariants } from './ui/button';
 import { Card } from './ui/card';
 import { Input } from './ui/input';
 import { emptyRoutePlanning, RouteFeasibility, RouteResourceFields } from './route-planning-controls';
@@ -26,6 +30,7 @@ import { RouteDraftSelect } from './route-draft-select';
 import type { RoutePlanning, RouteWindow } from '@/lib/route-drafts';
 
 type Catalogs = { list: RouteList; jobs: RouteJob[]; crews: Crew[]; vehicles: Vehicle[]; participants: Participant[] };
+type RoutePane = 'add' | 'details' | 'map';
 type LoadedDraft = { id: string; value?: RouteDraft; error?: unknown };
 type RouteFields = {
   name: string;
@@ -68,9 +73,9 @@ function draftFields(catalogs: Catalogs, draft?: RouteDraft): RouteFields {
   };
 }
 
-type RouteDraftsProps = { initialDraftId?: string; onOpenDelivery?: (deliveryId: string) => void };
+type RouteDraftsProps = { initialDraftId?: string; onDraftChange?: (id: string) => void; onOpenDelivery?: (deliveryId: string) => void };
 
-export function RouteDrafts({ initialDraftId = '', onOpenDelivery }: RouteDraftsProps) {
+export function RouteDrafts({ initialDraftId = '', onDraftChange, onOpenDelivery }: RouteDraftsProps) {
   const t = useTranslations('routes');
   const locale = useLocale();
   const [catalogs, setCatalogs] = useState<Catalogs | null>(null);
@@ -118,8 +123,15 @@ export function RouteDrafts({ initialDraftId = '', onOpenDelivery }: RouteDrafts
 
   const current = selectedId && loadedDraft?.id === selectedId ? loadedDraft : null;
 
+  function selectDraft(id: string) {
+    setSelectedId(id);
+    onDraftChange?.(id);
+    setEditorKey((value) => value + 1);
+  }
+
   function saved(value: RouteDraft) {
     setSelectedId(value.id);
+    onDraftChange?.(value.id);
     setLoadedDraft({ id: value.id, value });
     setCatalogs((previous) => previous && ({
       ...previous,
@@ -144,20 +156,21 @@ export function RouteDrafts({ initialDraftId = '', onOpenDelivery }: RouteDrafts
   }
 
   return <>
-    <div className="page-heading flex-wrap"><div><p className="eyebrow">{t('planning')}</p><PageHeadingTitle title={t('title')} topic="routes" /><p className="subtitle">{t('description')}</p></div>
-      <Button type="button" variant="outline" disabled={loadedRevision !== revision} onClick={refresh}>{t('refresh')}</Button>
-    </div>
-    {catalogError ? <Notice tone="error">{errorMessage(catalogError, locale)}</Notice> : null}
-    {catalogs ? <>
-      <Card className="mb-4 flex flex-wrap items-end gap-3 p-4 [&_.field]:my-0">
-        <div className="min-w-0 flex-1"><Field label={t('draft')}>
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <PageHeadingTitle title={t('title')} topic="routes" />
+      {catalogs ? <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+        <div className="min-w-40 flex-1 sm:max-w-80">
           <RouteDraftSelect value={selectedId} revision={revision} selectedDraft={catalogs.list.drafts.find((draft) => draft.id === selectedId) ?? (current?.value ? {
             ...current.value, stopCount: current.value.stops.length,
           } : undefined)}
-            onChange={(id) => { setSelectedId(id); setEditorKey((value) => value + 1); }} />
-        </Field></div>
-        <Button type="button" variant="outline" onClick={() => { setSelectedId(''); setEditorKey((value) => value + 1); }}>{t('newDraft')}</Button>
-      </Card>
+            onChange={selectDraft} />
+        </div>
+        <Button type="button" size="sm" variant="outline" onClick={() => selectDraft('')}>{t('newDraft')}</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={loadedRevision !== revision} onClick={refresh}>{t('refresh')}</Button>
+      </div> : null}
+    </div>
+    {catalogError ? <Notice tone="error">{errorMessage(catalogError, locale)}</Notice> : null}
+    {catalogs ? <>
       {current?.error ? <Notice tone="error">{errorMessage(current.error, locale)}</Notice> : null}
       {!selectedId || current?.value ? <RouteEditor key={editorKey} catalogs={catalogs} revision={revision} route={current?.value} onSaved={saved} onEntranceChanged={entranceChanged} onOpenDelivery={onOpenDelivery} /> : !current?.error ? <Pending /> : null}
     </> : !catalogError ? <Pending /> : <Empty title={t('unavailable')} />}
@@ -173,6 +186,27 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
   onOpenDelivery?: (deliveryId: string) => void;
 }) {
   const t = useTranslations('routes');
+  const publicationText = useTranslations('routePublication');
+  const locale = useLocale();
+  const fieldPrefix = useId();
+  const vehicleFieldId = `${fieldPrefix}-vehicle`;
+  const participantsFieldId = `${fieldPrefix}-participants`;
+  const preparationId = `${fieldPrefix}-preparation`;
+  const paneId = `${fieldPrefix}-pane`;
+  const nameInput = useRef<HTMLInputElement>(null);
+  const departureField = useRef<HTMLDivElement>(null);
+  const nearbyPanel = useRef<HTMLDivElement>(null);
+  const detailsPanel = useRef<HTMLDivElement>(null);
+  const stopsPanel = useRef<HTMLDivElement>(null);
+  const addStopsButton = useRef<HTMLButtonElement>(null);
+  const routeSettings = useRef<HTMLButtonElement>(null);
+  const resourceSettings = useRef<HTMLButtonElement>(null);
+  const manualSettings = useRef<HTMLButtonElement>(null);
+  const [mobilePaneOpen, setMobilePaneOpen] = useState(false);
+  const [pane, setPane] = useState<RoutePane>('add');
+  const [mapOpened, setMapOpened] = useState(false);
+  const [settings, setSettings] = useState('');
+  const [manualOpen, setManualOpen] = useState('');
   const [fields, setFields] = useState(() => draftFields(catalogs, route));
   const [addedJobs, setAddedJobs] = useState<RouteJob[]>([]);
   const [comparison, setComparison] = useState<RouteComparison | null>(null);
@@ -298,14 +332,34 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
     setFields((previous) => ({ ...previous, [key]: value }));
   }
 
-  function addStop(job: RouteJob) {
-    setAddedJobs((previous) => [...previous.filter((item) => item.deliveryId !== job.deliveryId), job]);
-    const nearest = !route && fields.stops.length === 0 && !pointsChosen.current ? nearestRoutePoint(points, job.point) : undefined;
-    setFields((previous) => previous.stops.length >= 30 || previous.stops.some((stop) => stop.deliveryId === job.deliveryId) ? previous : ({
-      ...previous,
-      ...(nearest ? { startPointId: nearest.id, endPointId: nearest.id } : {}),
-      stops: [...previous.stops, { deliveryId: job.deliveryId, workMinutes: routeWorkMinutes(job)?.toString() ?? '', workDurationSource: 'remaining_estimate', workFingerprint: job.workFingerprint }],
-    }));
+  function addStops(candidates: readonly RouteJob[]) {
+    const currentIds = new Set(fields.stops.map(({ deliveryId }) => deliveryId));
+    const jobsToAdd = new Map<string, RouteJob>();
+    for (const job of candidates) {
+      if (currentIds.size + jobsToAdd.size >= 30) break;
+      if (!currentIds.has(job.deliveryId) && !jobsToAdd.has(job.deliveryId)) jobsToAdd.set(job.deliveryId, job);
+    }
+    const additions = [...jobsToAdd.values()];
+    if (additions.length === 0) return;
+
+    setAddedJobs((previous) => [...previous.filter((job) => !jobsToAdd.has(job.deliveryId)), ...additions]);
+    const useNearestPoint = !route && !pointsChosen.current;
+    setFields((previous) => {
+      const appended = additions.filter(({ deliveryId }) => !previous.stops.some((stop) => stop.deliveryId === deliveryId))
+        .slice(0, Math.max(0, 30 - previous.stops.length));
+      const first = appended[0];
+      if (!first) return previous;
+      const nearest = useNearestPoint && previous.stops.length === 0 ? nearestRoutePoint(points, first.point) : undefined;
+      const stops = appended.map((job) => {
+        const { deliveryId, workMinutes, workDurationSource, workFingerprint } = dayWorkStop(job);
+        return { deliveryId, workMinutes: workMinutes?.toString() ?? '', workDurationSource, workFingerprint };
+      });
+      return {
+        ...previous,
+        ...(nearest ? { startPointId: nearest.id, endPointId: nearest.id } : {}),
+        stops: [...previous.stops, ...stops],
+      };
+    });
   }
 
   function moveStop(index: number, direction: -1 | 1) {
@@ -362,8 +416,74 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
     onEntranceChanged(deliveryId, value);
   }
 
+  function openPane(next: RoutePane) {
+    setPane(next);
+    setMobilePaneOpen(true);
+    if (next === 'map') setMapOpened(true);
+  }
+
+  function openNearby() {
+    openPane('add');
+    requestAnimationFrame(() => nearbyPanel.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus());
+  }
+
+  function openStopDetails(id: string, focus?: 'invalid' | 'work') {
+    setSelectedPoint(id);
+    openPane('details');
+    requestAnimationFrame(() => {
+      const panel = detailsPanel.current;
+      const target = focus === 'work' ? panel?.querySelector('[data-route-work-choice]')?.closest('[data-slot=combobox]')?.querySelector<HTMLElement>('[role=combobox]')
+        : focus === 'invalid' ? panel?.querySelector<HTMLInputElement>('input[aria-invalid="true"]:not([aria-hidden="true"]), input:invalid:not([aria-hidden="true"])')
+        : undefined;
+      const disclosure = target?.closest('details');
+      if (disclosure) disclosure.open = true;
+      (target ?? panel)?.focus();
+    });
+  }
+
+  function showStops() {
+    setMobilePaneOpen(false);
+    requestAnimationFrame(() => {
+      const row = pane !== 'add' && selectedStop
+        ? stopsPanel.current?.querySelector<HTMLButtonElement>(`[data-route-stop-row="${selectedStop.deliveryId}"] [data-route-stop-select]`)
+        : null;
+      (row ?? addStopsButton.current)?.focus();
+    });
+  }
+
+  function reviewParticipants() {
+    setSettings('availability');
+    requestAnimationFrame(() => document.getElementById(participantsFieldId)?.focus());
+  }
+
+  function reviewInvalidSettings() {
+    const path = input.success ? ['stops'] : input.error.issues[0]?.path ?? [];
+    const section = path[0];
+    if (section === 'stops') {
+      const stop = typeof path[1] === 'number' ? fields.stops[path[1]]
+        : fields.stops.find(({ deliveryId }) => !stopPins.get(deliveryId)?.success);
+      if (stop) openStopDetails(stop.deliveryId, 'invalid');
+      else {
+        setMobilePaneOpen(false);
+        requestAnimationFrame(() => stopsPanel.current?.focus());
+      }
+      return;
+    }
+    if (section === 'manualEstimates') {
+      openPane('map');
+      setManualOpen('estimates');
+      requestAnimationFrame(() => manualSettings.current?.focus());
+      return;
+    }
+    const availability = section === 'planning';
+    setSettings(availability ? 'availability' : 'route');
+    requestAnimationFrame(() => (availability ? resourceSettings.current : routeSettings.current)?.focus());
+  }
+
+  const visitBlocker = fields.stops.find(({ deliveryId, appointmentId }) => routeStopRequiresAppointment(jobs.get(deliveryId), appointmentId));
+
   async function save() {
-    if (!input.success || !saveKey) return;
+    if (!input.success || !saveKey || visitBlocker) return;
     if (!requestId.current || requestId.current.key !== saveKey) requestId.current = { key: saveKey, id: crypto.randomUUID() };
     const result = route
       ? await mutate(`/routes/${route.id}`, routeDraftSchema, { ...input.data, version: route.version }, 'PATCH')
@@ -376,73 +496,171 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
   const selectedIds = fields.stops.map((stop) => stop.deliveryId);
   const visiblePreview = previewState.value;
   const previewStale = !previewCurrent || !inputValid || !!previewState.error;
+  const vehicleConflicts = fields.vehicleId && !previewStale
+    ? visiblePreview?.feasibility?.findings.filter((finding) =>
+      finding.severity === 'conflict' && finding.resourceId === `vehicle:${fields.vehicleId}`) ?? []
+    : [];
+  const vehicleName = catalogs.vehicles.find(({ id }) => id === fields.vehicleId)?.name;
   const savedInput = route ? routeDraftInputSchema.safeParse({
     ...route,
     planning: route.planning ? routePlanningWithoutDriver(route.planning) : undefined,
   }) : null;
   const publicationDirty = !inputValid || !savedInput?.success || JSON.stringify(savedInput.data) !== saveKey;
   const localRoadMode = catalogs.list.roadRoutingProvider === 'osrm' || previewState.value?.road?.provider === 'osrm';
-  const selectedKey = mapPoints.some(({ key }) => key === selectedPoint) ? selectedPoint : fields.stops[0]?.deliveryId ?? 'start';
-  return <><div hidden={published}><ActionForm disabled={published} dataVersion={route?.version} onResetDraft={() => setFields(draftFields(catalogs, route))} submitLabel={t('save')} successMessage={t('saved')} submitDisabled={!inputValid} onSubmit={save}>
-    <RouteWorkspace name={fields.name} resources={[catalogs.crews.find(({ id }) => id === fields.crewId)?.name ?? t('unassigned'), catalogs.vehicles.find(({ id }) => id === fields.vehicleId)?.name ?? t('unassigned')].join(' · ')}
-    points={mapPoints} jobs={jobs} preview={workspacePreview} stale={previewStale} proposed={showingProposed} canCompare={!!comparisonCurrent && !!comparison?.result.suggested}
-    roadLoading={!!previewKey && !previewCurrent && !previewFailureCurrent}
-    onProposed={setProposed} selectedKey={selectedKey} onSelect={setSelectedPoint} onMove={moveStop} onReorder={reorderStop} onOpenDelivery={onOpenDelivery} />
-    <div className="mb-5"><RouteOrderSuggestion input={input.success && inputValid ? input.data : null} revision={revision} preview={visiblePreview} previewStale={previewStale} pointName={pointName} onComparison={(value) => { setComparison(value); setProposed(false); }} onApply={(ids) => {
-      const stopsById = new Map(fields.stops.map((stop) => [stop.deliveryId, stop]));
-      const reordered = ids.flatMap((id) => { const stop = stopsById.get(id); return stop ? [stop] : []; });
-      if (reordered.length === fields.stops.length) { update('stops', reordered); setProposed(false); }
-    }} /></div>
-    <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] [&_.field]:my-0 [&_.field]:min-w-0">
-      <div className="grid min-w-0 grid-cols-1 content-start gap-4">
-        <Card className="grid min-w-0 grid-cols-1 gap-4 p-4 sm:p-5">
-          <h2 className="text-base font-semibold">{t('setup')}</h2>
-          <Field label={t('name')}><Input value={fields.name} maxLength={120} required onChange={(event) => update('name', event.target.value)} /></Field>
-          <DateTimeInput name="departAt" label={t('departure')} initialInstant={route?.departAt} onInstantChange={(value) => update('departAt', value)} />
-          <div className="grid gap-3 sm:grid-cols-2">
+  const firstStop = fields.stops[0];
+  const selectedStop = fields.stops.find(({ deliveryId }) => deliveryId === selectedPoint) ?? firstStop;
+  const selectedKey = mapPoints.some(({ key }) => key === selectedPoint) ? selectedPoint : firstStop?.deliveryId ?? 'start';
+  const nearbyAnchor = fields.stops.map(({ deliveryId }) => jobs.get(deliveryId)).find((job) => job?.point);
+  const saveBlocker = !selectedIds.length ? 'builderNeedsStops'
+    : !fields.name.trim() ? 'builderNeedsName'
+    : !fields.departAt ? 'builderNeedsDeparture'
+    : visitBlocker ? 'builderNeedsVisit'
+    : !inputValid ? 'builderNeedsSettings' : null;
+
+  function focusSaveBlocker() {
+    switch (saveBlocker) {
+      case 'builderNeedsStops': openNearby(); break;
+      case 'builderNeedsName': nameInput.current?.focus(); break;
+      case 'builderNeedsDeparture': departureField.current?.querySelector('button')?.focus(); break;
+      case 'builderNeedsVisit': if (visitBlocker) openStopDetails(visitBlocker.deliveryId, 'work'); break;
+      case 'builderNeedsSettings': reviewInvalidSettings(); break;
+    }
+  }
+
+  return <><div hidden={published}><ActionForm disabled={published} dataVersion={route?.version} onResetDraft={() => setFields(draftFields(catalogs, route))}
+    submitLabel={t('save')} successMessage={t('saved')} submitDisabled={!inputValid || !publicationDirty || !!visitBlocker} showSubmissionError onSubmit={save}
+    actionsClassName="sticky bottom-0 z-20 mt-4 rounded-lg border border-border bg-background px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-lg [&_.form-actions]:mt-0 [&_.form-actions]:gap-2 [&_.form-actions>button]:min-h-11 [&_.form-actions>button]:shrink-0"
+    actionsContent={<div className="mr-auto flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      <span className="whitespace-nowrap text-sm font-medium">{t('builderStopCount', { count: selectedIds.length })}</span>
+      {saveBlocker ? <Button type="button" size="sm" variant="ghost" className="h-auto min-w-0 whitespace-normal px-1 text-left underline underline-offset-2" onClick={focusSaveBlocker}>{saveBlocker === 'builderNeedsVisit' ? t(saveBlocker, { position: visitBlocker ? fields.stops.indexOf(visitBlocker) + 1 : 0, name: (visitBlocker && jobs.get(visitBlocker.deliveryId)?.pickingName) ?? t('unknownStop') }) : t(saveBlocker)}</Button>
+        : <span className="text-xs text-muted-foreground" role="status">{t(publicationDirty ? 'builderChanges' : 'builderSaved')}</span>}
+      {route && !publicationDirty ? <a className={buttonVariants({ variant: 'ghost', size: 'sm' }) + ' h-auto whitespace-normal px-1 text-left underline underline-offset-2'} href={`#${preparationId}`}>{publicationText('goToPreparation')}</a> : null}
+    </div>}>
+    <div className="@container grid min-w-0 gap-3 [&_.field]:my-0 [&_.field]:min-w-0 [&_:focus]:scroll-mb-28">
+      <Card className="grid min-w-0 gap-3 p-3">
+        <h2 className="sr-only">{t('setup')}</h2>
+        <div className="grid min-w-0 grid-cols-2 items-start gap-2 @min-[46rem]:grid-cols-4">
+          <Field label={t('name')}><Input ref={nameInput} value={fields.name} maxLength={120} required onChange={(event) => update('name', event.target.value)} /></Field>
+          <div ref={departureField}><DateTimeInput name="departAt" label={t('departure')} initialInstant={route?.departAt} onInstantChange={(value) => update('departAt', value)} /></div>
+            <Field label={t('crew')}><Combobox value={fields.crewId} onChange={(event) => update('crewId', event.target.value)}><option value="">{t('unassigned')}</option>{catalogs.crews.filter((crew) => crew.enabled || crew.id === fields.crewId).map((crew) => <option key={crew.id} value={crew.id}>{crew.name}</option>)}</Combobox></Field>
+            <Field label={t('vehicle')}><Combobox id={vehicleFieldId} value={fields.vehicleId} onChange={(event) => update('vehicleId', event.target.value)}><option value="">{t('unassigned')}</option>{catalogs.vehicles.filter((vehicle) => (vehicle.enabled && vehicle.operationalStatus === 'available') || vehicle.id === fields.vehicleId).map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicle.name}</option>)}</Combobox></Field>
+        </div>
+        {vehicleConflicts.length ? <Card className="grid gap-2 border-destructive/30 bg-destructive/5 p-3 sm:p-4">
+          <h2 className="text-sm font-semibold">{publicationText('vehicleConflict', { vehicle: vehicleName ?? t('vehicle') })}</h2>
+          <ul className="grid gap-1 text-sm">
+            {vehicleConflicts.map(({ code, message, startsAt, endsAt }, index) => <li key={`${code}-${index}`}>
+              <p>{message}</p>
+              {startsAt && endsAt ? <p className="text-xs text-muted-foreground">{formatDateTime(startsAt, locale)} → {formatDateTime(endsAt, locale)}</p> : null}
+            </li>)}
+          </ul>
+          <Button type="button" size="sm" variant="outline" className="justify-self-start" aria-controls={vehicleFieldId}
+            onClick={() => document.getElementById(vehicleFieldId)?.focus()}>{publicationText('reviewVehicle')}</Button>
+        </Card> : null}
+      </Card>
+      <Tabs.Root value={pane} activationMode="manual" onValueChange={(value) => {
+        if (value === 'add' || value === 'details' || value === 'map') openPane(value);
+      }} className="grid min-w-0 items-start gap-3 @min-[46rem]:grid-cols-[minmax(17rem,0.8fr)_minmax(0,1.2fr)]">
+        <div ref={stopsPanel} tabIndex={-1}
+          className={mobilePaneOpen ? 'hidden min-w-0 @min-[46rem]:sticky @min-[46rem]:top-2 @min-[46rem]:block' : 'min-w-0 @min-[46rem]:sticky @min-[46rem]:top-2'}>
+          <RouteStops stops={fields.stops} jobs={jobs} selectedId={selectedStop?.deliveryId} onSelect={openStopDetails} onMove={moveStop} onReorder={reorderStop}
+            onRemove={(id) => update('stops', fields.stops.filter((stop) => stop.deliveryId !== id))}
+            headerAction={<Button ref={addStopsButton} type="button" size="sm" variant="outline" className="@min-[46rem]:hidden" aria-controls={paneId} aria-expanded={mobilePaneOpen} onClick={openNearby}>{t('builderAddStops')}</Button>} />
+        </div>
+        <div id={paneId} className={mobilePaneOpen ? 'grid min-w-0 gap-2' : 'hidden min-w-0 gap-2 @min-[46rem]:grid'}>
+          <Button type="button" size="sm" variant="ghost" className="justify-self-start @min-[46rem]:hidden" onClick={showStops}>← {t('builderBackToStops')}</Button>
+          <Tabs.List aria-label={t('builderWorkspace')} className="grid min-w-0 grid-cols-3 gap-1 rounded-lg border border-border bg-muted/40 p-1">
+            {([
+              { value: 'add', label: t('builderAddStops') },
+              { value: 'details', label: t('builderStopDetails') },
+              { value: 'map', label: t('builderMapTiming') },
+            ] satisfies { value: RoutePane; label: string }[]).map(({ value, label }) => <Tabs.Trigger key={value} value={value}
+              className="min-h-9 min-w-0 break-words rounded-md px-2 py-1 text-xs font-medium text-muted-foreground outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm">
+              {label}
+            </Tabs.Trigger>)}
+          </Tabs.List>
+          <Tabs.Content value="add" forceMount hidden={pane !== 'add'} className="min-w-0 data-[state=inactive]:hidden" ref={nearbyPanel}>
+            <NearbyWork jobs={catalogs.jobs} revision={revision} selectedIds={selectedIds} defaultAnchor={nearbyAnchor} onAdd={addStops}
+              dayWork={{ input: input.success && inputValid ? input.data : null, anchor: nearbyAnchor ?? (firstStop ? jobs.get(firstStop.deliveryId) : undefined), onApply: addStops }} />
+          </Tabs.Content>
+          <Tabs.Content value="details" forceMount hidden={pane !== 'details'} tabIndex={-1} className="min-w-0 data-[state=inactive]:hidden" ref={detailsPanel}>
+            {selectedStop ? <RouteStopDetails key={selectedStop.deliveryId} stop={selectedStop} job={jobs.get(selectedStop.deliveryId)}
+              position={fields.stops.indexOf(selectedStop) + 1} stopCount={fields.stops.length}
+              onMoveToPosition={(position) => {
+                const target = fields.stops[position - 1];
+                if (target) reorderStop(selectedStop.deliveryId, target.deliveryId);
+              }}
+              onAppointment={changeAppointment} onCoordinate={changeCoordinate} onEntranceSaved={entranceSaved}
+              onDuration={(id, workMinutes) => update('stops', fields.stops.map((stop) => stop.deliveryId === id ? { ...stop, workMinutes, workDurationSource: workMinutes ? 'manual' : 'unknown', workFingerprint: jobs.get(id)?.workFingerprint } : stop))}
+              onDurationSource={(id, workDurationSource) => update('stops', fields.stops.map((stop) => stop.deliveryId === id ? { ...stop, workDurationSource, workMinutes: workDurationSource === 'unknown' ? '' : workDurationSource === 'remaining_estimate' ? jobs.get(id)?.suggestedWorkMinutes?.toString() ?? '' : stop.workMinutes, workFingerprint: jobs.get(id)?.workFingerprint } : stop))}
+              onReview={(id) => update('stops', fields.stops.map((stop) => stop.deliveryId === id ? { ...stop, workFingerprint: jobs.get(id)?.workFingerprint } : stop))}
+              onWindow={(id, customerWindow) => update('stops', fields.stops.map((stop) => stop.deliveryId === id ? { ...stop, customerWindow } : stop))} /> : <Card className="p-4 text-sm text-muted-foreground">{t('builderChooseStop')}</Card>}
+          </Tabs.Content>
+          <Tabs.Content value="map" forceMount hidden={pane !== 'map'} className="min-w-0 data-[state=inactive]:hidden">
+            {mapOpened ? <div className="grid min-w-0 gap-3">
+              <RouteWorkspace name={fields.name} resources={[catalogs.crews.find(({ id }) => id === fields.crewId)?.name ?? t('unassigned'), catalogs.vehicles.find(({ id }) => id === fields.vehicleId)?.name ?? t('unassigned')].join(' · ')}
+              points={mapPoints} jobs={jobs} preview={workspacePreview} stale={previewStale} proposed={showingProposed} canCompare={!!comparisonCurrent && !!comparison?.result.suggested}
+              roadLoading={!!previewKey && !previewCurrent && !previewFailureCurrent}
+              onProposed={setProposed} selectedKey={selectedKey} onSelect={setSelectedPoint} showStopList={false} onOpenDelivery={onOpenDelivery} />
+              <div><RouteOrderSuggestion input={input.success && inputValid ? input.data : null} revision={revision} preview={visiblePreview} previewStale={previewStale} pointName={pointName} onComparison={(value) => { setComparison(value); setProposed(false); }} onApply={(ids) => {
+                const stopsById = new Map(fields.stops.map((stop) => [stop.deliveryId, stop]));
+                const reordered = ids.flatMap((id) => { const stop = stopsById.get(id); return stop ? [stop] : []; });
+                if (reordered.length === fields.stops.length) { update('stops', reordered); setProposed(false); }
+              }} /></div>
+              <RouteTimeline preview={visiblePreview} pointName={pointName} stale={previewStale}
+                loading={!!previewKey && !previewCurrent && !previewFailureCurrent}
+                roadLoading={false}
+                onRoadRetry={() => undefined}
+                error={previewFailureCurrent ? previewState.error : undefined}
+              />
+              {fields.stops.length ? <Accordion type="single" collapsible value={manualOpen} onValueChange={setManualOpen} className="rounded-lg border border-border bg-card">
+                <AccordionItem value="estimates">
+                  <AccordionTrigger ref={manualSettings}>{t('manual')}</AccordionTrigger>
+                  <AccordionContent forceMount hidden={manualOpen !== 'estimates'} className="data-[state=closed]:hidden">
+                    <p className="mt-2 text-xs text-muted-foreground">{t('manualHelp')}</p>
+                    {!manualContextReady ? <p className="mt-2 text-xs text-muted-foreground" role="status">{t('manualAwaitingPoints')}</p> : null}
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2">{legs.map(({ from, to }) => {
+                      const manual = fields.estimates.find((leg) => leg.fromPointId === from && leg.toPointId === to);
+                      const warning = previewCurrent ? previewState.value?.warnings.find((entry) => entry.fromPointId === from && entry.toPointId === to) : undefined;
+                      return <div key={legKey(from, to)} className="grid content-start gap-2"><Field label={t('leg', { from: pointName(from), to: pointName(to) })}><Input
+                        type="number" min={0} max={1440} step={1} disabled={!manualContextReady} value={manual?.minutes ?? ''}
+                        onChange={(event) => updateManual(from, to, event.target.value)}
+                      /></Field>{warning && manual ? <div className="grid gap-2"><p className="text-xs text-warning-foreground">{t(warning.code === 'manual_estimate_stale' ? 'manualStale' : 'manualUnverified')}</p><Button type="button" variant="outline" size="sm" disabled={!manualContextReady} onClick={() => updateManual(from, to, manual.minutes)}>{t('confirmManualPoints')}</Button></div> : null}</div>;
+                    })}</div>
+                  </AccordionContent>
+                </AccordionItem>
+              </Accordion> : null}
+            </div> : null}
+          </Tabs.Content>
+        </div>
+      </Tabs.Root>
+      <Accordion type="single" collapsible value={settings} onValueChange={setSettings} className="rounded-lg border border-border bg-card">
+        <AccordionItem value="route">
+          <AccordionTrigger ref={routeSettings}>{t('builderSetupDetails')}</AccordionTrigger>
+          <AccordionContent forceMount hidden={settings !== 'route'} className="data-[state=closed]:hidden">
+            <div className="grid gap-3">
+              <div className="grid gap-3 sm:grid-cols-2">
             <Field label={t('start')}><Combobox required value={fields.startPointId} onChange={(event) => { pointsChosen.current = true; update('startPointId', event.target.value); }}>{!points.some((point) => point.id === fields.startPointId) ? <option value={fields.startPointId} disabled>{pointName(fields.startPointId)} · {t('unavailable')}</option> : null}{points.map((point) => <option key={point.id} value={point.id}>{point.name}</option>)}</Combobox></Field>
             <Field label={t('returnWarehouse')}><Combobox required value={fields.endPointId} onChange={(event) => { pointsChosen.current = true; update('endPointId', event.target.value); }}>{!points.some((point) => point.id === fields.endPointId) ? <option value={fields.endPointId} disabled>{pointName(fields.endPointId)} · {t('unavailable')}</option> : null}{points.map((point) => <option key={point.id} value={point.id}>{point.name}</option>)}</Combobox></Field>
-            <Field label={t('crew')}><Combobox value={fields.crewId} onChange={(event) => update('crewId', event.target.value)}><option value="">{t('unassigned')}</option>{catalogs.crews.filter((crew) => crew.enabled || crew.id === fields.crewId).map((crew) => <option key={crew.id} value={crew.id}>{crew.name}</option>)}</Combobox></Field>
-            <Field label={t('vehicle')}><Combobox value={fields.vehicleId} onChange={(event) => update('vehicleId', event.target.value)}><option value="">{t('unassigned')}</option>{catalogs.vehicles.filter((vehicle) => (vehicle.enabled && vehicle.operationalStatus === 'available') || vehicle.id === fields.vehicleId).map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicle.name}</option>)}</Combobox></Field>
-          </div>
+            </div>
           <p className="text-xs text-muted-foreground">{t('pointHelp')}</p>
           <div className="grid gap-2 rounded-md border border-info-foreground/30 bg-info p-3">
             {localRoadMode ? <p className="text-xs text-muted-foreground">{t('roadModeInfo')}</p> : <><label className="flex cursor-pointer items-start gap-2 text-sm font-medium"><Input className="mt-0.5" type="checkbox" checked={fields.useLocalEstimates} onChange={(event) => update('useLocalEstimates', event.target.checked)} />{t('localEstimates')}</label>
               <p className="text-xs text-muted-foreground">{t('localEstimateHelp')}</p></>}
             <p className="text-xs text-muted-foreground">{t('draftOnly')}</p>
           </div>
-        </Card>
-        <RouteResourceFields value={fields.planning} onChange={(value) => update('planning', value)} participants={catalogs.participants} crew={catalogs.crews.find((crew) => crew.id === fields.crewId)} />
-        <RouteStops stops={fields.stops} jobs={jobs} onMove={moveStop} onAppointment={changeAppointment} onCoordinate={changeCoordinate} onEntranceSaved={entranceSaved}
-          onRemove={(id) => update('stops', fields.stops.filter((stop) => stop.deliveryId !== id))}
-          onDuration={(id, workMinutes) => update('stops', fields.stops.map((stop) => stop.deliveryId === id ? { ...stop, workMinutes, workDurationSource: workMinutes ? 'manual' : 'unknown', workFingerprint: jobs.get(id)?.workFingerprint } : stop))}
-          onDurationSource={(id, workDurationSource) => update('stops', fields.stops.map((stop) => stop.deliveryId === id ? { ...stop, workDurationSource, workMinutes: workDurationSource === 'unknown' ? '' : workDurationSource === 'remaining_estimate' ? jobs.get(id)?.suggestedWorkMinutes?.toString() ?? '' : stop.workMinutes, workFingerprint: jobs.get(id)?.workFingerprint } : stop))}
-          onReview={(id) => update('stops', fields.stops.map((stop) => stop.deliveryId === id ? { ...stop, workFingerprint: jobs.get(id)?.workFingerprint } : stop))}
-          onWindow={(id, customerWindow) => update('stops', fields.stops.map((stop) => stop.deliveryId === id ? { ...stop, customerWindow } : stop))} />
-        {fields.stops.length ? <Card className="p-4 sm:p-5"><details>
-          <summary className="cursor-pointer text-sm font-medium">{t('manual')}</summary>
-          <p className="mt-2 text-xs text-muted-foreground">{t('manualHelp')}</p>
-          {!manualContextReady ? <p className="mt-2 text-xs text-muted-foreground" role="status">{t('manualAwaitingPoints')}</p> : null}
-          <div className="mt-4 grid gap-3 sm:grid-cols-2">{legs.map(({ from, to }) => {
-            const manual = fields.estimates.find((leg) => leg.fromPointId === from && leg.toPointId === to);
-            const warning = previewCurrent ? previewState.value?.warnings.find((entry) => entry.fromPointId === from && entry.toPointId === to) : undefined;
-            return <div key={legKey(from, to)} className="grid content-start gap-2"><Field label={t('leg', { from: pointName(from), to: pointName(to) })}><Input
-              type="number" min={0} max={1440} step={1} disabled={!manualContextReady} value={manual?.minutes ?? ''}
-              onChange={(event) => updateManual(from, to, event.target.value)}
-            /></Field>{warning && manual ? <div className="grid gap-2"><p className="text-xs text-warning-foreground">{t(warning.code === 'manual_estimate_stale' ? 'manualStale' : 'manualUnverified')}</p><Button type="button" variant="outline" size="sm" disabled={!manualContextReady} onClick={() => updateManual(from, to, manual.minutes)}>{t('confirmManualPoints')}</Button></div> : null}</div>;
-          })}</div>
-        </details></Card> : null}
-      </div>
-      <div className="grid min-w-0 grid-cols-1 content-start gap-4">
-        <RouteFeasibility preview={visiblePreview} stale={previewStale} pointName={pointName} />
-        <RouteTimeline preview={visiblePreview} pointName={pointName} stale={previewStale}
-          loading={!!previewKey && !previewCurrent && !previewFailureCurrent}
-          roadLoading={false}
-          onRoadRetry={() => undefined}
-          error={previewFailureCurrent ? previewState.error : undefined}
-        />
-        <NearbyWork jobs={catalogs.jobs} revision={revision} selectedIds={selectedIds} onAdd={addStop} />
-      </div>
+            </div>
+          </AccordionContent>
+        </AccordionItem>
+        <AccordionItem value="availability" className="border-t border-border">
+          <AccordionTrigger ref={resourceSettings}>{t('builderResourceChecks')}</AccordionTrigger>
+          <AccordionContent forceMount hidden={settings !== 'availability'} className="data-[state=closed]:hidden">
+            <div className="grid min-w-0 gap-3 @min-[46rem]:grid-cols-2">
+              <RouteResourceFields participantsFieldId={participantsFieldId} value={fields.planning} onChange={(value) => update('planning', value)} participants={catalogs.participants} crew={catalogs.crews.find((crew) => crew.id === fields.crewId)} />
+              <RouteFeasibility preview={visiblePreview} stale={previewStale} pointName={pointName} />
+            </div>
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion>
     </div>
-  </ActionForm></div><RoutePublication route={route} dirty={publicationDirty} revision={revision} participants={catalogs.participants} operationCatalogs={{ participants: catalogs.participants, crews: catalogs.crews, vehicles: catalogs.vehicles, points: catalogs.list.points }} onPublished={markPublished} onOpenDelivery={onOpenDelivery} vehicleName={catalogs.vehicles.find((vehicle) => vehicle.id === route?.vehicleId)?.name} /></>;
+  </ActionForm></div><RoutePublication preparationId={preparationId} participantsFieldId={participantsFieldId} onReviewParticipants={reviewParticipants} route={route} dirty={publicationDirty} revision={revision} participants={catalogs.participants} operationCatalogs={{ participants: catalogs.participants, crews: catalogs.crews, vehicles: catalogs.vehicles, points: catalogs.list.points }} onPublished={markPublished} onOpenDelivery={onOpenDelivery} vehicleName={catalogs.vehicles.find((vehicle) => vehicle.id === route?.vehicleId)?.name} /></>;
 }

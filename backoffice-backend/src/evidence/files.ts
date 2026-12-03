@@ -2,10 +2,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { buffer } from 'node:stream/consumers';
-import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { z } from 'zod';
 import sharp from 'sharp';
-import { PDFDocument } from 'pdf-lib';
 import type { EntityManager } from 'typeorm';
 import { DeliveryStore } from '../operations/store';
 import { FileSchema, RemoveDocumentInput } from '../operations/contracts';
@@ -13,8 +12,10 @@ import { rows } from '../database/database';
 import { DocumentSnapshotSchema, IdSchema, MAX_CURRENT_DOCUMENTS, type OperatorActor } from '../domain/model';
 import { currentDocumentCount, FILE_COLUMNS } from './file-record';
 import { discardEvidenceBlob, openEvidenceBlob, usesPrivateBlob, writeEvidenceBlob } from './blob-storage';
+import { PdfValidator, PdfValidationUnavailable } from './pdf-validation';
 export const MAX_FILE_BYTES=5*1024*1024;
 export const MAX_DOCUMENT_BYTES=20*1024*1024;
+const pdfValidator = new PdfValidator(MAX_DOCUMENT_BYTES);
 export const DOCUMENT_UPLOAD_JSON_MAX_BYTES=Math.ceil(MAX_DOCUMENT_BYTES/3)*4+64*1024;
 export const FilePayloadSchema=z.object({name:z.string().min(1).max(120),base64:z.string().max(Math.ceil(MAX_FILE_BYTES/3)*4)}).strict();
 export const UploadSchema=FilePayloadSchema.extend({base64:z.string().max(Math.ceil(MAX_DOCUMENT_BYTES/3)*4),requestId:IdSchema.toLowerCase().optional(),kind:z.enum(['document','photo']),appointmentId:IdSchema.nullable(),itemId:z.number().int().positive().nullable(),issueId:IdSchema.nullable(),
@@ -58,16 +59,18 @@ function inspectFileBytes(name:string,bytes:Buffer,maxBytes:number) {
   }
   throw new BadRequestException('Allowed files: PDF, UTF-8 TXT, PNG or JPEG with matching content');
 }
-export async function validateFileContent(file:{bytes:Buffer;mime:string}) {
+export async function validateFileContent(file:{bytes:Buffer;mime:string}, signal?: AbortSignal) {
   try{
     if(file.mime.startsWith('image/')) {
       // Decode every pixel with a maintained decoder; magic bytes alone do not prove an image is valid.
       await sharp(file.bytes,{limitInputPixels:20_000_000,failOn:'warning'}).raw().toBuffer();
-    }else if(file.mime==='application/pdf'){
-      const document=await PDFDocument.load(file.bytes,{ignoreEncryption:false,throwOnInvalidObject:true});
-      if(document.getPageCount()<1||document.getPageCount()>500) throw new Error('Invalid page count');
+    }else if(file.mime==='application/pdf' && !await pdfValidator.validate(file.bytes, signal)){
+      throw new Error('PDF validation failed');
     }
-  }catch{throw new BadRequestException('File content is malformed, encrypted or exceeds supported limits');}
+  }catch(error:unknown){
+    if(error instanceof PdfValidationUnavailable) throw new ServiceUnavailableException(error.message);
+    throw new BadRequestException('File content is malformed, encrypted or exceeds supported limits');
+  }
 }
 
 export async function inspectCrewPhoto(photo: z.infer<typeof FilePayloadSchema>) {
@@ -246,7 +249,7 @@ export class Files {
         AND (f.appointment_id IS NULL OR f.appointment_id=$2)
         AND (f.item_id IS NULL OR f.item_id::bigint=ANY($3::bigint[]))
         AND ($4::uuid IS NULL OR f.id=$4)
-        AND ($4::uuid IS NOT NULL OR NOT EXISTS(SELECT 1 FROM file_record replacement WHERE replacement.supersedes_file_id=f.id AND replacement.status='ready'))
+        AND NOT EXISTS(SELECT 1 FROM file_record replacement WHERE replacement.supersedes_file_id=f.id AND replacement.status='ready')
       ORDER BY f.created_at,f.id LIMIT ${MAX_CURRENT_DOCUMENTS}`, [deliveryId, appointmentId, sourceLineIds, fileId]);
   }
 

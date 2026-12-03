@@ -4,7 +4,7 @@ import { act, createElement } from 'react';
 import { appointmentSchema } from '../src/lib/contracts';
 import { ApiFixture, button, click, deliveryId, dialogWithTitle, domHarness, user, waitFor } from './refresh-fixtures';
 
-void test('reduced-motion preference removes panel and scheduling translation while navigation and Escape remain usable', { concurrency: false }, async () => {
+void test('reduced-motion preference removes drawer and scheduling translation while section controls and Escape remain usable', { concurrency: false }, async () => {
   const api = new ApiFixture();
   api.detail.delivery.appointments = [appointmentSchema.parse({ id: '89000000-0000-4000-8000-000000000001', startsAt: '2026-11-10T08:00:00Z', endsAt: '2026-11-10T10:00:00Z', status: 'booked', cancellationReason: null, returnRequestId: null, assignments: [], results: [] })];
   const page = await domHarness(api);
@@ -46,13 +46,20 @@ void test('reduced-motion preference removes panel and scheduling translation wh
     assert.ok(movingControl.some((sample) => Number(sample.opacity) > 0 && sample.transform !== '' && sample.transform !== 'none'), 'The sampler must detect actual nonzero translation; a settled control cannot prove reduced-motion behavior');
     await page.render(createElement(DeliveryPanel, { id: deliveryId, user, onClose: () => { closed = true; }, onChanged: () => undefined }));
     const document = page.dom.window.document;
-    await waitFor(() => document.querySelector('.detail-tab-content') !== null, 'panel content');
-    const panelFrames = await animationFrames('.detail-tab-content');
+    await waitFor(() => document.querySelector('.delivery-drawer-content') !== null, 'drawer content');
+    const drawer = document.querySelector('.delivery-panel');
+    assert.ok(drawer);
+    assert.equal(drawer.querySelector('nav.tabbar'), null, 'Drawer has no tab navigation');
+    const panelFrames = await animationFrames('.delivery-drawer-content');
     untranslated(panelFrames);
     assert.ok(queried.some((query) => query.includes('prefers-reduced-motion')), 'The installed animation integration must read the reduced preference');
     assert.match(document.body.textContent ?? '', /DEMO original customer/);
-    const visits = button(document, 'Visits & tasks'); visits.focus(); assert.strictEqual(document.activeElement, visits); await click(visits);
-    assert.equal(visits.getAttribute('aria-pressed'), 'true');
+    const visits = button(drawer, 'Visits & tasks');
+    assert.equal(visits.getAttribute('aria-expanded'), 'false');
+    visits.focus();
+    assert.strictEqual(document.activeElement, visits);
+    await click(visits);
+    assert.equal(visits.getAttribute('aria-expanded'), 'true');
     const trigger = button(document, 'Assign crews & task snapshots'); trigger.focus(); assert.strictEqual(document.activeElement, trigger); await click(trigger);
     const scheduling = dialogWithTitle(document, 'Assign crews & task snapshots');
     assert.equal(scheduling.getAttribute('role'), 'dialog');

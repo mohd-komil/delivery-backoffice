@@ -5,7 +5,7 @@ import { crewPath } from '../lib/crew-path';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiResult } from './client';
 import { pollWhileVisible } from './visible-polling';
-import { offlineAuthChangedEvent, refreshResourcesEvent, syncedEvent } from '../offline/runtime';
+import { offlineAccountChangedEvent, offlineAuthChangedEvent, refreshResourcesEvent, syncedEvent } from '../offline/runtime';
 
 export type ResourceState<T> =
   | { state: 'loading' }
@@ -62,11 +62,18 @@ export function useCrewResource<T>(load: (signal: AbortSignal) => Promise<ApiRes
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) void loadData();
     };
+    const onAccountChanged = () => {
+      active.current?.abort();
+      active.current = null;
+      setResource({ state: 'loading' });
+      void loadData();
+    };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('pageshow', onPageShow);
     window.addEventListener('online', onVisible);
     window.addEventListener(syncedEvent, onVisible);
     window.addEventListener(offlineAuthChangedEvent, onVisible);
+    window.addEventListener(offlineAccountChangedEvent, onAccountChanged);
     window.addEventListener(refreshResourcesEvent, onVisible);
 
     return () => {
@@ -77,6 +84,7 @@ export function useCrewResource<T>(load: (signal: AbortSignal) => Promise<ApiRes
       window.removeEventListener('online', onVisible);
       window.removeEventListener(syncedEvent, onVisible);
       window.removeEventListener(offlineAuthChangedEvent, onVisible);
+      window.removeEventListener(offlineAccountChangedEvent, onAccountChanged);
       window.removeEventListener(refreshResourcesEvent, onVisible);
     };
   }, [loadData]);

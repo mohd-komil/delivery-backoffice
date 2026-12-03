@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { crewUserSchema, type CrewUser } from '../api/contracts';
+import { createRequestId } from '../lib/request-id';
 
 const databaseName = 'mohd-crew-offline-resources';
 export const RESOURCE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -13,6 +14,9 @@ const identitySchema = z.object({
   user: crewUserSchema.extend({ name: z.string().max(300) }),
   verifiedAt: z.number().int().nonnegative(),
 }).strict().refine((value) => value.ownerId === value.user.id);
+const signInSchema = z.object({
+  key: z.literal('sign-in'), revision: z.uuid(), pending: z.boolean(),
+}).strict();
 const resourceSchema = z.object({
   key: z.string().max(200), ownerId: z.uuid(), path: z.string().max(150),
   savedAt: z.number().int().nonnegative(), body: z.string().max(maxRecordBytes),
@@ -41,6 +45,12 @@ function fresh(savedAt: number, now: number): boolean {
   return savedAt <= now && now - savedAt < RESOURCE_CACHE_TTL_MS;
 }
 
+async function readSignIn(state: IDBObjectStore): Promise<{ revision: string | null; pending: boolean }> {
+  const value = await result(state.get('sign-in'));
+  if (value === undefined) return { revision: null, pending: false };
+  return signInSchema.parse(value);
+}
+
 /** Read-only API snapshots. Identity here is presentation metadata, never authorization. */
 export class OfflineResources {
   private database: Promise<IDBDatabase> | undefined;
@@ -67,7 +77,49 @@ export class OfflineResources {
     return this.database;
   }
 
-  async rememberIdentity(user: CrewUser, now = Date.now()): Promise<void> {
+  async signInState() {
+    const database = await this.open();
+    return readSignIn(database.transaction('state', 'readonly').objectStore('state'));
+  }
+
+  async beginSignIn(revision: string): Promise<void> {
+    const record = signInSchema.parse({ key: 'sign-in', revision, pending: true });
+    const database = await this.open();
+    const transaction = database.transaction('state', 'readwrite');
+    const done = complete(transaction);
+    const state = transaction.objectStore('state');
+    state.put(record);
+    // The response can change the session cookie even if the browser never reads its body.
+    state.delete('active');
+    await done;
+  }
+
+  async finishSignIn(revision: string, user: CrewUser | null, now = Date.now()): Promise<boolean> {
+    const record = signInSchema.parse({ key: 'sign-in', revision, pending: false });
+    const identity = user ? identitySchema.parse({ key: 'active', ownerId: user.id, user, verifiedAt: now }) : null;
+    const database = await this.open();
+    const transaction = database.transaction(['state', 'resources'], 'readwrite');
+    const done = complete(transaction);
+    void done.catch(() => undefined);
+    const state = transaction.objectStore('state');
+    const signIn = await readSignIn(state);
+    if (signIn.revision !== revision || !signIn.pending) {
+      // An overlapping attempt may have changed the cookie. Require online verification again.
+      state.put({ key: 'sign-in', revision: createRequestId(), pending: false });
+      state.delete('active');
+      await done;
+      return false;
+    }
+    state.put(record);
+    if (identity) {
+      transaction.objectStore('resources').clear();
+      state.put(identity);
+    }
+    await done;
+    return true;
+  }
+
+  async rememberIdentity(user: CrewUser, now = Date.now(), expectedRevision?: string | null): Promise<boolean> {
     const identity = identitySchema.parse({ key: 'active', ownerId: user.id, user, verifiedAt: now });
     const database = await this.open();
     const transaction = database.transaction(['state', 'resources'], 'readwrite');
@@ -75,12 +127,18 @@ export class OfflineResources {
     // Attach rejection immediately even when parsing or quota errors abort a request.
     void done.catch(() => undefined);
     const state = transaction.objectStore('state');
+    const signIn = await readSignIn(state);
+    if (signIn.pending || expectedRevision !== undefined && signIn.revision !== expectedRevision) {
+      await done;
+      return false;
+    }
     const prior = identitySchema.safeParse(await result(state.get('active')));
     try {
       if (!prior.success || prior.data.ownerId !== user.id) transaction.objectStore('resources').clear();
       state.put(identity);
     } catch (error) { transaction.abort(); throw error; }
     await done;
+    return true;
   }
 
   async identity(now = Date.now()): Promise<{ user: CrewUser; verifiedAt: number } | null> {
@@ -150,15 +208,21 @@ export class OfflineResources {
     } catch { return null; }
   }
 
-  async forgetIdentity(ownerId?: string): Promise<void> {
+  async forgetIdentity(ownerId?: string, expectedRevision?: string | null): Promise<boolean> {
     const database = await this.open();
     const transaction = database.transaction('state', 'readwrite');
     const done = complete(transaction);
     void done.catch(() => undefined);
     const store = transaction.objectStore('state');
+    const signIn = await readSignIn(store);
+    if (expectedRevision !== undefined && (signIn.pending || signIn.revision !== expectedRevision)) {
+      await done;
+      return false;
+    }
     const active = identitySchema.safeParse(await result(store.get('active')));
     if (!ownerId || !active.success || active.data.ownerId === ownerId) store.delete('active');
     await done;
+    return true;
   }
 
   async remove(ownerId: string, path: string): Promise<void> {
@@ -194,12 +258,18 @@ export class OfflineResources {
     await done;
   }
 
-  async clearOwner(ownerId: string): Promise<void> {
+  async clearOwner(ownerId: string, expectedRevision?: string | null): Promise<boolean> {
     z.uuid().parse(ownerId);
     const database = await this.open();
     const transaction = database.transaction(['state', 'resources'], 'readwrite');
     const done = complete(transaction);
     void done.catch(() => undefined);
+    const state = transaction.objectStore('state');
+    const signIn = await readSignIn(state);
+    if (expectedRevision !== undefined && (signIn.pending || signIn.revision !== expectedRevision)) {
+      await done;
+      return false;
+    }
     const resources = transaction.objectStore('resources');
     const cursor = resources.openCursor();
     cursor.onsuccess = () => {
@@ -210,10 +280,10 @@ export class OfflineResources {
       if (!parsed.success || parsed.data.ownerId === ownerId) current.delete();
       current.continue();
     };
-    const state = transaction.objectStore('state');
     const active = identitySchema.safeParse(await result(state.get('active')));
     if (!active.success || active.data.ownerId === ownerId) state.delete('active');
     await done;
+    return true;
   }
 }
 

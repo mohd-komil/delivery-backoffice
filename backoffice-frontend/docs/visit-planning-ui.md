@@ -1,5 +1,21 @@
 # Visit booking and participant availability — 2026-11-10
 
+## Delivery Details workspace — 2026-11-30
+
+In **Inbox to plan**, the Picking number opens the full delivery page. **Plan visit** opens its booking form directly. **Prepare route** opens the same Picking in Overview and moves focus to Nearby work. Selecting nearby stops and creating a draft does not reserve anything. Review the draft in Routes and publish it when ready. An Inbox item blocked by source review or an open issue explains the reason and links to the relevant delivery section. The page keeps Overview, Visits & tasks, Issues & returns, Documents & evidence, and History in the header. The address can open a specific section, visit, issue, or report. Decision queue forwards the exact issue or other recorded context. Calendar and map selections still open the drawer for quick inspection. **Manage this visit** opens the same visit on the full page.
+
+**Book & return** resumes the original Inbox. When the current filtered list has a next eligible Picking available, the booking form names it and offers **Book & next**. Both commands use the same booking validation and request receipt. A confirmed save advances to a fresh form for the next Picking. A conflict keeps the current form and allows the existing retry flow. The originating list remains mounted, preserving filters, pagination, and scroll position when returning.
+
+Overview links from a product row to its current delivery-scoped documents by exact source line ID. The private preview and signed report history retain their existing access and version rules.
+
+New bookings use separate **Starts at** and **Ends at** date and time pickers in Europe/Rome. For an overnight visit, choose the end date in **Ends at**.
+
+The schedule shows a compact summary of selected quantities by operation and unit. **Use estimate for end time** appears when a valid estimate covers the entire selected remaining work. Choose a start time and apply the estimate explicitly; the resulting end remains editable. For partial work, all-remaining time is shown as a reference. A changed start or estimate prompts review without replacing the entered end time.
+
+The Inbox booking form distinguishes checking, the named next Picking, the end of matching results, an inconclusive checked range, and a failed lookup. Retry the lookup without losing the booking draft. A confirmed **Book & next** or **Book & return** displays the booked Picking and scheduled interval after the save.
+
+To attach an instruction from **Overview**, use **Upload instruction** on the appropriate product row. The upload dialog displays the exact order and source line and assigns the Instruction purpose. The file follows the existing private upload, validation, and retry rules.
+
 ## Required quantities by operation (tasks 18–19)
 
 In **Overview → Product lines**, use **Edit required quantities** on a line that needs an exception. The selected service supplies every operation's default from the line quantity. The editor keeps the completed and reserved quantities as the minimum and requires a reason. **History** shows the actor, reason and old and new quantities. Use **Book appointment** to choose only the operations and quantities for that visit from the available balance. A regular follow-up can book the remaining balance without opening a return request.

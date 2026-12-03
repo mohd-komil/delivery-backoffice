@@ -15,6 +15,7 @@ import { ClearEntranceInputSchema, ConfirmEntranceInputSchema, EntranceResponseS
 import { GoogleRoads } from '../src/routing/google-maps';
 import { RouteJobsSchema, RoutePreviewSchema } from '../src/routing/http-contracts';
 import { RouteOperationsSchema } from '../src/routing/lifecycle-contracts';
+import { CrewRouteSchema } from '../src/routing/crew-route-contracts';
 import { encodeRoadPolyline } from '../src/routing/road-geometry';
 import { RoadRouting } from '../src/routing/roads';
 import { DeliveryDetail, lifecycleFixture } from './support/route-lifecycle-fixture';
@@ -110,13 +111,14 @@ void test('legacy in-progress roads gain truthful shared DEMO points without cha
     });
     const route = await h.publish(f); const first = route.stops[0]; assert.ok(first);
     await h.confirm(first.deliveryId, first.appointmentId);
-    const departed = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: f.cookie,
+    const departed = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: f.cookie,
       body: { version: route.version, requestId: randomUUID() } }));
-    assert.equal(departed.version, 2); assert.equal(departed.review.road, undefined);
+    const departureOperations = RouteOperationsSchema.parse(await h.ok(`/routes/${route.id}/operations`));
+    assert.equal(departed.version, 2); assert.equal(departureOperations.review.road, undefined);
     const beforeDeliveries = await Promise.all(f.deliveries.map(({ id }) => h.detail(id)));
     const sharedBefore = await h.detail(shared.id);
     roads.enabled = true;
-    const missing = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie }));
+    const missing = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie }));
     assert.equal(missing.road?.status, 'missing_coordinates');
     for (const [index, stop] of departed.stops.entries()) {
       const input = EntranceResponseSchema.parse(await h.ok(`/deliveries/${stop.deliveryId}/entrance`));
@@ -131,13 +133,15 @@ void test('legacy in-progress roads gain truthful shared DEMO points without cha
       const saved = EntranceResponseSchema.parse(await h.ok(`/deliveries/${stop.deliveryId}/entrance`, { method: 'PATCH', body: command }));
       assert.equal(saved.entrance?.demoLabel, demoLabel); assert.equal(saved.entrance?.version, 1);
     }
-    const ready = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie }));
+    const ready = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie }));
+    const readyOperations = RouteOperationsSchema.parse(await h.ok(`/routes/${route.id}/operations`));
     assert.equal(ready.road?.status, 'ready');
     if (ready.road?.status !== 'ready') throw new Error('Expected legacy road projection');
     assert.equal(ready.road.routeVersion, 2); assert.equal(ready.version, 2);
     assert.equal(ready.nextAppointmentId, departed.nextAppointmentId);
     assert.deepEqual(ready.review, departed.review); assert.deepEqual(ready.runtime, departed.runtime);
-    assert.deepEqual(ready.draft.stops.map(({ workFingerprint }) => workFingerprint), departed.draft.stops.map(({ workFingerprint }) => workFingerprint));
+    assert.deepEqual(readyOperations.draft.stops.map(({ workFingerprint }) => workFingerprint),
+      departureOperations.draft.stops.map(({ workFingerprint }) => workFingerprint));
     assert.ok(ready.stops.every(({ pointSource, demoLabel: label }) => pointSource === 'public_demo' && label === demoLabel));
     assert.deepEqual(ready.stops.map(({ eta, workStartAt, workEndAt, status }) => ({ eta, workStartAt, workEndAt, status })),
       departed.stops.map(({ eta, workStartAt, workEndAt, status }) => ({ eta, workStartAt, workEndAt, status })));
@@ -151,8 +155,8 @@ void test('legacy in-progress roads gain truthful shared DEMO points without cha
     assert.equal(map.markers.find(({ deliveryId }) => deliveryId === shared.id)?.pointSource, 'public_demo');
     assert.equal(map.markers.find(({ deliveryId }) => deliveryId === shared.id)?.demoLabel, demoLabel);
     const firstEntrance = EntranceResponseSchema.parse(await h.ok(`/deliveries/${first.deliveryId}/entrance`));
-    const pinPreview = RoutePreviewSchema.parse(await h.ok('/routes/preview', { method: 'POST', body: { ...ready.draft,
-      stops: ready.draft.stops.map((stop) => stop.deliveryId === first.deliveryId ? { ...stop, pin: {
+    const pinPreview = RoutePreviewSchema.parse(await h.ok('/routes/preview', { method: 'POST', body: { ...readyOperations.draft,
+      stops: readyOperations.draft.stops.map((stop) => stop.deliveryId === first.deliveryId ? { ...stop, pin: {
         latitude: 37.6, longitude: 15.1, addressKey: firstEntrance.addressKey } } : stop) } }));
     assert.deepEqual(pinPreview.pointContexts.find(({ pointId }) => pointId === first.deliveryId)?.point, publicPoint);
     assert.equal(pinPreview.jobs[0]?.entranceConfirmed, false); assert.equal(pinPreview.jobs[0]?.demoLabel, demoLabel);
@@ -169,7 +173,7 @@ void test('legacy in-progress roads gain truthful shared DEMO points without cha
     assert.equal((await h.request(`/deliveries/${shared.id}/entrance`, { method: 'DELETE', body: { ...reset, reason: '' } })).status, 400);
     const cleared = EntranceResponseSchema.parse(await h.ok(`/deliveries/${shared.id}/entrance`, { method: 'DELETE', body: reset }));
     assert.equal(cleared.entrance, null);
-    assert.equal(RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie })).road?.status, 'missing_coordinates');
+    assert.equal(CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie })).road?.status, 'missing_coordinates');
     const thirdEntrance = EntranceResponseSchema.parse(await h.ok(`/deliveries/${third.id}/entrance`));
     const recreate = { addressKey: thirdEntrance.addressKey, deliveryVersion: thirdEntrance.deliveryVersion, version: null,
       point: { latitude: publicPoint.latitude + .002, longitude: publicPoint.longitude }, confirmed: true, demoLabel };
@@ -183,7 +187,7 @@ void test('legacy in-progress roads gain truthful shared DEMO points without cha
     const afterDeliveries = await Promise.all(f.deliveries.map(({ id }) => h.detail(id)));
     assert.deepEqual(afterDeliveries.map(({ delivery }) => delivery), beforeDeliveries.map(({ delivery }) => delivery));
     assert.deepEqual((await h.detail(shared.id)).delivery, sharedBefore.delivery, 'Shared Pickings keep source/work/facts untouched');
-    const final = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie }));
+    const final = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie }));
     assert.equal(final.road?.status, 'ready'); assert.equal(final.version, 2);
     assert.deepEqual(final.review, departed.review); assert.deepEqual(final.runtime, departed.runtime);
     assert.equal(DeliveryDetail.parse(await h.ok(`/deliveries/${first.deliveryId}`)).delivery.version, beforeDeliveries[0]?.delivery.version);

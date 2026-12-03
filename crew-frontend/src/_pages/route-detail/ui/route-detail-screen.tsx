@@ -89,11 +89,11 @@ export function RouteContent({ route, actions }: { route: CrewRoute; actions: Ro
           ? <p className="card-detail"><Icon name="clock" size={16} />{t('returnBuffer', { minutes: route.draft.planning.transferBufferMinutes })}</p> : null}
       </div>
     </details>
-    {route.runtime.aborted || route.runtime.cancelled || route.runtime.returned?.note || route.runtime.closed ? <section className="panel detail-section" aria-labelledby="route-events-heading">
+    {route.runtime.aborted || route.runtime.cancelled || route.runtime.returned || route.runtime.closed ? <section className="panel detail-section" aria-labelledby="route-events-heading">
       <h2 id="route-events-heading"><Icon name="note" />{t('showHistory')}</h2>
       {([['returning', route.runtime.aborted], ['cancelled', route.runtime.cancelled], ['returned', route.runtime.returned], ['closed', route.runtime.closed]] as const)
         .map(([label, event]) => event ? <div key={label} className="grid gap-1 border-t border-border pt-3"><h3>{t(label)}</h3>
-          <p className="text-muted">{t('recordedAt', { time: time(event.at) })} · {event.actor.name}</p>{event.note ? <p>{event.note}</p> : null}</div> : null)}
+          <p className="text-muted">{t('recordedAt', { time: time(event.at) })} · {event.actor.name}</p></div> : null)}
     </section> : null}
   </>;
 }

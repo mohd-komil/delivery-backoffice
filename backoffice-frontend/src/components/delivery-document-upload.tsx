@@ -1,17 +1,53 @@
 'use client';
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { MotionConfig } from 'motion/react';
 import { apiRequest, errorMessage, mutate } from '@/lib/api';
 import { detailSchema, type DeliveryDetail } from '@/lib/contracts';
 import { sourceLineLabel } from '@/lib/source';
 import { DetailIcon } from './delivery-detail-presentation';
-import { UploadForm } from './delivery-files';
+import { UploadForm, type FileUploadCommand } from './delivery-files';
 import { Field, Notice, Pending } from './ui';
 import { Button } from './ui/button';
 import { Combobox } from './ui/combobox';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
+
+function UploadDialogFrame({ open, onClose, title, picking, description, draftHint, uploading = false, children }: {
+  open: boolean; onClose: () => void; title: string; picking?: string; description: string;
+  draftHint: string; uploading?: boolean; children: ReactNode;
+}) {
+  const t = useTranslations('documentUpload');
+  const descriptionId = useId();
+  return <MotionConfig reducedMotion="user"><Dialog open={open} onOpenChange={(next) => { if (!next && !uploading) onClose(); }}>
+    <DialogContent aria-describedby={descriptionId} className="left-1/2 top-1/2 max-h-[90dvh] w-[min(46rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl p-5 sm:p-6"
+      onEscapeKeyDown={(event) => { if (uploading) event.preventDefault(); }} onPointerDownOutside={(event) => { if (uploading) event.preventDefault(); }}>
+      <header className="mb-5 flex items-start justify-between gap-4">
+        <div className="flex min-w-0 items-start gap-3"><span className="detail-heading-icon info shrink-0"><DetailIcon name="file" /></span><div className="min-w-0">
+          <DialogTitle className="text-lg font-semibold tracking-tight">{title}</DialogTitle>
+          {picking ? <p className="mt-1 break-words font-mono text-xs text-muted-foreground">{picking}</p> : null}
+        </div></div>
+        <Button size="icon" variant="ghost" disabled={uploading} aria-label={t('close')} onClick={onClose}>×</Button>
+      </header>
+      <p id={descriptionId} className="mb-4 text-sm text-muted-foreground">{description}</p>
+      {children}
+      <p className="mt-4 text-xs text-muted-foreground">{draftHint}</p>
+    </DialogContent>
+  </Dialog></MotionConfig>;
+}
+
+export function DeliveryInstructionUploadDialog({ detail, sourceLineId, command, open, onClose }: {
+  detail: DeliveryDetail; sourceLineId: number; command: FileUploadCommand; open: boolean; onClose: () => void;
+}) {
+  const t = useTranslations('documentUpload');
+  function dialog(content: ReactNode, uploading = false) {
+    return <UploadDialogFrame open={open} onClose={onClose} title={t('instructionTitle')} picking={detail.delivery.source.pickingName}
+      description={t('instructionHelp')} draftHint={t('instructionDraftHint')} uploading={uploading}>{content}</UploadDialogFrame>;
+  }
+  if (detail.delivery.completedAt) return dialog(<Notice>{t('completed')}</Notice>);
+  return <UploadForm detail={detail} command={command} replacement={undefined} onUploaded={onClose}
+    instructionLineId={sourceLineId} renderForm={dialog} />;
+}
 
 // The last delivery stays mounted while closed, retaining its local file and form draft.
 // Opening a different delivery remounts this component via its delivery-id key.
@@ -57,22 +93,11 @@ export function DeliveryDocumentUploadDialog({ id, open, onClose, onUploaded, re
   const replaced = new Set(detail?.files.filter((file) => file.status !== 'failed').flatMap((file) => file.supersedesFileId ? [file.supersedesFileId] : []));
   const choices = detail?.files.filter((file) => file.kind === 'document' && file.status === 'ready' && !replaced.has(file.id) && !file.removedAt && !file.sourceWithdrawn) ?? [];
   function dialog(content: ReactNode, uploading = false) {
-    return <MotionConfig reducedMotion="user"><Dialog open={open} onOpenChange={(next) => { if (!next && !uploading) onClose(); }}>
-      <DialogContent aria-describedby="document-upload-description" className="left-1/2 top-1/2 max-h-[90dvh] w-[min(46rem,calc(100%-2rem))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl p-5 sm:p-6"
-        onEscapeKeyDown={(event) => { if (uploading) event.preventDefault(); }} onPointerDownOutside={(event) => { if (uploading) event.preventDefault(); }}>
-        <header className="mb-5 flex items-start justify-between gap-4">
-          <div className="flex min-w-0 items-start gap-3"><span className="detail-heading-icon info shrink-0"><DetailIcon name="file" /></span><div className="min-w-0">
-            <DialogTitle className="text-lg font-semibold tracking-tight">{t('title')}</DialogTitle>
-            {detail ? <p className="mt-1 break-words font-mono text-xs text-muted-foreground">{detail.delivery.source.pickingName}</p> : null}
-          </div></div>
-          <Button size="icon" variant="ghost" disabled={uploading} aria-label={t('close')} onClick={onClose}>×</Button>
-        </header>
-        <p id="document-upload-description" className="mb-4 text-sm text-muted-foreground">{t('help')}</p>
-        {failure ? <Notice tone="error">{errorMessage(failure, locale)} <Button size="sm" variant="outline" disabled={loading || uploading} onClick={() => { setLoading(true); setRevision((value) => value + 1); }}>{t('retry')}</Button></Notice> : null}
-        {content}
-        <p className="mt-4 text-xs text-muted-foreground">{t('draftHint')}</p>
-      </DialogContent>
-    </Dialog></MotionConfig>;
+    return <UploadDialogFrame open={open} onClose={onClose} title={t('title')} picking={detail?.delivery.source.pickingName}
+      description={t('help')} draftHint={t('draftHint')} uploading={uploading}>
+      {failure ? <Notice tone="error">{errorMessage(failure, locale)} <Button size="sm" variant="outline" disabled={loading || uploading} onClick={() => { setLoading(true); setRevision((value) => value + 1); }}>{t('retry')}</Button></Notice> : null}
+      {content}
+    </UploadDialogFrame>;
   }
   if (!detail) return dialog(<Pending>{t('loading')}</Pending>);
   if (detail.delivery.completedAt) return dialog(<Notice>{t('completed')}</Notice>);

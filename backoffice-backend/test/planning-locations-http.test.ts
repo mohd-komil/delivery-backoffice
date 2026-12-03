@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { PlanningLocationDetailSchema, PlanningLocationFieldsSchema, PlanningLocationsSchema, type PlanningLocation } from '../src/planning/location-contracts';
 import { RouteDetailSchema, RouteDraftListSchema, RoutePreviewSchema } from '../src/routing/http-contracts';
 import { RouteAmendReviewSchema, RouteOperationsSchema, RouteRevisionSchema } from '../src/routing/lifecycle-contracts';
+import { CrewRouteSchema, CrewRoutesSchema } from '../src/routing/crew-route-contracts';
 import { PublicationReviewSchema, PublicationSummarySchema } from '../src/routing/publication-contracts';
 import { ErrorCode, lifecycleFixture } from './support/route-lifecycle-fixture';
 
@@ -126,11 +127,12 @@ void test('shared planning locations preserve history, normal authorization and 
       assert.equal(stale.capabilities.canDepart, false);
       assert.equal(stale.resources.start.name, 'Frozen endpoint');
       assert.deepEqual(stale.resources.start.point, original.resources.start.point);
-      const crewState = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie }));
-      assert.deepEqual(crewState.resources, stale.resources);
+      const crewState = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie }));
+      assert.equal(crewState.resources.start.name, stale.resources.start.name);
+      assert.deepEqual(crewState.resources.start.point, stale.resources.start.point);
       assert.equal(crewState.stops[0]?.pointSource, 'reference');
-      const crewList = z.object({ routes: z.array(RouteOperationsSchema) }).parse(await h.ok('/crew/routes', { cookie: f.cookie }));
-      assert.deepEqual(crewList.routes.find(({ id }) => id === route.id)?.resources.start, original.resources.start);
+      const crewList = CrewRoutesSchema.parse(await h.ok('/crew/routes', { cookie: f.cookie }));
+      assert.deepEqual(crewList.routes.find(({ id }) => id === route.id)?.resources.start, crewState.resources.start);
       assert.deepEqual(await h.ok(`/routes/${route.id}/revisions/1`), originalRevision, 'Map reads preserve the published revision');
       assert.equal((await h.request(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: f.cookie, body: { version: stale.version, requestId: randomUUID() } })).status, 409);
       const command = { version: stale.version, reason: 'Review the updated start and return point', confirmNotDeparted: true, confirmNotLoaded: true,
@@ -141,18 +143,21 @@ void test('shared planning locations preserve history, normal authorization and 
         requestId: randomUUID(), fingerprint: review.fingerprint, acknowledgeEstimates: true } }));
       assert.equal(amended.resources.start.name, 'Revised endpoint');
       assert.deepEqual(amended.resources.start.point, { latitude: 37.516, longitude: 15.083 });
-      assert.deepEqual(RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie })).resources.start, amended.resources.start);
+      const crewAfterAmendment = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie }));
+      assert.equal(crewAfterAmendment.resources.start.name, amended.resources.start.name);
+      assert.deepEqual(crewAfterAmendment.resources.start.point, amended.resources.start.point);
       await h.confirm(stop.deliveryId, stop.appointmentId);
-      let state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: f.cookie,
+      const departed = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: f.cookie,
         body: { version: amended.version, requestId: randomUUID() } }));
+      assert.equal(departed.status, 'in_progress');
       await change(edited.location, { enabled: false });
       await h.start(stop.appointmentId, f.cookie);
       await h.finish(stop.appointmentId, f.cookie, f.workLines.map(({ sourceLineId }) => ({ sourceLineId, deliveredMilli: 1000 })));
-      state = await live(route.id);
-      state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}/returning`, { method: 'POST', cookie: f.cookie, body: { version: state.version, requestId: randomUUID() } }));
-      state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}/return`, { method: 'POST', cookie: f.cookie,
-        body: { version: state.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString(), note: 'Returned despite later catalogue edit' } }));
-      assert.equal(state.status, 'returned');
+      const finished = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie }));
+      const returning = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}/returning`, { method: 'POST', cookie: f.cookie, body: { version: finished.version, requestId: randomUUID() } }));
+      const returned = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}/return`, { method: 'POST', cookie: f.cookie,
+        body: { version: returning.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString(), note: 'Returned despite later catalogue edit' } }));
+      assert.equal(returned.status, 'returned');
       assert.deepEqual(await h.ok(`/routes/${route.id}/revisions/1`), originalRevision);
       assert.equal(RouteRevisionSchema.parse(originalRevision).data.review.locations?.start.name, 'Frozen endpoint');
     });

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { z } from 'zod';
-import { request } from '../src/shared/api/client';
+import { getCrewUser, request, signIn } from '../src/shared/api/client';
 import { crewUserSchema, visitDetailSchema } from '../src/shared/api/contracts';
 import { OfflineOutbox } from '../src/shared/offline/outbox';
 import { cachedResources } from '../src/shared/offline/resource-cache';
@@ -58,6 +59,63 @@ void test('offline client preserves identity and durable command boundaries', { 
       assert.deepEqual(result, { ok: true, data: { visits: ['saved visit A'] }, offline: true, savedAt: now });
       assert.equal(upstream.mock.callCount(), 1);
     });
+
+    await suite.test('sign-in persists the second participant before a reload and never exposes the previous cache', async (t) => {
+      await cache.save(owner.id, '/visits', { visits: ['private visit A'] }, now);
+      await cache.save(owner.id, '/routes', { routes: ['private route A'] }, now);
+      await cache.save(owner.id, `/visits/${visit}`, { name: 'private visit details A' }, now);
+      await outbox.enqueue({ ownerId: owner.id, path: actionPath, method: 'POST', body: exactBody }, now);
+      t.mock.method(globalThis, 'fetch', async (url: RequestInfo | URL) => {
+        if (!urlPath(url).endsWith('/auth/login')) throw new Error('Synthetic outage');
+        assert.equal(await cache.identity(now), null);
+        return Response.json(other, { status: 201 });
+      });
+      assert.deepEqual(await signIn('b@example.test', 'synthetic-password'), { ok: true, data: other });
+
+      activateOfflineOwner(null); // The login page navigates with a fresh application runtime.
+      assert.deepEqual(await getCrewUser(new AbortController().signal), { ok: true, data: other, offline: true, savedAt: now });
+      assert.equal(await cache.read(owner.id, '/visits', now), null);
+      assert.equal(await cache.read(owner.id, '/routes', now), null);
+      assert.equal(await cache.read(other.id, `/visits/${visit}`, now), null);
+      assert.equal((await request('/visits', readSchema)).ok, false);
+      assert.equal((await outbox.list(other.id, now)).length, 0);
+      assert.equal((await outbox.list(owner.id, now))[0]?.body, exactBody);
+      await cache.save(other.id, '/visits', { visits: ['private visit B'] }, now);
+      assert.deepEqual(await request('/visits', readSchema),
+        { ok: true, data: { visits: ['private visit B'] }, offline: true, savedAt: now });
+    });
+
+    await suite.test('an indeterminate login leaves no previous participant available offline', async (t) => {
+      await cache.save(owner.id, '/visits', { visits: ['private visit A'] }, now);
+      t.mock.method(globalThis, 'fetch', async (url: RequestInfo | URL) => {
+        if (urlPath(url).endsWith('/auth/login')) assert.equal(await cache.identity(now), null);
+        throw new Error('Synthetic outage before a login response was read');
+      });
+      assert.equal((await signIn('b@example.test', 'synthetic-password')).ok, false);
+      activateOfflineOwner(null);
+      assert.equal((await getCrewUser(new AbortController().signal)).ok, false);
+      assert.equal(await cache.identity(now), null);
+    });
+
+    for (const status of [200, 401]) {
+      await suite.test(`an old /auth/me ${status} cannot overwrite the next tab's persisted identity`, async (t) => {
+        const reply = Promise.withResolvers<Response>();
+        const sent = Promise.withResolvers<void>();
+        t.mock.method(globalThis, 'fetch', () => {
+          sent.resolve();
+          return reply.promise;
+        });
+        const reading = getCrewUser(new AbortController().signal);
+        await sent.promise;
+        // A second application context has moved on, without delivering a broadcast yet.
+        const revision = randomUUID();
+        await cache.beginSignIn(revision);
+        assert.equal(await cache.finishSignIn(revision, other, now), true);
+        reply.resolve(Response.json(status === 200 ? owner : { code: 'SESSION_EXPIRED' }, { status }));
+        assert.deepEqual(await reading, { ok: false, status: 401, code: 'CREW_ACCOUNT_CHANGED' });
+        assert.equal((await cache.identity(now))?.user.id, other.id);
+      });
+    }
 
     await suite.test('401 never falls back to private cached data and does not authenticate from local metadata', async (t) => {
       await cache.save(owner.id, '/visits', { visits: ['private visit A'] }, now);

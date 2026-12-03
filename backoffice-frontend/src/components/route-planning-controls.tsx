@@ -37,8 +37,8 @@ export function RouteWindowFields({ value, onChange, initialWindow }: { value?: 
   </div>;
 }
 
-export function RouteResourceFields({ value, onChange, participants, crew }: {
-  value: RoutePlanning; onChange: (next: RoutePlanning) => void; participants: readonly Participant[]; crew?: Crew;
+export function RouteResourceFields({ value, onChange, participants, crew, participantsFieldId }: {
+  value: RoutePlanning; onChange: (next: RoutePlanning) => void; participants: readonly Participant[]; crew?: Crew; participantsFieldId?: string;
 }) {
   const t = useTranslations('routeChecks');
   const planningText = useTranslations('planning');
@@ -49,7 +49,7 @@ export function RouteResourceFields({ value, onChange, participants, crew }: {
     onChange({ ...value, participantAvailability: [...value.participantAvailability.filter((entry) => entry.participantId !== participantId), next] });
   }
   return <Card className="grid gap-4 p-4 sm:p-5"><h2 className="text-base font-semibold">{t('resources')}</h2><p className="text-xs text-muted-foreground">{t('help')}</p>
-    <fieldset className="grid gap-2"><legend className="mb-2 text-sm font-medium">{t('participants')}</legend>
+    <fieldset id={participantsFieldId} tabIndex={participantsFieldId ? -1 : undefined} className="grid gap-2"><legend className="mb-2 text-sm font-medium">{t('participants')}</legend>
       {crew ? <Button className="justify-self-start" type="button" variant="outline" size="sm" onClick={() => selectPeople(crew.people.filter((person) => participants.some((entry) => entry.id === person.id && entry.enabled)).map((person) => person.id))}>{t('roster')}</Button> : null}
       <div className="grid max-h-48 gap-2 overflow-y-auto rounded-md border p-3 sm:grid-cols-2">{participants.filter((person) => person.enabled || value.participantIds.includes(person.id)).map((person) => <label key={person.id} className="flex items-center gap-2 text-sm"><Input type="checkbox" checked={value.participantIds.includes(person.id)} disabled={!person.enabled && !value.participantIds.includes(person.id)} onChange={(event) => selectPeople(event.target.checked ? [...value.participantIds, person.id] : value.participantIds.filter((id) => id !== person.id))} />{person.name}</label>)}</div>
     </fieldset>

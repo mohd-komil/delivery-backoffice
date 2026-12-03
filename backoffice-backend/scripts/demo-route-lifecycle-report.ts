@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { CrewFinishInput, CrewProfileSchema, CrewVisitDetailSchema } from '../src/crew/contracts';
 import { DeliverySchema, IdSchema } from '../src/domain/model';
 import { RouteOperationsSchema } from '../src/routing/lifecycle-contracts';
+import { CrewRouteSchema } from '../src/routing/crew-route-contracts';
 
 const manifestSchema = z.object({
   schema: z.string().regex(/^route_lifecycle_demo_[a-f0-9]{32}$/), database: z.literal('delivery_backoffice_test'),
@@ -41,7 +42,7 @@ async function run() {
   try {
     const profile = await crew('/crew/auth/login', CrewProfileSchema, 'POST', { login: demo.crew.login, password: demo.crew.password });
     if (profile.id !== demo.crew.id) throw new Error('The authenticated participant does not match the owned fixture');
-    let route = await crew(`/crew/routes/${demo.id}`, RouteOperationsSchema);
+    let route = await crew(`/crew/routes/${demo.id}`, CrewRouteSchema);
     if (route.name !== demo.name || route.stops.length !== 2 || route.stops.some(({ deliveryId }) => !demo.deliveryIds.includes(deliveryId))) {
       throw new Error('The route is not the exact two-stop collection fixture');
     }
@@ -59,7 +60,7 @@ async function run() {
         const detail = await operator(`/deliveries/${stop.deliveryId}`, deliveryDetail);
         await operator(`/deliveries/${stop.deliveryId}/appointments/${stop.appointmentId}/confirm-customer`, deliveryDetail, 'POST', { version: detail.delivery.version });
       }
-      if (route.status === 'published') route = await crew(`/crew/routes/${demo.id}/depart`, RouteOperationsSchema, 'POST', { version: route.version, requestId: randomUUID() });
+      if (route.status === 'published') route = await crew(`/crew/routes/${demo.id}/depart`, CrewRouteSchema, 'POST', { version: route.version, requestId: randomUUID() });
       if (route.status !== 'in_progress') throw new Error('The route must remain on the road until the browser return check');
       visit = await crew(`/crew/visits/${stop.appointmentId}`, CrewVisitDetailSchema);
       if (visit.status === 'booked') visit = await crew(`/crew/visits/${visit.id}/start`, CrewVisitDetailSchema, 'POST', { version: visit.version, requestId: randomUUID() });
@@ -80,11 +81,12 @@ async function run() {
       visit = await crew(`/crew/visits/${visit.id}/finish`, CrewVisitDetailSchema, 'POST', report);
       if (visit.status !== 'completed') throw new Error('The synthetic collection report did not finish its stop');
       completed.push(visit.id);
-      route = await crew(`/crew/routes/${demo.id}`, RouteOperationsSchema);
+      route = await crew(`/crew/routes/${demo.id}`, CrewRouteSchema);
     }
-    route = await crew(`/crew/routes/${demo.id}`, RouteOperationsSchema);
-    if (route.status !== 'in_progress' || !route.capabilities.canReturn || route.runtime.returned || route.runtime.warehouseReceipts.length
-      || route.lines.some((line) => line.collectedMilli !== 1000 || line.reportMissing || line.warehouseReceivedCollectionMilli !== 0)) {
+    route = await crew(`/crew/routes/${demo.id}`, CrewRouteSchema);
+    const operations = await operator(`/routes/${demo.id}/operations`, RouteOperationsSchema);
+    if (route.status !== 'in_progress' || !route.capabilities.canReturn || route.runtime.returned || operations.runtime.warehouseReceipts.length
+      || operations.lines.some((line) => line.collectedMilli !== 1000 || line.reportMissing || line.warehouseReceivedCollectionMilli !== 0)) {
       throw new Error('The collection fixture is not ready for independent return and warehouse acceptance');
     }
     console.log(JSON.stringify({ schema: manifest.schema, routeId: route.id, status: route.status, completedVisits: completed,

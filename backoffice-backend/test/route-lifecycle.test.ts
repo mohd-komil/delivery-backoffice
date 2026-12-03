@@ -4,19 +4,25 @@ import test from 'node:test';
 import { z } from 'zod';
 import { rows } from '../src/database/database';
 import { CrewVisitDetailSchema } from '../src/crew/contracts';
+import { CrewRouteSchema, CrewRoutesSchema } from '../src/routing/crew-route-contracts';
 import { RouteAmendReviewSchema, RouteOperationsSchema, RouteRevisionSchema, type RouteReconcileInputSchema } from '../src/routing/lifecycle-contracts';
 import { RouteTimingSchema } from '../src/routing/timing-contracts';
 import { lifecycleFixture, type LifecycleFixture, type LifecycleRoute } from './support/route-lifecycle-fixture';
 
 async function live(h: LifecycleFixture, id: string) { return RouteOperationsSchema.parse(await h.ok(`/routes/${id}/operations`)); }
 async function timing(h: LifecycleFixture, id: string) { return RouteTimingSchema.parse(await h.ok(`/routes/${id}/timing`)); }
+function assertCrewWire(value: unknown): void {
+  assert.doesNotMatch(JSON.stringify(value), /"(?:history|reconciliation|warehouseReceipts|closureException|closureIssues|declaration|ownerUserId|followUpAppointmentId|warehouseReceivedCollectionMilli|warehouseReceivedUndeliveredMilli)"\s*:/u);
+}
+function crewRoute(value: unknown) { assertCrewWire(value); return CrewRouteSchema.parse(value); }
+function crewRoutes(value: unknown) { assertCrewWire(value); return CrewRoutesSchema.parse(value); }
 function command(version: number, reason = 'DEMO dispatcher decision') { return { version, requestId: randomUUID(), reason }; }
 function cancellation(version: number) { return { ...command(version), confirmNotLoaded: true, confirmNotDeparted: true, cancelAttachedAppointmentIds: [] }; }
 async function depart(h: LifecycleFixture, route: LifecycleRoute, cookie: string) {
   const first = route.stops[0]; assert.ok(first);
   await h.confirm(first.deliveryId, first.appointmentId);
   const current = await live(h, route.id);
-  return RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie,
+  return crewRoute(await h.ok(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie,
     body: { version: current.version, requestId: randomUUID() } }));
 }
 async function dataSnapshot(h: LifecycleFixture) {
@@ -47,21 +53,23 @@ void test('stage 07: real Crew route access and explicit departure', async (cont
       assert.equal((await h.request(`/crew/routes/${route.id}`, { cookie: h.operatorCookie })).status, 401);
       const outsider = await h.person('Unassigned tester'); const outsiderCookie = await h.login(outsider.login ?? '');
       assert.equal((await h.request(`/crew/routes/${route.id}`, { cookie: outsiderCookie })).status, 404);
-      const list = z.object({ routes: z.array(RouteOperationsSchema) }).parse(await h.ok('/crew/routes', { cookie: f.cookie }));
+      const list = crewRoutes(await h.ok('/crew/routes', { cookie: f.cookie }));
       assert.deepEqual(list.routes.map(({ id }) => id), [route.id]);
-      let state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie }));
+      let state = crewRoute(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie }));
+      assert.deepEqual(state.stops.map(({ appointmentId }) => appointmentId), route.stops.map(({ appointmentId }) => appointmentId));
+      assert.ok(state.stops.every(({ eta }) => eta !== null));
       assert.equal(state.capabilities.canDepart, false); assert.equal(state.nextAppointmentId, first.appointmentId);
       const body = { version: state.version, requestId: randomUUID() };
       assert.equal((await h.request(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: f.cookie, body })).status, 409);
       await h.confirm(first.deliveryId, first.appointmentId);
       assert.equal((await h.request(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: f.colleagueCookie, body })).status, 403);
       assert.equal((await h.request(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: f.cookie, origin: 'https://untrusted.example.test', body })).status, 403);
-      state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: f.cookie, body }));
+      state = crewRoute(await h.ok(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: f.cookie, body }));
       assert.equal(state.status, 'in_progress'); assert.ok(state.runtime.departed);
       const snapshot = await dataSnapshot(h);
       assert.equal((await h.request(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: f.colleagueCookie, body })).status, 403,
         'A successful request receipt must not bypass current action authorization');
-      const replay = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: f.cookie, body }));
+      const replay = crewRoute(await h.ok(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: f.cookie, body }));
       assert.equal(replay.runtime.departed?.at, state.runtime.departed.at);
       assert.deepEqual(await dataSnapshot(h), snapshot);
       const pending = CrewVisitDetailSchema.parse(await h.ok(`/crew/visits/${second.appointmentId}`, { cookie: f.cookie }));
@@ -79,8 +87,9 @@ void test('stage 07: real Crew route access and explicit departure', async (cont
       assert.equal(failedStop.arrivalAt.actual, null);
       assert.equal(failedTiming.route.travelMinutes.actual, null);
       assert.equal(failedTiming.route.waitingMinutes.actual, null);
-      state = await live(h, route.id); assert.equal(state.nextAppointmentId, second.appointmentId); assert.equal(state.status, 'in_progress');
-      assert.equal(state.capabilities.canReturn, false);
+      const afterFailure = crewRoute(await h.ok(`/crew/routes/${route.id}`, { cookie: f.cookie }));
+      assert.equal(afterFailure.nextAppointmentId, second.appointmentId); assert.equal(afterFailure.status, 'in_progress');
+      assert.equal(afterFailure.capabilities.canReturn, false);
       await h.confirm(second.deliveryId, second.appointmentId);
       assert.equal((await h.start(second.appointmentId, f.cookie)).status, 'in_progress');
       assert.equal((await h.detail(first.deliveryId)).lineServices[0]?.remainingDeliveryMilli, 2000);
@@ -153,8 +162,8 @@ void test('stage 08: atomic route amendments, cancellation and retained history'
       const after = await dataSnapshot(h);
       await h.ok(`/routes/${route.id}/cancel`, { method: 'POST', body }); assert.deepEqual(await dataSnapshot(h), after);
       assert.equal((await h.request(`/routes/${route.id}/cancel`, { method: 'POST', body: { ...body, reason: 'Different payload' } })).status, 409);
-      const crewRoutes = z.object({ routes: z.array(RouteOperationsSchema) }).parse(await h.ok('/crew/routes', { cookie: f.cookie }));
-      assert.ok(crewRoutes.routes.every(({ id }) => id !== route.id));
+      const list = crewRoutes(await h.ok('/crew/routes', { cookie: f.cookie }));
+      assert.ok(list.routes.every(({ id }) => id !== route.id));
       const standalone = CrewVisitDetailSchema.parse(await h.ok(`/crew/visits/${attached.appointmentId}`, { cookie: f.cookie }));
       assert.equal(standalone.canStart, true);
       await h.start(attached.appointmentId, f.cookie);
@@ -306,14 +315,20 @@ void test('stage 09: actual return, separate cargo receipt and remaining-work re
         [{ sourceLineId: 31, deliveredMilli: 1000, installedMilli: 0 }, { sourceLineId: 32, deliveredMilli: 500, installedMilli: 0 }]);
       assert.ok(state.lines.every(({ packagingStatus }) => packagingStatus === 'unknown'));
       assert.equal(state.capabilities.canReturn, true);
-      state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}/returning`, { method: 'POST', cookie: f.cookie,
+      const returning = crewRoute(await h.ok(`/crew/routes/${route.id}/returning`, { method: 'POST', cookie: f.cookie,
         body: { version: state.version, requestId: randomUUID() } }));
-      assert.equal(state.status, 'returning');
-      const returnedBody = { version: state.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString(), note: 'DEMO physically returned' };
-      state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}/return`, { method: 'POST', cookie: f.cookie, body: returnedBody }));
-      assert.equal(state.status, 'returned'); assert.equal(state.runtime.warehouseReceipts.length, 0);
+      assert.equal(returning.status, 'returning');
+      const returnedBody = { version: returning.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString(), note: 'DEMO physically returned' };
+      const returned = crewRoute(await h.ok(`/crew/routes/${route.id}/return`, { method: 'POST', cookie: f.cookie, body: returnedBody }));
+      assert.equal(returned.status, 'returned');
+      assert.equal(returned.runtime.returned?.actualReturnedAt, returnedBody.actualReturnedAt);
+      assert.ok(!JSON.stringify(returned).includes(returnedBody.note));
+      state = await live(h, route.id);
+      assert.equal(state.runtime.returned?.note, returnedBody.note);
+      assert.equal(state.runtime.warehouseReceipts.length, 0);
       const afterReturn = await dataSnapshot(h);
-      await h.ok(`/crew/routes/${route.id}/return`, { method: 'POST', cookie: f.cookie, body: returnedBody }); assert.deepEqual(await dataSnapshot(h), afterReturn);
+      assert.deepEqual(crewRoute(await h.ok(`/crew/routes/${route.id}/return`, { method: 'POST', cookie: f.cookie, body: returnedBody })), returned);
+      assert.deepEqual(await dataSnapshot(h), afterReturn);
       const returnedTiming = await timing(h, route.id);
       assert.deepEqual(await dataSnapshot(h), afterReturn, 'Timing reads must preserve all route, delivery and audit history');
       assert.deepEqual(returnedTiming.plan, baseline.plan);
@@ -358,12 +373,16 @@ void test('stage 09: actual return, separate cargo receipt and remaining-work re
       const f = await h.fixture({ count: 1, service: 'collection_only' }); const route = await h.publish(f); const stop = route.stops[0]; assert.ok(stop);
       await depart(h, route, f.cookie); await h.start(stop.appointmentId, f.cookie);
       await h.finish(stop.appointmentId, f.cookie, [{ sourceLineId: 31, deliveredMilli: 0, collectedMilli: 1000 }, { sourceLineId: 32, deliveredMilli: 0, collectedMilli: 1000 }]);
+      const active = await live(h, route.id);
+      const returningBody = { version: active.version, requestId: randomUUID() };
+      const returning = crewRoute(await h.ok(`/crew/routes/${route.id}/returning`, { method: 'POST', cookie: f.cookie, body: returningBody }));
+      assert.equal(returning.status, 'returning');
+      const returnedBody = { version: returning.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString() };
+      assert.equal(crewRoute(await h.ok(`/crew/routes/${route.id}/return`, { method: 'POST', cookie: f.cookie, body: returnedBody })).status, 'returned');
       let state = await live(h, route.id);
-      state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}/returning`, { method: 'POST', cookie: f.cookie, body: { version: state.version, requestId: randomUUID() } }));
-      state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}/return`, { method: 'POST', cookie: f.cookie,
-        body: { version: state.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString() } }));
       assert.ok(state.lines.every(({ collectedMilli, warehouseReceivedCollectionMilli }) => collectedMilli === 1000 && warehouseReceivedCollectionMilli === 0));
-      state = RouteOperationsSchema.parse(await h.ok(`/routes/${route.id}/reconcile`, { method: 'POST', body: await reconciliation(h, route.id) }));
+      const reconcileBody = await reconciliation(h, route.id);
+      state = RouteOperationsSchema.parse(await h.ok(`/routes/${route.id}/reconcile`, { method: 'POST', body: reconcileBody }));
       assert.equal((await h.request(`/routes/${route.id}/close`, { method: 'POST', body: command(state.version) })).status, 409);
       const receipt = { ...command(state.version, 'DEMO warehouse confirms physical receipt'), items: [31, 32].map((sourceLineId) => ({
         appointmentId: stop.appointmentId, sourceLineId, kind: 'collection', quantityMilli: 1000, note: `DEMO received source line ${sourceLineId}` })) };
@@ -372,7 +391,24 @@ void test('stage 09: actual return, separate cargo receipt and remaining-work re
       state = RouteOperationsSchema.parse(await h.ok(`/routes/${route.id}/warehouse-receipts`, { method: 'POST', body: receipt }));
       assert.ok(state.lines.every(({ warehouseReceivedCollectionMilli }) => warehouseReceivedCollectionMilli === 1000));
       assert.equal(state.runtime.warehouseReceipts.length, 1);
+      assert.equal(state.runtime.reconciliation?.reason, reconcileBody.reason);
+      assert.equal(state.runtime.warehouseReceipts[0]?.reason, receipt.reason);
       const before = await dataSnapshot(h);
+      const path = `/crew/routes/${route.id}`;
+      const crewResponses = [
+        await h.ok(path, { cookie: f.cookie }),
+        await h.ok('/crew/routes', { cookie: f.cookie }),
+        await h.ok(path + '/returning', { method: 'POST', cookie: f.cookie, body: returningBody }),
+        await h.ok(path + '/return', { method: 'POST', cookie: f.cookie, body: returnedBody }),
+      ];
+      for (const response of crewResponses) {
+        assertCrewWire(response);
+        const json = JSON.stringify(response);
+        assert.ok(!json.includes(reconcileBody.reason));
+        assert.ok(!json.includes(receipt.reason));
+        assert.ok(receipt.items.every(({ note }) => !json.includes(note)));
+      }
+      assert.deepEqual(await dataSnapshot(h), before, 'Crew replays cannot reapply return or warehouse state');
       await h.ok(`/routes/${route.id}/warehouse-receipts`, { method: 'POST', body: receipt }); assert.deepEqual(await dataSnapshot(h), before);
       assert.equal((await h.request(`/routes/${route.id}/warehouse-receipts`, { method: 'POST', body: { ...receipt, version: state.version, requestId: randomUUID() } })).status, 409);
       state = RouteOperationsSchema.parse(await h.ok(`/routes/${route.id}/close`, { method: 'POST', body: command(state.version) }));
@@ -384,10 +420,10 @@ void test('stage 09: actual return, separate cargo receipt and remaining-work re
 
     await context.test('missing reports do not block factual return; buffered resource reuse and closure exceptions remain explicit', async () => {
       const f = await h.fixture({ count: 1, buffer: 30 }); const route = await h.publish(f); const stop = route.stops[0]; assert.ok(stop);
-      let state = await depart(h, route, f.cookie); await h.start(stop.appointmentId, f.cookie);
+      const departed = await depart(h, route, f.cookie); await h.start(stop.appointmentId, f.cookie);
       assert.equal((await h.request(`/crew/routes/${route.id}/returning`, { method: 'POST', cookie: f.cookie,
-        body: { version: state.version, requestId: randomUUID() } })).status, 409);
-      state = RouteOperationsSchema.parse(await h.ok(`/routes/${route.id}/abort`, { method: 'POST', body: command(state.version, 'DEMO vehicle problem; report remains unresolved') }));
+        body: { version: departed.version, requestId: randomUUID() } })).status, 409);
+      let state = RouteOperationsSchema.parse(await h.ok(`/routes/${route.id}/abort`, { method: 'POST', body: command(departed.version, 'DEMO vehicle problem; report remains unresolved') }));
       assert.equal(state.status, 'returning');
       const returnBody = { version: state.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString(), note: 'Physically returned, unfinished report is visible' };
       state = RouteOperationsSchema.parse(await h.ok(`/routes/${route.id}/return`, { method: 'POST', body: returnBody }));

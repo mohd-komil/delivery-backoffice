@@ -61,7 +61,7 @@ async function toggle(input: HTMLInputElement) {
 }
 
 function createButton(document: Document): HTMLButtonElement {
-  const control = Array.from(document.querySelectorAll('button')).find((candidate) => candidate.textContent?.startsWith('Create draft'));
+  const control = Array.from(document.querySelectorAll('button')).find((candidate) => candidate.textContent?.startsWith('Create route draft'));
   assert.ok(control, 'Missing create-draft action');
   return control;
 }
@@ -76,6 +76,49 @@ function saved(jobs: RouteJob[]) {
       workMinutes: 125, waitingMinutes: 0, totalMinutes: null },
   });
 }
+
+void test('Inbox Prepare route opens and focuses Nearby work for the same delivery without saving', async () => {
+  const api = new ApiFixture();
+  const item = api.list.items[0];
+  assert.ok(item);
+  item.planning = { status: 'inbox', activeVisits: [], remainingWorkEstimate: { minutes: null, sourceMinutes: null, basis: 'unknown' } };
+  item.source.pickingName = anchor.pickingName;
+  api.detail.delivery.source.pickingName = anchor.pickingName;
+  const nearby = answer(api, '10', [near]);
+  const page = await domHarness(api);
+  const win = page.dom.window;
+  win.scrollTo = () => undefined;
+  try {
+    const { Backoffice } = await import('../src/components/backoffice');
+    await page.render(createElement(Backoffice));
+    const document = win.document;
+    const route = document.querySelector('a[aria-label="Prepare route for DEMO/Anchor"]');
+    assert.ok(route instanceof win.HTMLAnchorElement);
+    const table = route.closest('table');
+    assert.ok(table);
+    route.focus();
+    await act(async () => { route.click(); });
+    await waitFor(() => {
+      const heading = document.getElementById('delivery-nearby-work');
+      return heading !== null && heading === document.activeElement && !heading.closest('[hidden]');
+    }, 'visible Nearby work heading receives focus');
+    await waitFor(() => nearby.called && document.querySelector('input[aria-label="Select DEMO/Near"]') !== null, 'nearby jobs for the original delivery');
+    const query = new URL(win.location.href).searchParams;
+    assert.equal(query.get('delivery'), deliveryId);
+    assert.equal(query.get('detailTab'), 'overview');
+    assert.equal(query.get('nearby'), '1');
+    assert.equal(query.get('plan'), null);
+    assert.equal(api.calls.every(({ method }) => method === 'GET'), true);
+
+    const back = Array.from(document.querySelectorAll('button')).find((entry) => entry.textContent?.includes('Back to Inbox to plan'));
+    assert.ok(back);
+    await click(back);
+    await waitFor(() => win.location.search === '' && document.activeElement === route, 'return to the original route link');
+    assert.equal(document.querySelector('table'), table);
+    assert.equal(table.closest('[hidden]'), null);
+    assert.equal(api.calls.every(({ method }) => method === 'GET'), true);
+  } finally { await page.close(); }
+});
 
 void test('Inbox nearby work automatically searches locally and creates one draft with exactly the selected work', async () => {
   const api = new ApiFixture();
@@ -241,8 +284,14 @@ void test('fully reserved nearby work requires an explicit visit in Routes and c
     assert.equal(choice(document, 'Farther').checked, true);
     assert.match(createButton(document).textContent ?? '', /2 stops/);
 
-    answer(api, '10', [reserved, farther], { ...anchor, planningStatus: 'confirmed', hasAvailableRemaining: false, remaining: [] });
+    answer(api, '10', [reserved]);
     await page.render(createElement(InboxNearbyWork, { deliveryId, revision: '2', onOpenDraft }));
+    await waitFor(() => document.body.textContent?.includes('None of the nearby work found can be added right now. Try a larger radius.') === true, 'nearby jobs are present but unavailable');
+    assert.equal(createButton(document).disabled, false, 'The independently available anchor can still be saved by itself');
+    assert.match(createButton(document).textContent ?? '', /1 stop/);
+
+    answer(api, '10', [reserved, farther], { ...anchor, planningStatus: 'confirmed', hasAvailableRemaining: false, remaining: [] });
+    await page.render(createElement(InboxNearbyWork, { deliveryId, revision: '3', onOpenDraft }));
     await waitFor(() => document.body.textContent?.includes('Finding nearby work') === false, 'reserved anchor response');
     assert.equal(createButton(document).disabled, true);
     assert.equal(api.calls.some((call) => call.method === 'POST'), false);
@@ -286,6 +335,8 @@ void test('Nearby work explains missing line services and searches after the def
     }));
     const document = page.dom.window.document;
     const prompt = 'Choose a service to find nearby work';
+    await waitFor(() => document.querySelector('.delivery-drawer-content') !== null, 'loaded delivery');
+    await click(button(document, 'Overview'));
     await waitFor(() => document.body.textContent?.includes(prompt) === true, 'missing service notice');
     const nearby = document.querySelector('[aria-label="Nearby work"]');
     assert.ok(nearby);
@@ -324,38 +375,59 @@ void test('selecting an Inbox delivery opens nearby work automatically and prese
     const document = page.dom.window.document;
     await waitFor(() => document.querySelector('.delivery-table') !== null, 'Inbox delivery list');
     assert.equal(api.calls.some((call) => call.pathname === '/routes/jobs'), false, 'Nearby search begins only when a delivery is chosen');
-    await click(button(document, 'DEMO/OUT/REFRESH'));
+    const win = page.dom.window;
+    win.scrollTo = () => undefined;
+    const picking = Array.from(document.querySelectorAll('a.reference')).find((link) => link.textContent === 'DEMO/OUT/REFRESH');
+    assert.ok(picking instanceof win.HTMLAnchorElement);
+    await act(async () => { picking.click(); });
     await waitFor(() => document.querySelector('input[aria-label="Select DEMO/Near"]') !== null, 'automatic nearby work in delivery details');
-    const panel = document.querySelector('.delivery-panel');
-    const body = document.querySelector('.panel-body');
+    const panel = document.querySelector('.delivery-page');
     assert.ok(panel);
-    assert.ok(body instanceof HTMLElement);
+    const overview = panel.querySelector('[role="tab"][data-delivery-section="overview"]');
+    const history = panel.querySelector('[role="tab"][data-delivery-section="history"]');
+    assert.ok(overview instanceof win.HTMLButtonElement && history instanceof win.HTMLButtonElement);
+    assert.equal(overview.getAttribute('aria-selected'), 'true');
     const radius = radiusField(document);
     answer(api, '5', [near]);
     await editInput(radius, '5');
     await waitFor(() => !createButton(document).disabled, 'five-kilometre search');
     const checkbox = choice(document, 'Near');
     await toggle(checkbox);
-    await click(button(panel, 'History'));
-    assert.equal(choice(document, 'Near'), checkbox, 'Changing a detail tab must keep the nearby component mounted');
+    await act(async () => {
+      history.focus();
+      history.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    assert.equal(history.getAttribute('aria-selected'), 'true');
+    assert.equal(overview.getAttribute('aria-selected'), 'false');
+    assert.equal(choice(document, 'Near'), checkbox, 'Switching to History keeps nearby work mounted');
     assert.ok(checkbox.closest('[hidden]'));
-    await click(button(panel, 'Overview'));
+    await act(async () => {
+      overview.focus();
+      overview.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    assert.equal(overview.getAttribute('aria-selected'), 'true');
     assert.equal(radiusField(document), radius);
     assert.equal(radius.value, '5');
     assert.equal(checkbox.checked, true);
     assert.equal(checkbox.closest('[hidden]'), null);
-    body.scrollTop = 184;
+    const overviewUrl = win.location.href;
     const refresh = pendingAnswer(api, '5');
     await click(button(panel, '↻ Refresh'));
     assert.equal(radiusField(document), radius);
     assert.equal(choice(document, 'Near'), checkbox);
-    assert.equal(body.scrollTop, 184);
     await waitFor(() => refresh.called, 'nearby refresh with delivery details');
     await act(async () => { refresh.reply({ jobs: [near], anchorJob: anchor, anchorHasCoordinates: true }); });
     await waitFor(() => !createButton(document).disabled, 'refreshed nearby work');
     assert.equal(radius.value, '5');
     assert.equal(checkbox.checked, true);
-    assert.equal(body.scrollTop, 184);
-    assert.equal(api.calls.some((call) => call.method === 'POST'), false);
-  } finally { await page.close(); }
+    assert.equal(win.location.href, overviewUrl, 'Refresh leaves the delivery page and its current tab open');
+    const back = Array.from(panel.querySelectorAll('button')).find((entry) => entry.textContent?.includes('Back to Inbox to plan'));
+    assert.ok(back);
+    await click(back);
+    await waitFor(() => win.location.search === '', 'return to Inbox');
+    assert.equal(api.calls.every(({ method }) => method === 'GET'), true);
+  } finally {
+    page.dom.window.history.replaceState(null, '', '/');
+    await page.close();
+  }
 });

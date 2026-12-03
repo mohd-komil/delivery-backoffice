@@ -1,4 +1,12 @@
 export const en = {
+  backToWorkspace: 'Back to {workspace}',
+  bookingCheckingNext: 'Checking for the next Picking…',
+  bookingNoFurtherPicking: 'No further bookable Pickings in this Inbox view.',
+  bookingNoPickingInCheckedRows: 'No bookable Picking in the checked rows. More rows may be available in the Inbox.',
+  bookingPickingMissingFromInbox: 'This Picking is outside the current Inbox results. Return to the Inbox to continue.',
+  bookingCouldNotCheckNext: 'Could not check the next Picking.',
+  bookingRetryNext: 'Retry next Picking check',
+  bookingConfirmed: 'Visit booked for {picking} from {startsAt} to {endsAt}.',
   planning: 'Planning references',
   decisions: 'Decision queue',
   metadataTitle: "MOHD · Delivery Backoffice",
@@ -138,6 +146,14 @@ export const en = {
 };
 
 export const it = {
+  backToWorkspace: 'Torna a {workspace}',
+  bookingCheckingNext: 'Ricerca della prossima consegna…',
+  bookingNoFurtherPicking: 'Nessun’altra consegna prenotabile in questa vista.',
+  bookingNoPickingInCheckedRows: 'Nessuna consegna prenotabile tra le righe controllate. Nell’elenco potrebbero essercene altre.',
+  bookingPickingMissingFromInbox: 'Questa consegna non è più nei risultati. Torna all’elenco per continuare.',
+  bookingCouldNotCheckNext: 'Non è stato possibile trovare la prossima consegna.',
+  bookingRetryNext: 'Ripeti la ricerca',
+  bookingConfirmed: 'Visita prenotata per {picking} dal {startsAt} al {endsAt}.',
   planning: 'Riferimenti di pianificazione',
   decisions: 'Coda decisioni',
   metadataTitle: "MOHD · Gestione consegne",
@@ -277,6 +293,14 @@ export const it = {
 } satisfies Record<keyof typeof en, string>;
 
 export const ru = {
+  backToWorkspace: 'Назад: {workspace}',
+  bookingCheckingNext: 'Ищем следующую отгрузку…',
+  bookingNoFurtherPicking: 'Дальше в этой выборке нет отгрузок для бронирования.',
+  bookingNoPickingInCheckedRows: 'Среди проверенных строк нет доступных отгрузок. В списке могут быть другие отгрузки.',
+  bookingPickingMissingFromInbox: 'Этой отгрузки уже нет в текущей выборке. Вернитесь к списку, чтобы продолжить.',
+  bookingCouldNotCheckNext: 'Не удалось проверить следующую отгрузку.',
+  bookingRetryNext: 'Повторить поиск отгрузки',
+  bookingConfirmed: 'Визит для {picking} забронирован с {startsAt} до {endsAt}.',
   planning: 'Справочники планирования',
   decisions: 'Очередь решений',
   metadataTitle: "MOHD · Управление доставками",
@@ -416,6 +440,14 @@ export const ru = {
 } satisfies Record<keyof typeof en, string>;
 
 export const uz = {
+  backToWorkspace: '{workspace} bo‘limiga qaytish',
+  bookingCheckingNext: 'Keyingi yetkazib berish qidirilmoqda…',
+  bookingNoFurtherPicking: 'Bu ro‘yxatda band qilish mumkin bo‘lgan boshqa yetkazib berish yo‘q.',
+  bookingNoPickingInCheckedRows: 'Tekshirilgan qatorlarda band qilish mumkin bo‘lgan yetkazib berish yo‘q. Ro‘yxatda boshqa qatorlar bo‘lishi mumkin.',
+  bookingPickingMissingFromInbox: 'Bu yetkazib berish joriy natijalarda yo‘q. Davom etish uchun ro‘yxatga qayting.',
+  bookingCouldNotCheckNext: 'Keyingi yetkazib berishni tekshirib bo‘lmadi.',
+  bookingRetryNext: 'Qidiruvni takrorlash',
+  bookingConfirmed: '{picking} uchun tashrif {startsAt} dan {endsAt} gacha band qilindi.',
   planning: 'Rejalashtirish ma’lumotnomalari',
   decisions: 'Qarorlar navbati',
   metadataTitle: "MOHD · Yetkazib berish boshqaruvi",

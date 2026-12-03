@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { act, createElement } from 'react';
+import { act, createElement, useState } from 'react';
 import test from 'node:test';
 import { z } from 'zod';
-import { appointmentSchema, deliverySchema, fileSchema } from '../src/lib/contracts';
-import { ApiFixture, deliveryId, domHarness, settle, waitFor } from './refresh-fixtures';
+import { appointmentSchema, deliverySchema, detailSchema, fileSchema } from '../src/lib/contracts';
+import { mutate } from '../src/lib/api';
+import { ApiFixture, deliveryId, domHarness, hasToast, settle, waitFor } from './refresh-fixtures';
 
 const resource = `/deliveries/${deliveryId}`;
 const uploadResource = `${resource}/files`;
@@ -214,6 +215,68 @@ void test('a delivery list upload action selects its row without opening deliver
     assert.deepEqual(uploads, [deliveryId]);
     assert.deepEqual(opened, []);
     assert.deepEqual(api.calls, [], 'The row action itself must not mutate or fetch unrelated data');
+  } finally { await page.close(); }
+});
+
+void test('instruction upload keeps the clicked same-SKU order line and retries without changing its scope', { concurrency: false }, async () => {
+  const api = sameSkuFixture();
+  const page = await domHarness(api);
+  try {
+    const { DeliveryProductLines } = await import('../src/components/delivery-product-lines');
+    function ProductLinesFixture() {
+      const [detail, setDetail] = useState(api.detail);
+      return createElement(DeliveryProductLines, {
+        detail, saveService: async () => 1,
+        uploadInstruction: async (path, body, method) => {
+          const updated = await mutate(resource + path, detailSchema, body, method);
+          setDetail(updated);
+          return updated.delivery.version;
+        },
+      });
+    }
+    await page.render(createElement(ProductLinesFixture));
+    const document = page.dom.window.document;
+    const firstLine = document.getElementById('product-line-10');
+    const secondLine = document.getElementById('product-line-20');
+    assert.ok(firstLine && secondLine);
+    const action = secondLine.querySelector('button[aria-label^="Upload instruction"]');
+    assert.ok(action instanceof HTMLButtonElement);
+    assert.match(action.getAttribute('aria-label') ?? '', /ORDER B.*20/);
+    assert.match(firstLine.querySelector('button[aria-label^="Upload instruction"]')?.getAttribute('aria-label') ?? '', /ORDER A.*10/);
+    await act(async () => { action.focus(); action.click(); });
+    const editor = dialog(document);
+    const review = editor.querySelector('section[aria-label="Review before upload"]');
+    assert.match(review?.textContent ?? '', /ORDER B.*20.*Instruction/s);
+    assert.doesNotMatch(review?.textContent ?? '', /ORDER A/);
+    assert.equal(editor.querySelector('select'), null, 'The selected line and instruction purpose are fixed');
+    await attach(editor);
+
+    const failed = api.defer(uploadResource, 'POST');
+    await submit(editor);
+    await waitFor(() => failed.called, 'line instruction request');
+    const first = api.calls.find((call) => call.method === 'POST');
+    assert.ok(first);
+    const payload = uploadBody.parse(first.body);
+    assert.equal(payload.itemId, 20);
+    assert.equal(payload.documentPurpose, 'instruction');
+    assert.equal(payload.appointmentId, null);
+    assert.equal(payload.issueId, null);
+    assert.equal(document.querySelector('[role="dialog"]'), editor);
+    await act(async () => { failed.reply({ message: 'DEMO temporary upload outage' }, 503); });
+    await waitFor(() => hasToast(document, 'DEMO temporary upload outage', 'error'), 'recoverable document error');
+    assert.match(editor.textContent ?? '', /DEMO assembly instructions\.txt/);
+
+    const retried = api.defer(uploadResource, 'POST');
+    await submit(editor);
+    await waitFor(() => retried.called, 'line instruction retry');
+    const last = api.calls.filter((call) => call.method === 'POST').at(-1);
+    assert.ok(last);
+    assert.deepEqual(uploadBody.parse(last.body), payload);
+    await act(async () => { retried.reply(completeUpload(api, payload.requestId, 20, 'instruction')); });
+    await waitFor(() => document.querySelector('[role="dialog"]') === null, 'successful upload closes the dialog');
+    await waitFor(() => document.activeElement === action, 'focus returns to the originating line');
+    assert.ok(secondLine.querySelector(`a[href$="/${payload.requestId}"]`));
+    assert.equal(firstLine.querySelector(`a[href$="/${payload.requestId}"]`), null);
   } finally { await page.close(); }
 });
 

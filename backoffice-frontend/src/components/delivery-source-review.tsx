@@ -13,7 +13,6 @@ import { ActionForm, ChoiceGroup, Field, Notice, textField } from './ui';
 import { Button } from './ui/button';
 import { DataTable } from './ui/data-table';
 import { Input } from './ui/input';
-import { DetailHeading } from './delivery-detail-presentation';
 
 type Candidate = NonNullable<SourceReview['candidate']>;
 type ReviewDraft = { version: number; candidate: Candidate };
@@ -54,9 +53,8 @@ export function DeliverySourceReview({ delivery, refreshKey, save, onRefreshDeli
     setDraft(null); setRevision((value) => value + 1);
     return nextVersion;
   }
-  return <section className="detail-section section-gap" aria-label={t('title')}>
-    <div className="section-title"><DetailHeading icon="history">{t('title')}</DetailHeading>
-      {data ? <span className={`badge ${data.status === 'current' ? 'neutral' : 'warning'}`}>{t(data.status)}</span> : null}</div>
+  return <section aria-label={t('title')}>
+    {data ? <span className={`badge ${data.status === 'current' ? 'neutral' : 'warning'}`}>{t(data.status)}</span> : null}
     {loaded?.key !== key && !failure ? <p className="mt-2 text-xs text-muted-foreground" role="status">{t('loading')}</p> : null}
     {deliveryStale ? <Notice>{t('deliveryChanged')}{onRefreshDelivery ? <Button type="button" variant="outline" size="sm" className="ml-2" onClick={onRefreshDelivery}>{t('refreshDelivery')}</Button> : null}</Notice> : null}
     {failure ? <div className="mt-2 grid gap-2"><Notice tone="error">{t('unavailable')} {errorMessage(failure, locale)}</Notice><Button type="button" size="sm" variant="outline" className="justify-self-start" onClick={() => setRevision((value) => value + 1)}>{t('retry')}</Button></div> : null}

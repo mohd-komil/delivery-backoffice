@@ -1,13 +1,16 @@
 import 'reflect-metadata';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import test from 'node:test';
+import { PDFDocument } from 'pdf-lib';
 import { z } from 'zod';
 import { rows } from '../src/database/database';
 import { DocumentProvenanceSchema, DocumentSnapshotSchema, MAX_CURRENT_DOCUMENTS } from '../src/domain/model';
 import { currentDocumentCount } from '../src/evidence/file-record';
 import { CrewVisitDetailSchema } from '../src/crew/contracts';
 import { MAX_DOCUMENT_BYTES, MAX_FILE_BYTES } from '../src/evidence/files';
+import { PdfValidator } from '../src/evidence/pdf-validation';
 import { FileSchema } from '../src/operations/contracts';
 import { DeliveryDetail, lifecycleFixture, type LifecycleFixture } from './support/route-lifecycle-fixture';
 
@@ -17,13 +20,18 @@ function upload(requestId=randomUUID()) {
   return {requestId,name:'Assembly.txt',base64:Buffer.from(text).toString('base64'),kind:'document',
     appointmentId:null,itemId:31,issueId:null,documentPurpose:'instruction'};
 }
+async function assemblyPdf() {
+  const pdf = await PDFDocument.create();
+  pdf.addPage().drawText('DEMO assembly instructions');
+  return Buffer.from(await pdf.save());
+}
 type Scenario=Awaited<ReturnType<LifecycleFixture['fixture']>>;
 async function assignedVisit(h:LifecycleFixture,f:Scenario) {
   const first=f.deliveries[0];assert.ok(first);
   let detail=await h.detail(first.id);
   detail=DeliveryDetail.parse(await h.ok(`/deliveries/${first.id}/appointments`,{method:'POST',body:{version:detail.delivery.version,requestId:randomUUID(),
     startsAt:new Date(Date.now()-600_000).toISOString(),endsAt:new Date(Date.now()+3600_000).toISOString(),workLines:f.workLines}}));
-  const appointment=detail.delivery.appointments[0];assert.ok(appointment);
+  const appointment=detail.delivery.appointments.at(-1);assert.ok(appointment);
   detail=DeliveryDetail.parse(await h.ok(`/deliveries/${first.id}/appointments/${appointment.id}/assign`,{method:'POST',body:{version:detail.delivery.version,
     requestId:randomUUID(),crewIds:[f.crew.id],templateIds:[f.template.id],staffing:[{crewId:f.crew.id,participantIds:[f.participant.id,f.colleague.id]}]}}));
   await h.ok(`/deliveries/${first.id}/appointments/${appointment.id}/responsible`,{method:'PATCH',body:{version:detail.delivery.version,participantId:f.participant.id}});
@@ -42,6 +50,49 @@ async function importedBinding(h:LifecycleFixture,deliveryId:string,fileId:strin
 void test('documentation reminders, private upload and removal preserve optional execution and signed history',async(context)=>{
   const h=await lifecycleFixture();
   try {
+    await context.test('a validated PDF reaches the exact assigned Crew visit with its original bytes', async () => {
+      const f = await h.fixture({ count: 1 });
+      const [delivery] = f.deliveries; assert.ok(delivery);
+      const file = await assemblyPdf();
+      const command = { ...upload(), name: 'Assembly.pdf', base64: file.toString('base64') };
+      const uploaded = Detail.parse(await h.ok(`/deliveries/${delivery.id}/files`, { method: 'POST', body: command }));
+      assert.equal(uploaded.files.find(({ id }) => id === command.requestId)?.mime, 'application/pdf');
+      const visit = await assignedVisit(h, f);
+      const downloaded = await h.downloadCrewDocument(visit.id, command.requestId, f.cookie);
+      assert.equal(downloaded.status, 200);
+      assert.equal(downloaded.headers.get('content-type'), 'application/pdf');
+      assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), file);
+    });
+
+    await context.test('a timed-out PDF is rejected before storage and other API requests complete', async (t) => {
+      const f = await h.fixture({ count: 1 });
+      const [delivery] = f.deliveries; assert.ok(delivery);
+      const file = await assemblyPdf();
+      const command = { ...upload(), name: 'Assembly timeout.pdf', base64: file.toString('base64') };
+      const slow = new PdfValidator(MAX_DOCUMENT_BYTES, path.resolve(__dirname, 'support/delayed-pdf-validator.ts'), 3_000);
+      const validate = slow.validate.bind(slow);
+      let markStarted: () => void = () => undefined;
+      const started = new Promise<void>((resolve) => { markStarted = resolve; });
+      let finished = false;
+      t.mock.method(PdfValidator.prototype, 'validate', (bytes: Buffer, signal?: AbortSignal) => {
+        const result = validate(bytes, signal);
+        markStarted();
+        return result;
+      });
+      const endpoint = `/deliveries/${delivery.id}/files`;
+      const request = h.request(endpoint, { method: 'POST', body: command }).finally(() => { finished = true; });
+      await started;
+      assert.equal((await h.request(`/deliveries/${delivery.id}`)).status, 200);
+      assert.equal(finished, false, 'The API completed a separate request during PDF validation');
+      assert.equal((await h.request(endpoint, { method: 'POST', body: { ...command, requestId: randomUUID() } })).status, 503);
+      const reply = await request;
+      assert.equal(reply.status, 400);
+      assert.ok(!Detail.parse(await h.ok(`/deliveries/${delivery.id}`)).files.some(({ id }) => id === command.requestId));
+      t.mock.restoreAll();
+      const retried = Detail.parse(await h.ok(endpoint, { method: 'POST', body: command }));
+      assert.equal(retried.files.find(({ id }) => id === command.requestId)?.status, 'ready');
+    });
+
     await context.test('attachment-bearing commands verify their session before parsing JSON', async () => {
       const f = await h.fixture({ count: 1 });
       const [delivery] = f.deliveries;
@@ -166,6 +217,58 @@ void test('documentation reminders, private upload and removal preserve optional
         AND f.removed_at IS NULL AND NOT EXISTS(SELECT 1 FROM file_record newer WHERE newer.supersedes_file_id=f.id AND newer.status='ready')`,[first.id]);
       assert.equal(active.length,0,'Retiring the latest version does not resurrect its ancestor');
       assert.equal(DocumentSnapshotSchema.parse(snapshot).documentProvenance?.attachmentId,3);
+    });
+
+    await context.test('direct Crew downloads follow current versions until a visit signs an exact version', async () => {
+      const f = await h.fixture({ count: 1 });
+      const [delivery] = f.deliveries;
+      assert.ok(delivery);
+      const filesPath = `/deliveries/${delivery.id}/files`;
+      const original = upload();
+      await h.ok(filesPath, { method: 'POST', body: original });
+      const signed = await assignedVisit(h, f);
+      await h.start(signed.id, f.cookie);
+      await h.finish(signed.id, f.cookie, [{ sourceLineId: 31, deliveredMilli: 1000 }, { sourceLineId: 32, deliveredMilli: 1000 }]);
+      const active = await assignedVisit(h, f);
+      assert.notEqual(active.id, signed.id);
+      const openDocument = await h.downloadCrewDocument(active.id, original.requestId, f.cookie);
+      assert.equal(openDocument.status, 200);
+      assert.equal(await openDocument.text(), text);
+
+      const revisedText = 'DEMO revised assembly instruction';
+      const replacement = {
+        ...upload(), supersedesFileId: original.requestId, base64: Buffer.from(revisedText).toString('base64'),
+      };
+      const replaced = Detail.parse(await h.ok(filesPath, { method: 'POST', body: replacement }));
+      const activePath = `/crew/visits/${active.id}`;
+      const current = CrewVisitDetailSchema.parse(await h.ok(activePath, { cookie: f.cookie }));
+      assert.equal(current.status, 'booked');
+      assert.deepEqual(current.documents?.map(({ id }) => id), [replacement.requestId]);
+      assert.equal((await h.downloadCrewDocument(active.id, original.requestId, f.cookie)).status, 404);
+      const currentDocument = await h.downloadCrewDocument(active.id, replacement.requestId, f.cookie);
+      assert.equal(currentDocument.status, 200);
+      assert.equal(await currentDocument.text(), revisedText);
+      assert.equal((await h.downloadCrewDocument(signed.id, replacement.requestId, f.cookie)).status, 404);
+
+      const snapshot = replaced.delivery.appointments.find(({ id }) => id === signed.id)?.results[0]?.documentSnapshot;
+      assert.deepEqual(snapshot?.map(({ id, documentVersion }) => ({ id, documentVersion })), [
+        { id: original.requestId, documentVersion: 1 },
+      ]);
+      const retired = Detail.parse(await h.ok(`${filesPath}/${replacement.requestId}/remove`, {
+        method: 'POST', body: { version: replaced.delivery.version, requestId: randomUUID(), reason: 'Instruction superseded in the workshop' },
+      }));
+      const remaining = CrewVisitDetailSchema.parse(await h.ok(activePath, { cookie: f.cookie }));
+      assert.equal(remaining.documents?.length ?? 0, 0);
+      assert.equal((await h.downloadCrewDocument(active.id, original.requestId, f.cookie)).status, 404);
+      assert.equal((await h.downloadCrewDocument(active.id, replacement.requestId, f.cookie)).status, 404);
+      assert.deepEqual(retired.delivery.appointments.find(({ id }) => id === signed.id)?.results[0]?.documentSnapshot, snapshot);
+
+      const historyDocument = await h.downloadCrewDocument(signed.id, original.requestId, f.cookie);
+      assert.equal(historyDocument.status, 200);
+      assert.equal(await historyDocument.text(), text);
+      const backofficeHistory = await h.downloadEvidence(delivery.id, original.requestId);
+      assert.equal(backofficeHistory.status, 200);
+      assert.equal(await backofficeHistory.text(), text);
     });
 
     await context.test('source withdrawal hides current files and preserves only the exact signed historical scope',async()=>{

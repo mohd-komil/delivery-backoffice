@@ -183,8 +183,8 @@ export function dialogWithTitle(document: Document, title: string): HTMLElement 
   return dialog;
 }
 
-export async function openVisitBooking(document: Document): Promise<HTMLFormElement> {
-  await click(button(document, 'Book visit'));
+export async function openVisitBooking(document: Document, scope: ParentNode = document): Promise<HTMLFormElement> {
+  await click(button(scope, 'Book visit'));
   const dialog = dialogWithTitle(document, 'Book a new appointment');
   const form = button(dialog, 'Book appointment').closest('form');
   assert.ok(form instanceof HTMLFormElement);

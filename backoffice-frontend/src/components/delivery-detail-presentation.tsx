@@ -9,6 +9,7 @@ const serviceNames = {
   delivery_installation: 'serviceDeliveryInstallation',
   installation_only: 'serviceInstallationOnly',
   collection_only: 'serviceCollectionOnly',
+  delivery_installation_collection: 'serviceDeliveryInstallationCollection',
 } as const satisfies Record<ServiceType, string>;
 
 export function deliveryServiceLabel(t: DeliveryText, service: ServiceType): string {

@@ -1,4 +1,8 @@
 export const en = {
+  plan: 'Plan visit', planDelivery: 'Plan visit for {name}',
+  prepareRoute: 'Prepare route', prepareRouteFor: 'Prepare route for {name}',
+  sourceReviewBlocked: 'Review the source data before planning a visit.', openIssueBlocked: 'Review the open issue before planning this delivery.',
+  reviewReport: 'Review report', reviewIssue: 'Review issue',
   assignedVisitTime: 'Assigned visit date and time',
   caption: 'Deliveries and current planning', status: 'Delivery status', teams: 'Assigned teams', scheduled: 'Scheduled visit', remaining: 'Remaining work',
   unassigned: 'Not assigned', unscheduled: 'Not scheduled', unavailable: 'Planning data unavailable',
@@ -9,6 +13,10 @@ export const en = {
   estimateHint: 'Remaining work uses Backoffice time per product operation where available; otherwise it uses a provisional share of the source total. Missing required times remain unknown. It excludes travel and is not a confirmed visit duration.',
 };
 export const it = {
+  plan: 'Pianifica visita', planDelivery: 'Pianifica visita per {name}',
+  prepareRoute: 'Prepara un giro', prepareRouteFor: 'Prepara un giro per {name}',
+  sourceReviewBlocked: 'Verifica i dati di origine prima di pianificare una visita.', openIssueBlocked: 'Verifica il problema aperto prima di pianificare questa consegna.',
+  reviewReport: 'Vedi rapporto', reviewIssue: 'Vedi problema',
   assignedVisitTime: 'Data e ora della visita assegnata',
   caption: 'Consegne e pianificazione attuale', status: 'Stato consegna', teams: 'Squadre assegnate', scheduled: 'Visita pianificata', remaining: 'Lavoro residuo',
   unassigned: 'Non assegnata', unscheduled: 'Non pianificata', unavailable: 'Dati di pianificazione non disponibili',
@@ -19,6 +27,10 @@ export const it = {
   estimateHint: 'Il lavoro residuo usa i tempi Backoffice per operazione dove disponibili, altrimenti una quota provvisoria del totale della fonte. I tempi richiesti mancanti restano sconosciuti. Il viaggio è separato: non è una durata confermata della visita.',
 };
 export const ru = {
+  plan: 'Запланировать визит', planDelivery: 'Запланировать визит для {name}',
+  prepareRoute: 'Подготовить рейс', prepareRouteFor: 'Подготовить рейс для {name}',
+  sourceReviewBlocked: 'Проверьте исходные данные перед планированием визита.', openIssueBlocked: 'Проверьте открытую проблему перед планированием этой доставки.',
+  reviewReport: 'Открыть отчёт', reviewIssue: 'Открыть проблему',
   assignedVisitTime: 'Дата и время назначенного визита',
   caption: 'Доставки и текущее планирование', status: 'Статус доставки', teams: 'Назначенные бригады', scheduled: 'Запланированный визит', remaining: 'Оставшаяся работа',
   unassigned: 'Не назначены', unscheduled: 'Не запланирован', unavailable: 'Данные планирования недоступны',
@@ -29,6 +41,10 @@ export const ru = {
   estimateHint: 'Остаток рассчитывается по времени операций, заданному в Backoffice; иначе используется предварительная доля оценки источника. Если нужного времени нет, итог неизвестен. Дорога отдельно; это не подтверждённая длительность визита.',
 };
 export const uz = {
+  plan: 'Tashrifni rejalash', planDelivery: '{name} uchun tashrifni rejalash',
+  prepareRoute: 'Yo‘nalish tayyorlash', prepareRouteFor: '{name} uchun yo‘nalish tayyorlash',
+  sourceReviewBlocked: 'Tashrifni rejalashdan oldin manba ma’lumotlarini tekshiring.', openIssueBlocked: 'Bu yetkazib berishni rejalashdan oldin ochiq muammoni ko‘rib chiqing.',
+  reviewReport: 'Hisobotni ko‘rish', reviewIssue: 'Muammoni ko‘rish',
   assignedVisitTime: 'Tayinlangan tashrif sanasi va vaqti',
   caption: 'Yetkazib berishlar va joriy rejalashtirish', status: 'Yetkazib berish holati', teams: 'Tayinlangan brigadalar', scheduled: 'Rejalashtirilgan tashrif', remaining: 'Qolgan ish',
   unassigned: 'Tayinlanmagan', unscheduled: 'Rejalashtirilmagan', unavailable: 'Rejalashtirish ma’lumotlari mavjud emas',

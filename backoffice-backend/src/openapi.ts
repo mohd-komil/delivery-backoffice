@@ -8,6 +8,7 @@ import { CREW_SESSION_COOKIE } from './identity/crew-identity';
 import { AssignInput, AuditSchema, AvailabilitySchema, BookInput, CALENDAR_MAX_DAYS, ChangeServiceInput, CreateParticipantInput, CrewCreateInput, CrewSchema, CrewUpdateInput, FileSchema, ImportSchema, InstructionsInput, MoveInput, ParticipantCalendarSchema, ParticipantSchema, ParticipantSkillsInput, ReasonInput, ResolveInput, ResponsibleParticipantInput, SkillCreateInput, SkillSchema, SkillUpdateInput, StaffingInput, TaskTemplateUpdateInput, TRANSPORT_MAX_DAYS, TransportAvailabilitySchema, TransportCancelInput, TransportCreateInput, TransportReplaceInput, UpdateParticipantInput, VehicleCreateInput, VehicleSchema, VehicleUpdateInput, VersionSchema } from './operations/contracts';
 import { RouteCreateInputSchema, RoutePreviewInputSchema, RouteSuggestInputSchema, RouteUpdateInputSchema } from './routing/contracts';
 import { PublicationDetailSchema, PublicationReviewInputSchema, PublicationReviewSchema, PublicationSummarySchema, PublishInputSchema } from './routing/publication-contracts';
+import { CrewRouteSchema, CrewRoutesSchema } from './routing/crew-route-contracts';
 import { RouteActionInputSchema, RouteAmendInputSchema, RouteAmendReviewInputSchema, RouteAmendReviewSchema, RouteCancelInputSchema, RouteCloseInputSchema, RouteOperationsSchema, RouteReasonInputSchema, RouteReconcileInputSchema, RouteReturnInputSchema, RouteRevisionSchema, RouteWarehouseReceiptInputSchema } from './routing/lifecycle-contracts';
 import { RouteTimingSchema } from './routing/timing-contracts';
 import { AddressSuggestionInputSchema, AddressSuggestionResponseSchema } from './routing/address-suggestion';
@@ -51,11 +52,11 @@ const routeLifecycleResponses: Record<string, z.ZodType> = {
   '/routes/{id}/warehouse-receipts': RouteOperationsSchema,
   '/routes/{id}/close': RouteOperationsSchema,
   '/routes/{id}/stops/{appointmentId}/skip': RouteOperationsSchema,
-  '/crew/routes': z.object({ routes: z.array(RouteOperationsSchema) }),
-  '/crew/routes/{id}': RouteOperationsSchema,
-  '/crew/routes/{id}/depart': RouteOperationsSchema,
-  '/crew/routes/{id}/returning': RouteOperationsSchema,
-  '/crew/routes/{id}/return': RouteOperationsSchema,
+  '/crew/routes': CrewRoutesSchema,
+  '/crew/routes/{id}': CrewRouteSchema,
+  '/crew/routes/{id}/depart': CrewRouteSchema,
+  '/crew/routes/{id}/returning': CrewRouteSchema,
+  '/crew/routes/{id}/return': CrewRouteSchema,
 };
 const routeDescriptions: Record<string, string> = {
   '/deliveries/{id}/appointments/{appointmentId}/confirmation-email': 'Authenticated mail status without the capability token. Assignment queues one invitation. Roster changes preserve consent to the same destination and window. Local mode sends only to the local mailbox. Missing email and disabled delivery are explicit.',

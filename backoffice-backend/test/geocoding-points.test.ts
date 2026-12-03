@@ -22,7 +22,7 @@ import { GoogleRoads } from '../src/routing/google-maps';
 import { RouteDrafts } from '../src/routing/service';
 import { PlanningLocations } from '../src/planning/locations';
 import { PlanningCalendar } from '../src/planning/calendar';
-import { RouteOperationsSchema } from '../src/routing/lifecycle-contracts';
+import { CrewRouteSchema } from '../src/routing/crew-route-contracts';
 import { lifecycleFixture } from './support/route-lifecycle-fixture';
 
 class PointDatabase extends Database {
@@ -181,8 +181,8 @@ void test('published Crew navigation can use an accepted address point without c
     [h.schema, destinationAddressKey(delivery.source.customer), JSON.stringify(candidate)]);
     const published = await h.publish(fixture);
     const before = await h.ok(`/routes/${published.id}/revisions/1`);
-    const live = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${published.id}`, { cookie: fixture.cookie }));
-    assert.deepEqual(live.stops[0]?.entrance, { ...point, addressKey: destinationAddressKey(delivery.source.customer) });
+    const live = CrewRouteSchema.parse(await h.ok(`/crew/routes/${published.id}`, { cookie: fixture.cookie }));
+    assert.deepEqual(live.stops[0]?.entrance, point);
     assert.equal(live.stops[0]?.geocoding?.provider, 'geoapify');
     assert.deepEqual(await h.ok(`/routes/${published.id}/revisions/1`), before);
   } finally {

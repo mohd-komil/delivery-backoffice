@@ -3,6 +3,7 @@ import test from 'node:test';
 import { act, createElement } from 'react';
 import { z } from 'zod';
 import { workLineSchema, appointmentSchema, calendarSchema, crewSchema, importSchema, templateSchema, userSchema } from '../src/lib/contracts';
+import { routeDraftSchema } from '../src/lib/route-drafts';
 import { ApiFixture, button, click, deliveryId, detailFixture, dialogWithTitle, domHarness, editInput, hasToast, listFixture, openVisitBooking, settle, user, waitFor } from './refresh-fixtures';
 
 void test('dashboard refresh retains its table during pending/failure and the newest view response wins', { concurrency: false }, async () => {
@@ -48,6 +49,91 @@ void test('dashboard refresh retains its table during pending/failure and the ne
   } finally { await page.close(); }
 });
 
+void test('Routes navigation keeps the selected draft in the URL and opens it after reload', { concurrency: false }, async () => {
+  const api = new ApiFixture();
+  const id = '50000000-0000-4000-8000-000000000091';
+  const instant = '2026-12-07T08:00:00.000Z';
+  const name = 'DEMO · Reopen saved route';
+  const point = { id: 'demo-depot', name: 'Demo depot', latitude: 38, longitude: 15 };
+  const draft = routeDraftSchema.parse({
+    id, name, version: 1, createdAt: instant, updatedAt: instant, departAt: instant, crewId: null, vehicleId: null,
+    startPointId: point.id, endPointId: point.id, manualEstimates: [], stops: [{ deliveryId, workMinutes: 25 }],
+    jobs: [], pointContexts: [], warnings: [],
+    timeline: { departAt: instant, startPointId: point.id, endPointId: point.id, stops: [], returnDepartAt: null, returnAt: null,
+      returnTravelMinutes: null, returnTravelSource: null, travelMinutes: null, workMinutes: 25, waitingMinutes: null, totalMinutes: null },
+  });
+  const drafts = [{ id, name, departAt: instant, version: 1, stopCount: 1, updatedAt: instant }];
+  function routeCatalog() {
+    api.defer('/routes').reply({ drafts, points: [point] });
+    api.defer('/routes/jobs').reply({ jobs: [], anchorHasCoordinates: null });
+    const load = api.defer('/routes/' + id);
+    load.reply(draft);
+    api.defer('/routes/preview', 'POST').reply(draft);
+    return load;
+  }
+  const first = routeCatalog();
+  api.defer('/routes/catalogue', 'GET', '?page=1&pageSize=10').reply({
+    drafts, pagination: { page: 1, pageSize: 10, total: 1, totalPages: 1 }, totalDrafts: 1,
+  });
+
+  const page = await domHarness(api);
+  const resizeOriginal = Object.getOwnPropertyDescriptor(globalThis, 'ResizeObserver');
+  const scrollOriginal = Object.getOwnPropertyDescriptor(page.dom.window.HTMLElement.prototype, 'scrollIntoView');
+  class TestResizeObserver implements ResizeObserver {
+    disconnect() {}
+    observe() {}
+    unobserve() {}
+  }
+  Object.defineProperty(globalThis, 'ResizeObserver', { configurable: true, value: TestResizeObserver });
+  Object.defineProperty(page.dom.window.HTMLElement.prototype, 'scrollIntoView', { configurable: true, value() {} });
+  try {
+    const { default: HomePage } = await import('../src/app/page');
+    const { document, history, location } = page.dom.window;
+    const params = () => new URLSearchParams(location.search);
+    const openFromAddress = async () => {
+      await page.render(await HomePage({ searchParams: Promise.resolve(Object.fromEntries(params())) }));
+    };
+    history.replaceState(null, '', '/?section=deliveries&view=assigned');
+    const historyLength = history.length;
+    await openFromAddress();
+    await waitFor(() => document.querySelectorAll('nav[aria-label="Delivery views"] button[aria-current="page"]').length > 0, 'assigned delivery navigation');
+    assert.match(document.querySelector('nav[aria-label="Delivery views"] button[aria-current="page"]')?.textContent ?? '', /Assigned/);
+    const routes = document.querySelector<HTMLButtonElement>('button[aria-label="Routes"]');
+    assert.ok(routes);
+    await click(routes);
+    assert.equal(params().get('section'), 'routes');
+    assert.equal(params().get('view'), 'assigned');
+    assert.equal(params().get('routeDraft'), null);
+    await waitFor(() => document.querySelector('[aria-label="Route draft"]') !== null, 'route selector');
+    const selector = document.querySelector('[aria-label="Route draft"]');
+    assert.ok(selector instanceof HTMLButtonElement);
+    await click(selector);
+    const result = () => Array.from(document.querySelectorAll<HTMLElement>('[cmdk-item]')).find((item) => item.textContent?.includes(name));
+    await waitFor(() => result() !== undefined, 'saved route search result');
+    const option = result();
+    assert.ok(option);
+    await act(async () => { option.click(); });
+    await waitFor(() => first.called && params().get('routeDraft') === id, 'selected route and address');
+    assert.equal(history.length, historyLength);
+
+    await page.render(null);
+    const reloaded = routeCatalog();
+    await openFromAddress();
+    await waitFor(() => reloaded.called && document.querySelector('[aria-label="Route draft"]')?.textContent?.includes(name) === true, 'saved route reopened by URL');
+    assert.equal(params().get('routeDraft'), id);
+    await click(button(document, 'New draft'));
+    assert.equal(params().get('section'), 'routes');
+    assert.equal(params().get('routeDraft'), null);
+    assert.equal(history.length, historyLength);
+  } finally {
+    if (resizeOriginal) Object.defineProperty(globalThis, 'ResizeObserver', resizeOriginal); else Reflect.deleteProperty(globalThis, 'ResizeObserver');
+    if (scrollOriginal) Object.defineProperty(page.dom.window.HTMLElement.prototype, 'scrollIntoView', scrollOriginal);
+    else Reflect.deleteProperty(page.dom.window.HTMLElement.prototype, 'scrollIntoView');
+    page.dom.window.history.replaceState(null, '', '/');
+    await page.close();
+  }
+});
+
 void test('delivery header replaces loading labels even when a browser translator has replaced their text nodes', async () => {
   const api = new ApiFixture();
   const pending = api.defer(`/deliveries/${deliveryId}`);
@@ -77,7 +163,7 @@ void test('delivery header replaces loading labels even when a browser translato
   } finally { await page.close(); }
 });
 
-void test('delivery refresh preserves DOM, draft text, scroll, selected tab and expanded sections across revisions', { concurrency: false }, async () => {
+void test('delivery refresh preserves DOM, draft text, scroll and expanded sections across revisions', { concurrency: false }, async () => {
   const api = new ApiFixture();
   const page = await domHarness(api);
   try {
@@ -93,6 +179,7 @@ void test('delivery refresh preserves DOM, draft text, scroll, selected tab and 
     assert.ok(notes instanceof page.dom.window.HTMLTextAreaElement);
     const form = notes.closest('form');
     assert.ok(form);
+    await click(button(panel, 'Overview'));
     await editInput(notes, 'Unsaved operator draft');
     body.scrollTop = 410;
     const sameRevision = api.defer(`/deliveries/${deliveryId}`);
@@ -141,7 +228,10 @@ void test('delivery refresh preserves DOM, draft text, scroll, selected tab and 
     await act(async () => { save.reply(changed); });
     await waitFor(() => hasToast(document, 'Saved'), 'rebased instructions saved');
 
-    await click(button(panel, 'Issues & returns'));
+    const issues = button(panel, 'Issues & returns');
+    assert.equal(issues.getAttribute('aria-expanded'), 'false');
+    await click(issues);
+    assert.equal(issues.getAttribute('aria-expanded'), 'true');
     const registration = Array.from(panel.querySelectorAll('details')).find((entry) => entry.querySelector('summary')?.textContent === 'Register an issue as operator');
     assert.ok(registration);
     registration.open = true;
@@ -153,18 +243,20 @@ void test('delivery refresh preserves DOM, draft text, scroll, selected tab and 
     await click(button(panel, '↻ Refresh'));
     assert.equal(registration.open, true);
     assert.equal(description.isConnected, true);
-    await act(async () => { issueRefresh.reply(detailFixture(5)); });
-    await waitFor(() => panel.querySelector('.panel-meta')?.textContent?.includes('v5') === true, 'issue-tab refresh');
+    await act(async () => { issueRefresh.reply(detailFixture(5, 'DEMO refreshed while viewing issues')); });
+    await waitFor(() => panel.textContent?.includes('DEMO refreshed while viewing issues') === true, 'issue-section refresh');
     assert.equal(registration.isConnected, true);
     assert.equal(registration.open, true);
     assert.equal(description.value, 'Unsaved issue description');
     assert.equal(body.scrollTop, 275);
-    assert.equal(button(panel, 'Issues & returns').classList.contains('active'), true);
+    assert.equal(button(panel, 'Issues & returns'), issues);
+    assert.equal(issues.getAttribute('aria-expanded'), 'true');
     const failed = api.defer(`/deliveries/${deliveryId}`);
     await click(button(panel, '↻ Refresh'));
     await act(async () => { failed.reply({ message: 'DEMO detail unavailable' }, 503); });
     await waitFor(() => panel.querySelector('[role="alert"]')?.textContent?.includes('DEMO detail unavailable') === true, 'detail refresh failure');
     assert.equal(document.querySelector('.panel-body'), body);
+    assert.equal(issues.getAttribute('aria-expanded'), 'true');
     assert.equal(registration.open, true);
     assert.equal(description.value, 'Unsaved issue description');
     assert.equal(body.scrollTop, 275);
@@ -188,6 +280,7 @@ void test('a late refresh cannot overwrite a committed delivery mutation or rese
     assert.ok(notes instanceof page.dom.window.HTMLTextAreaElement);
     const form = notes.closest('form');
     assert.ok(form);
+    await click(button(panel, 'Overview'));
     await editInput(notes, 'Mutation draft');
     const mutation = api.defer(`/deliveries/${deliveryId}/instructions`, 'PATCH');
     await act(async () => { form.dispatchEvent(new page.dom.window.Event('submit', { bubbles: true, cancelable: true })); });
@@ -207,7 +300,7 @@ void test('a late refresh cannot overwrite a committed delivery mutation or rese
     assert.equal(notes.value, 'Mutation draft');
     assert.match(panel.textContent ?? '', /DEMO mutation committed/);
     assert.doesNotMatch(panel.textContent ?? '', /DEMO stale refresh/);
-    assert.match(panel.querySelector('.panel-meta')?.textContent ?? '', /v3/);
+    assert.equal(body.getAttribute('aria-busy'), 'false');
     await waitFor(() => hasToast(document, 'Saved'), 'committed save toast');
     assert.doesNotMatch(form.textContent ?? '', /\bSaved\b/);
     const toaster = document.querySelector('[data-sonner-toaster]');
@@ -450,7 +543,7 @@ void test('source sync reports the import outcome even when the command returns 
   } finally { await page.close(); }
 });
 
-void test('uncertain booking retries retain their receipt and latest data keeps the booked-time draft', { concurrency: false }, async () => {
+void test('primary booking keeps its receipt and time draft when the next action changes', { concurrency: false }, async () => {
   const api = new ApiFixture();
   const page = await domHarness(api);
   const bookingBody = z.object({ version: z.number().int().positive(), requestId: z.uuid(), startsAt: z.iso.datetime({ offset: true }),
@@ -463,8 +556,9 @@ void test('uncertain booking retries retain their receipt and latest data keeps 
     await waitFor(() => document.querySelector('textarea[name="notes"]') !== null, 'loaded delivery');
     const panel = document.querySelector('.delivery-panel');
     assert.ok(panel);
-    await click(button(panel, 'Visits & tasks'));
-    const bookingForm = await openVisitBooking(document);
+    const primaryAction = panel.querySelector('[data-drawer-primary="book"]');
+    assert.ok(primaryAction);
+    const bookingForm = await openVisitBooking(document, primaryAction);
     const bookingDialog = dialogWithTitle(document, 'Book a new appointment');
     const start = bookingForm.querySelector('input[data-booking-field="startsAt"]');
     assert.ok(start instanceof page.dom.window.HTMLInputElement);
@@ -507,6 +601,7 @@ void test('uncertain booking retries retain their receipt and latest data keeps 
     await render(1);
     await act(async () => { refreshResponse.reply(refreshed); });
     await waitFor(() => bookingForm.textContent?.includes('Use latest data') === true, 'new server revision and preserved old draft');
+    assert.equal(panel.querySelector('[data-drawer-primary="assign"]'), primaryAction);
     assert.equal(start.isConnected, true);
     assert.equal(start.value, '2026-11-05T09:00');
     await click(button(bookingForm, 'Use latest data'));

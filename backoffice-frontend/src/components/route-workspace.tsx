@@ -11,10 +11,10 @@ import { Card } from './ui/card';
 import { GeocodingAttribution } from './delivery-geocoding';
 import { DemoPointLabel } from './demo-point-label';
 
-export function RouteWorkspace({ name, resources, points, jobs, preview, stale, proposed, canCompare, onProposed, selectedKey, onSelect, onMove, onReorder, onOpenDelivery, readOnly = false, roadLoading = false, routeVersion }: {
+export function RouteWorkspace({ name, resources, points, jobs, preview, stale, proposed, canCompare, onProposed, selectedKey, onSelect, onMove, onReorder, onOpenDelivery, readOnly = false, roadLoading = false, routeVersion, showStopList = true }: {
   name: string; resources: string; points: RouteCanvasPoint[]; jobs: ReadonlyMap<string, RouteJob>; preview?: RoutePreview; stale: boolean;
   proposed: boolean; canCompare: boolean; onProposed?: (value: boolean) => void; selectedKey: string; onSelect: (key: string) => void;
-  onMove?: (index: number, direction: -1 | 1) => void; onReorder?: (fromId: string, toId: string) => void; onOpenDelivery?: (id: string) => void; readOnly?: boolean; roadLoading?: boolean; routeVersion?: number;
+  onMove?: (index: number, direction: -1 | 1) => void; onReorder?: (fromId: string, toId: string) => void; onOpenDelivery?: (id: string) => void; readOnly?: boolean; roadLoading?: boolean; routeVersion?: number; showStopList?: boolean;
 }) {
   const t = useTranslations('routes');
   const check = useTranslations('routeChecks');
@@ -47,9 +47,10 @@ export function RouteWorkspace({ name, resources, points, jobs, preview, stale, 
         { label: t('estimatedReturn'), value: time(timeline?.returnAt) },
       ].map(({ label, value }) => <div key={label} className="border-r border-border px-4 py-3 last:border-r-0"><dt className="text-xs text-muted-foreground">{label}</dt><dd className="mt-1 font-mono text-base font-semibold tabular-nums">{value}</dd></div>)}
     </dl>
+    {!showStopList && proposed ? <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">{t('proposedPreviewHelp')}</p> : null}
     {stale && preview ? <p role="status" className="border-b border-border bg-warning px-4 py-2 text-xs text-warning-foreground">{t('previousTimeline')}</p> : null}
-    <div className="grid min-w-0 xl:grid-cols-[minmax(0,1.6fr)_minmax(20rem,1fr)]">
-      <div className="min-w-0 border-b border-border xl:border-r xl:border-b-0"><RouteWorkspaceMap points={points} selectedKey={selectedKey} onSelect={onSelect} road={stale ? null : preview?.road} roadLoading={roadLoading} routeVersion={routeVersion} />
+    <div className={showStopList ? "grid min-w-0 xl:grid-cols-[minmax(0,1.6fr)_minmax(20rem,1fr)]" : "min-w-0"}>
+      <div className={showStopList ? "min-w-0 border-b border-border xl:border-r xl:border-b-0" : "min-w-0"}><RouteWorkspaceMap points={points} selectedKey={selectedKey} onSelect={onSelect} road={stale ? null : preview?.road} roadLoading={roadLoading} routeVersion={routeVersion} />
         <section className="grid min-h-24 gap-2 border-t border-border px-4 py-3" aria-label={t('selectedStop')}>
           {selected ? <><div className="flex flex-wrap items-start justify-between gap-2"><div className="min-w-0"><h3 className="break-words text-sm font-semibold">{selectedJob?.customerName || selected.label}</h3>
             <p className="mt-1 break-words text-xs text-muted-foreground">{selectedJob ? [selectedJob.address, selectedJob.city, selectedJob.pickingName].filter(Boolean).join(' · ') : selected.label}</p></div>
@@ -61,7 +62,7 @@ export function RouteWorkspace({ name, resources, points, jobs, preview, stale, 
             {!selected.point ? <p className="text-xs text-warning-foreground">{t('selectedMissingPoint')}</p> : null}</> : <p className="text-xs text-muted-foreground">{t('selectStopHint')}</p>}
         </section>
       </div>
-      <section className="min-w-0" aria-label={t('stopSchedule')}>
+      {showStopList ? <section className="min-w-0" aria-label={t('stopSchedule')}>
         <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3"><h3 className="text-sm font-semibold">{t('stopSchedule')}</h3><span className="text-xs text-muted-foreground">{check('eta')} / {check('finish')}</span></div>
         {!readOnly ? <p className="border-b border-border px-4 py-2 text-xs text-muted-foreground">{t(proposed ? 'proposedPreviewHelp' : 'reorderHelp')}</p> : null}
         <ol className="max-h-[660px] overflow-y-auto overscroll-contain" aria-label={t('stops')}>
@@ -92,7 +93,7 @@ export function RouteWorkspace({ name, resources, points, jobs, preview, stale, 
           })}
         </ol>
         {!stops.length ? <p className="p-4 text-sm text-muted-foreground">{t('emptyStops')}</p> : null}
-      </section>
+      </section> : null}
     </div>
     {!stale && preview?.feasibility?.findings.length ? <div className="grid gap-1 border-t border-border bg-warning px-4 py-3 text-xs text-warning-foreground" role="status">{preview.feasibility.findings.slice(0, 4).map((finding, index) => <p key={`${finding.code}-${index}`}>⚠ {finding.message}</p>)}</div> : null}
   </Card>;

@@ -28,12 +28,17 @@ export function ChoiceGroup({ label, children }: { label: string; children: Reac
 }
 
 type FormSnapshot = string | number | undefined;
+type SubmitAction = 'primary' | 'alternate';
 
-export function ActionForm({ onSubmit, children, submitLabel, successMessage, secondary = false, disabled = false, submitDisabled = false, dataVersion, dataScope, onResetDraft, onRebaseDraft, followLatestWhenUntouched = false, resetAfterSave = false }: {
-  onSubmit: (data: FormData) => Promise<void | number>;
+export function ActionForm({ onSubmit, children, submitLabel, alternateSubmitLabel, actionsClassName, actionsContent, successMessage, showSubmissionError = false, secondary = false, disabled = false, submitDisabled = false, dataVersion, dataScope, onResetDraft, onRebaseDraft, followLatestWhenUntouched = false, resetAfterSave = false }: {
+  onSubmit: (data: FormData, action: SubmitAction) => Promise<void | number>;
   children: ReactNode;
   submitLabel: string;
-  successMessage?: string;
+  alternateSubmitLabel?: string;
+  actionsClassName?: string;
+  actionsContent?: ReactNode;
+  successMessage?: string | false;
+  showSubmissionError?: boolean;
   secondary?: boolean;
   disabled?: boolean;
   submitDisabled?: boolean;
@@ -48,7 +53,8 @@ export function ActionForm({ onSubmit, children, submitLabel, successMessage, se
 }) {
   const t = useTranslations('common');
   const locale = useLocale();
-  const [saving, setSaving] = useState(false);
+  const [savingAction, setSavingAction] = useState<SubmitAction | null>(null);
+  const saving = savingAction !== null;
   const [error, setError] = useState<{ kind: 'stale' } | { kind: 'submission'; failure: unknown } | null>(null);
   const currentSnapshot = dataScope ?? dataVersion;
   const [draft, setDraft] = useState<{ snapshot: FormSnapshot; savedVersion?: number }>(() => ({
@@ -85,35 +91,47 @@ export function ActionForm({ onSubmit, children, submitLabel, successMessage, se
     if (submitting.current) return;
     if (stale) { setError({ kind: 'stale' }); return; }
     if (disabled || submitDisabled) return;
+    const submitter = 'submitter' in event.nativeEvent ? event.nativeEvent.submitter : null;
+    const action = alternateSubmitLabel && submitter instanceof HTMLButtonElement && submitter.name === 'alternateSubmit' ? 'alternate' : 'primary';
     const data = new FormData(event.currentTarget);
     submitting.current = true;
-    setSaving(true); setError(null);
+    setSavingAction(action); setError(null);
     try {
-      const savedVersion = await onSubmit(data);
+      const savedVersion = await onSubmit(data, action);
       if (dataScope !== undefined && typeof savedVersion === 'number') {
         setDraft((previous) => ({ ...previous, savedVersion }));
       } else if (followLatestWhenUntouched) setDraft({ snapshot: undefined });
       else if (typeof savedVersion === 'number') setDraft({ snapshot: savedVersion });
       if (resetAfterSave) setResetCount((value) => value + 1);
-      toast.success(successMessage ?? t('saved'));
+      if (successMessage !== false) toast.success(successMessage ?? t('saved'));
     } catch (failure) {
-      if (failure instanceof TypeError || (failure instanceof ApiError && ![400, 401, 409, 422].includes(failure.status))) {
+      if (!showSubmissionError && (failure instanceof TypeError || (failure instanceof ApiError && ![400, 401, 409, 422].includes(failure.status)))) {
         toast.error(errorMessage(failure, locale));
       } else {
         setError({ kind: 'submission', failure });
       }
     } finally {
       submitting.current = false;
-      setSaving(false);
+      setSavingAction(null);
     }
   }
   const fieldKey = dataScope === undefined && followLatestWhenUntouched ? `${resetCount}:${formSnapshot}` : resetCount;
+  const notices = <>
+    {stale ? <Notice>{t('newerRecord')} <Button type="button" variant="outline" disabled={saving} onClick={useLatest}>{t('latestData')}</Button></Notice> : null}
+    {error ? <Notice tone="error">{error.kind === 'stale' ? t('changedBeforeSave') : errorMessage(error.failure, locale)}</Notice> : null}
+  </>;
+  const actions = <div className={alternateSubmitLabel ? 'form-actions flex-wrap' : 'form-actions'}>
+    {actionsContent}
+    <Button variant={secondary ? 'outline' : 'default'} disabled={saving || disabled || submitDisabled} type="submit">{savingAction === 'primary' ? t('saving') : submitLabel}</Button>
+    {alternateSubmitLabel ? <Button name="alternateSubmit" variant="outline" disabled={saving || disabled || submitDisabled} type="submit">
+      {savingAction === 'alternate' ? t('saving') : alternateSubmitLabel}
+    </Button> : null}
+  </div>;
+
   return <form onSubmit={(event) => { void submit(event); }} className="action-form">
     <fieldset key={fieldKey} disabled={saving || disabled}
       onChangeCapture={followLatestWhenUntouched ? retainDraftSnapshot : undefined}>{children}</fieldset>
-    {stale ? <Notice>{t('newerRecord')} <Button type="button" variant="outline" disabled={saving} onClick={useLatest}>{t('latestData')}</Button></Notice> : null}
-    {error ? <Notice tone="error">{error.kind === 'stale' ? t('changedBeforeSave') : errorMessage(error.failure, locale)}</Notice> : null}
-    <div className="form-actions"><Button variant={secondary ? 'outline' : 'default'} disabled={saving || disabled || submitDisabled} type="submit">{saving ? t('saving') : submitLabel}</Button></div>
+    {actionsClassName ? <div className={actionsClassName}>{notices}{actions}</div> : <>{notices}{actions}</>}
   </form>;
 }
 

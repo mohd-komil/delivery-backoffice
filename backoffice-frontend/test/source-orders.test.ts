@@ -24,6 +24,8 @@ void test('delivery overview, issue choices and document choices show all orders
   const page = await domHarness(api);
   try {
     const { DeliveryPanel } = await import('../src/components/delivery-panel'); await page.render(createElement(DeliveryPanel, { id: api.detail.delivery.id, user, onClose: () => undefined, onChanged: () => undefined })); const doc = page.dom.window.document;
+    await waitFor(() => doc.querySelector('.delivery-drawer-content') !== null, 'loaded delivery');
+    await click(button(doc, 'Overview'));
     await waitFor(() => doc.querySelectorAll('.product-row').length === 2, 'multi-order overview'); assert.match(doc.querySelector('.panel-header')?.textContent ?? '', /DEMO\/SO\/FIRST, DEMO\/SO\/SECOND/); assert.match(doc.querySelectorAll('.product-row')[1]?.textContent ?? '', /DEMO\/SO\/SECOND/);
     await click(button(doc, 'Issues & returns')); const labels = Array.from(doc.querySelectorAll('input[name="itemIds"]')).map((input) => input.parentElement?.textContent); assert.match(labels[1] ?? '', /DEMO\/SO\/SECOND · line 20/);
     await click(button(doc, 'Documents & evidence')); const choices = Array.from(doc.querySelectorAll('select[name="itemId"] option')).map((option) => option.textContent); assert.match(choices[2] ?? '', /DEMO\/SO\/SECOND · line 20/);
@@ -65,13 +67,15 @@ void test('line service changes target the order line even when both lines have 
     const { DeliveryPanel } = await import('../src/components/delivery-panel');
     await page.render(createElement(DeliveryPanel, { id: api.detail.delivery.id, user, onClose: () => undefined, onChanged: () => undefined }));
     const doc = page.dom.window.document;
+    await waitFor(() => doc.querySelector('.delivery-drawer-content') !== null, 'loaded delivery');
+    await click(button(doc, 'Overview'));
     await waitFor(() => doc.querySelectorAll('.product-row').length === 2, 'service rows');
     const [first, second] = doc.querySelectorAll('.product-row');
     assert.ok(first && second);
     assert.match(first.textContent ?? '', /DEMO\/SO\/FIRST.*Service protected by recorded or planned work/s);
     assert.deepEqual(operationQuantities(first, 'Delivery'), { Required: '2', Done: '1', Reserved: '0', Remaining: '1' });
     assert.deepEqual(operationQuantities(first, 'Installation'), { Required: '2', Done: '0', Reserved: '0', Remaining: '2' });
-    assert.equal(first.querySelector('button'), null, 'Recorded work locks the first line');
+    assert.equal(first.querySelectorAll('button[aria-label^="Edit line service ·"]').length, 0, 'Recorded work locks the first line service');
     assert.match(second.textContent ?? '', /DEMO\/SO\/SECOND/);
     assert.deepEqual(operationQuantities(second, 'Collection'), { Required: '2', Done: '0', Reserved: '0', Remaining: '2' });
     await click(button(second, 'Edit line service'));

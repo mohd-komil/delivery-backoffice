@@ -1,14 +1,17 @@
 'use client';
 
-import { useId } from 'react';
+import { useId, type MouseEvent } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
-import type { DeliveryList, View } from '@/lib/contracts';
+import type { DeliveryFocus, DeliveryList, DeliveryTab, View } from '@/lib/contracts';
+import { deliveryPageHref } from '@/lib/delivery-page-navigation';
+import { canOpenInboxPlan } from '@/lib/inbox-planning-sequence';
 import { sourceOrders, sourceServiceLabel, sourceStateLabel } from '@/lib/source';
 import { formatDateTime } from '@/lib/time';
+import { cn } from '@/lib/utils';
 import { deliveryServiceLabel, deliveryServicePlanSummary, deliveryStatusLabel, ProgressBadge } from './delivery-detail-presentation';
 import { DataTable, type DataTablePagination } from './ui/data-table';
 import { WorkEstimateProvenance } from './delivery-work-time';
-import { Button } from './ui/button';
+import { Button, buttonVariants } from './ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip';
 
 type ListItem = DeliveryList['items'][number];
@@ -25,8 +28,16 @@ function historicalVisits(delivery: ListItem, completedOnly = false): DisplayVis
     }));
 }
 
-export function DeliveryListTable({ items, selected, onOpen, onUpload, pagination, view = 'inbox', includeHistory = false }: {
-  items: DeliveryList['items']; selected: string | null; onOpen: (id: string) => void; pagination?: DataTablePagination;
+function openInWorkspace(event: MouseEvent<HTMLAnchorElement>, open: () => void) {
+  if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  open();
+}
+
+export function DeliveryListTable({ items, selected, onOpen, onPlan, onPrepareRoute, onUpload, pagination, view = 'inbox', includeHistory = false }: {
+  items: DeliveryList['items']; selected: string | null; onOpen: (id: string, tab?: DeliveryTab, focus?: DeliveryFocus) => void; pagination?: DataTablePagination;
+  onPlan?: (id: string) => void;
+  onPrepareRoute?: (id: string) => void;
   onUpload?: (id: string) => void;
   view?: View; includeHistory?: boolean;
 }) {
@@ -40,6 +51,7 @@ export function DeliveryListTable({ items, selected, onOpen, onUpload, paginatio
   const inbox = view === 'inbox';
   const completed = view === 'completed';
   const supportsHistory = view === 'partially_completed' || view === 'return_required' || view === 'issues';
+  const listQuery = new URLSearchParams({ view }).toString();
 
   return <TooltipProvider delayDuration={250}><div className="min-w-0 space-y-2">
     <DataTable className="delivery-table min-w-[1000px]" containerClassName="relative" caption={labels('caption')} pagination={pagination}
@@ -57,8 +69,19 @@ export function DeliveryListTable({ items, selected, onOpen, onUpload, paginatio
           const showHistory = supportsHistory && (includeHistory || activeVisits.length === 0);
           const visits = completed || showHistory ? historicalVisits(delivery, completed) : activeVisits;
           const crews = [...new Map(visits.flatMap((visit) => visit.crews.map((crew) => [crew.id, crew] as const))).values()];
+          const plan = inbox && onPlan && canOpenInboxPlan(delivery) ? onPlan : null;
+          const latestResult = completed ? delivery.appointments.flatMap((visit) => visit.results)
+            .sort((first, second) => Date.parse(second.receivedAt) - Date.parse(first.receivedAt))[0] : undefined;
+          const showInboxBlocker = inbox && onPlan && !delivery.completedAt && !plan;
+          const issue = view === 'issues' || showInboxBlocker ? delivery.issues.find((entry) => entry.status === 'open') : undefined;
+          const shortcut: { tab: DeliveryTab; focus?: DeliveryFocus; label: string; reason?: string } | null = showInboxBlocker && delivery.sourceReview
+            ? { tab: 'overview', label: t('reviewSource'), reason: labels('sourceReviewBlocked') }
+            : latestResult ? { tab: 'history', focus: { appointmentId: latestResult.appointmentId, resultId: latestResult.id, issueId: null, sourceLineId: null }, label: labels('reviewReport') }
+              : issue ? { tab: 'issues', focus: { issueId: issue.id, appointmentId: issue.appointmentId ?? null, sourceLineId: null }, label: labels('reviewIssue'), reason: showInboxBlocker ? labels('openIssueBlocked') : undefined }
+                : null;
+          const overviewHref = deliveryPageHref({ id: delivery.id, tab: 'overview' }, listQuery);
           return <tr key={delivery.id} className={selected === delivery.id ? 'row-selected' : ''}>
-            <td className="min-w-40"><button className="reference" onClick={() => onOpen(delivery.id)}>{source.pickingName}</button><span className="cell-sub max-w-56 break-words">{sourceOrders(source).map((order) => order.name).join(', ')} · {t('productLines', { count: source.items.length })}</span></td>
+            <td className="min-w-40"><a className="reference" href={overviewHref} onClick={(event) => openInWorkspace(event, () => onOpen(delivery.id))}>{source.pickingName}</a><span className="cell-sub max-w-56 break-words">{sourceOrders(source).map((order) => order.name).join(', ')} · {t('productLines', { count: source.items.length })}</span></td>
             <td className="min-w-48 max-w-64 break-words">
               <strong>{source.customer.name}</strong>
               {source.customer.address ? <span className="cell-sub">{source.customer.address}</span> : null}
@@ -81,7 +104,23 @@ export function DeliveryListTable({ items, selected, onOpen, onUpload, paginatio
               : <ScheduledVisits visits={visits} hasPlanning={Boolean(planning)} showHistory={showHistory} />}</td>
             <td className="min-w-44 max-w-52"><RemainingWork planning={planning} /></td>
             <td className="min-w-28"><span className={delivery.sourceReview || delivery.sourceChanged ? 'badge warning' : 'badge success'}>{t(delivery.sourceReview ? 'reviewSource' : delivery.sourceChanged ? 'sourceChanged' : 'imported')}</span><span className="cell-sub">Odoo · {sourceStateLabel(source.sourceState, locale)}</span></td>
-            <td><div className="flex flex-col items-start gap-2"><button className="icon-button" aria-label={t('openDelivery', { name: source.pickingName })} onClick={() => onOpen(delivery.id)}>↗</button>
+            <td><div className={cn('flex flex-col gap-2', plan ? 'items-stretch' : 'items-start')}>
+              {plan ? <>
+                <a className={buttonVariants({ size: 'sm' })} aria-label={labels('planDelivery', { name: source.pickingName })}
+                  href={deliveryPageHref({ id: delivery.id, tab: 'visits', openBooking: true }, listQuery)}
+                  onClick={(event) => openInWorkspace(event, () => plan(delivery.id))}>{labels('plan')}</a>
+                {onPrepareRoute ? <a className={cn(buttonVariants({ size: 'sm', variant: 'ghost' }), 'h-auto min-h-8 whitespace-normal text-foreground underline-offset-4 hover:underline')}
+                  aria-label={labels('prepareRouteFor', { name: source.pickingName })}
+                  href={deliveryPageHref({ id: delivery.id, tab: 'overview', openNearbyWork: true }, listQuery)}
+                  onClick={(event) => openInWorkspace(event, () => onPrepareRoute(delivery.id))}>{labels('prepareRoute')}</a> : null}
+              </> : shortcut ? <>
+                {shortcut.reason ? <p className="max-w-40 text-xs text-muted-foreground">{shortcut.reason}</p> : null}
+                <a className={buttonVariants({ size: 'sm', variant: 'outline' })}
+                  href={deliveryPageHref({ id: delivery.id, tab: shortcut.tab, focus: shortcut.focus }, listQuery)}
+                  onClick={(event) => openInWorkspace(event, () => onOpen(delivery.id, shortcut.tab, shortcut.focus))}>{shortcut.label}</a>
+              </>
+                  : <a className="icon-button" aria-label={t('openDelivery', { name: source.pickingName })} href={overviewHref}
+                    onClick={(event) => openInWorkspace(event, () => onOpen(delivery.id))}>↗</a>}
               {onUpload && !delivery.completedAt ? <Button size="sm" variant="outline" className="whitespace-nowrap" aria-label={uploads('action', { name: source.pickingName })} onClick={() => onUpload(delivery.id)}>{uploads('title')}</Button> : null}
             </div></td>
           </tr>;

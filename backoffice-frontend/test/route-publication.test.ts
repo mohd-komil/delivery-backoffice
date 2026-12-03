@@ -55,6 +55,52 @@ async function prepare(page: Awaited<ReturnType<typeof domHarness>>) {
   return quantity;
 }
 
+void test('publication readiness identifies both missing fields and moves focus to the matching controls', async () => {
+  const alternate = participantSchema.parse({ ...person, id: '91000000-0000-4000-8000-000000000007',
+    name: 'DEMO Anna Rossi', firstName: 'Anna' });
+  assert.ok(route.planning);
+  const draft = { ...route, planning: { ...route.planning, participantIds: [person.id, alternate.id] } };
+  const api = new ApiFixture();
+  api.templates = [template];
+  api.defer('/routes/publication-capability').reply({ enabled: true, reason: null });
+  const page = await domHarness(api);
+  try {
+    const { RoutePublication } = await import('../src/components/route-publication');
+    await page.render(createElement(RoutePublication, { route: draft, dirty: false, revision: 0,
+      participants: [person, alternate], onPublished: () => undefined }));
+    await click(button(page.container, 'Prepare publication'));
+    await waitFor(() => /0 of 1 stops? prepared/.test(page.container.textContent ?? ''), 'publication readiness');
+    const reviewButton = button(page.container, 'Review publication');
+    assert.equal(reviewButton.disabled, true);
+
+    const responsibleField = Array.from(page.container.querySelectorAll('label'))
+      .find((label) => label.firstElementChild?.textContent === 'Responsible participant');
+    const visibleResponsible = responsibleField?.querySelector('button[role="combobox"]');
+    const nativeResponsible = responsibleField?.querySelector('select[data-combobox-native]');
+    const tasks = Array.from(page.container.querySelectorAll('fieldset'))
+      .find((fieldset) => fieldset.querySelector(':scope > legend')?.textContent === 'Tasks for this visit');
+    assert.ok(visibleResponsible instanceof HTMLButtonElement && nativeResponsible instanceof HTMLSelectElement && tasks);
+    const { document } = page.dom.window;
+    await click(button(page.container, 'Choose a responsible person.'));
+    assert.equal(document.activeElement, visibleResponsible);
+    await click(button(page.container, 'Select at least one task template.'));
+    assert.equal(document.activeElement, tasks);
+    assert.ok(api.calls.every(({ method }) => method === 'GET'));
+
+    await act(async () => {
+      nativeResponsible.value = person.id;
+      nativeResponsible.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    assert.match(page.container.textContent ?? '', /0 of 1 stops? prepared/);
+    assert.equal(reviewButton.disabled, true);
+    assert.doesNotMatch(page.container.textContent ?? '', /Choose a responsible person\./);
+    await toggle(checkbox(tasks, template.title));
+    assert.match(page.container.textContent ?? '', /1 of 1 stops? prepared/);
+    assert.equal(reviewButton.disabled, false);
+    assert.ok(api.calls.every(({ method }) => method === 'GET'));
+  } finally { await page.close(); }
+});
+
 void test('publication review selects exact work and preserves inputs on Refresh while the stand remains gated', async () => {
   const api = new ApiFixture(); api.templates = [template];
   api.defer('/routes/publication-capability').reply({ enabled: false, reason: 'Lifecycle controls pending' });

@@ -12,7 +12,7 @@ const destinationSchema = z.object({
   country: z.string().nullable(),
 });
 const remainingQuantitySchema = z.number().int().nonnegative();
-const serviceSchema = z.enum(['delivery_only', 'delivery_installation', 'installation_only', 'collection_only']);
+const serviceSchema = z.enum(['delivery_only', 'delivery_installation', 'installation_only', 'collection_only', 'delivery_installation_collection']);
 const serviceWorkSchema = z.object({
   service: serviceSchema.nullable(),
   remainingDeliveryMilli: remainingQuantitySchema,

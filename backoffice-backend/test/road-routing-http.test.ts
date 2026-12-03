@@ -7,6 +7,7 @@ import { RoadRouting } from '../src/routing/roads';
 import { encodeRoadPolyline } from '../src/routing/road-geometry';
 import { RouteDetailSchema, RoutePreviewSchema, RouteSuggestionSchema } from '../src/routing/http-contracts';
 import { RouteAmendReviewSchema, RouteOperationsSchema, RouteRevisionSchema } from '../src/routing/lifecycle-contracts';
+import { CrewRouteSchema } from '../src/routing/crew-route-contracts';
 import { EntranceResponseSchema } from '../src/routing/entrances';
 import { PublicationReviewSchema, PublicationSummarySchema } from '../src/routing/publication-contracts';
 import { CrewVisitDetailSchema } from '../src/crew/contracts';
@@ -64,7 +65,7 @@ void test('local roads cross authenticated preview, publication, Crew snapshots 
     const revision = RouteRevisionSchema.parse(await h.ok(`/routes/${route.id}/revisions/1`));
     assert.equal(revision.data.review.road?.status, 'ready');
     const beforeReads = calls;
-    const state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: fixture.cookie }));
+    const state = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: fixture.cookie }));
     assert.equal(state.road?.status, 'ready');
     if (state.road?.status !== 'ready') throw new Error('Expected frozen published road');
     assert.equal(state.road.routeVersion, state.version);
@@ -74,17 +75,18 @@ void test('local roads cross authenticated preview, publication, Crew snapshots 
     const entrance = EntranceResponseSchema.parse(await h.ok(`/deliveries/${first.id}/entrance`));
     await h.ok(`/deliveries/${first.id}/entrance`, { method: 'PATCH', body: { addressKey: entrance.addressKey,
       deliveryVersion: entrance.deliveryVersion, version: null, point: { latitude: 37.501, longitude: 15.086 }, confirmed: true } });
-    const afterEntrance = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: fixture.cookie }));
+    const afterEntrance = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: fixture.cookie }));
     assert.notDeepEqual(afterEntrance.stops[0]?.entrance, state.stops[0]?.entrance);
     assert.equal(afterEntrance.road?.status, 'unavailable', 'A changed entrance must not mix fresh point metadata with the frozen road');
     assert.equal(afterEntrance.capabilities.departBlockerCode, 'ROUTE_ROAD_REVIEW_REQUIRED');
-    assert.deepEqual(afterEntrance.review.road, revision.data.review.road, 'Original road evidence remains in the versioned publication');
+    const afterEntranceOperations = RouteOperationsSchema.parse(await h.ok(`/routes/${route.id}/operations`));
+    assert.deepEqual(afterEntranceOperations.review.road, revision.data.review.road, 'Original road evidence remains in the versioned publication');
     const blockedDeparture = await h.request(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: fixture.cookie,
       body: { version: state.version, requestId: randomUUID() } });
     assert.equal(blockedDeparture.status, 409);
     assert.equal(z.object({ code: z.string() }).parse(blockedDeparture.data).code, 'ROUTE_ROAD_REVIEW_REQUIRED');
     const command = { version: state.version, reason: 'Review changed entrance and the street route', confirmNotDeparted: true, confirmNotLoaded: true,
-      plan: afterEntrance.draft, responsibleParticipants: state.stops.map(({ appointmentId }) => ({ appointmentId, participantId: fixture.participant.id })) };
+      plan: afterEntranceOperations.draft, responsibleParticipants: state.stops.map(({ appointmentId }) => ({ appointmentId, participantId: fixture.participant.id })) };
     const review = RouteAmendReviewSchema.parse(await h.ok(`/routes/${route.id}/amend-review`, { method: 'POST', body: command }));
     const amended = RouteOperationsSchema.parse(await h.ok(`/routes/${route.id}/amend`, { method: 'POST', body: { ...command,
       requestId: randomUUID(), fingerprint: review.fingerprint, acknowledgeEstimates: true } }));
@@ -98,13 +100,13 @@ void test('local roads cross authenticated preview, publication, Crew snapshots 
     assert.equal(failed.timeline.travelMinutes, null, 'A failed road provider must never silently become a straight-line travel estimate');
     assert.equal(failed.feasibility.status, 'insufficient_data');
     assert.ok(failed.feasibility.findings.some(({ code }) => code === 'road_unavailable'));
-    const retained = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: fixture.cookie }));
+    const retained = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: fixture.cookie }));
     assert.equal(retained.version, amended.version);
-    assert.deepEqual(retained.road, amended.road, 'Provider outage does not rewrite published execution facts or roads');
+    assert.deepEqual(retained.road, CrewRouteSchema.parse(amended).road, 'Provider outage does not rewrite published execution facts or roads');
     const firstStop = retained.stops[0]; assert.ok(firstStop);
     await h.confirm(firstStop.deliveryId, firstStop.appointmentId);
     const beforeDepart = calls;
-    const departed = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: fixture.cookie,
+    const departed = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}/depart`, { method: 'POST', cookie: fixture.cookie,
       body: { version: retained.version, requestId: randomUUID() } }));
     assert.equal(departed.status, 'in_progress');
     assert.equal(calls, beforeDepart, 'Departure reuses its matching reviewed road even after cache expiry and service outage');
@@ -112,9 +114,9 @@ void test('local roads cross authenticated preview, publication, Crew snapshots 
     const activeEntrance = EntranceResponseSchema.parse(await h.ok(`/deliveries/${first.id}/entrance`));
     await h.ok(`/deliveries/${first.id}/entrance`, { method: 'PATCH', body: { addressKey: activeEntrance.addressKey,
       deliveryVersion: activeEntrance.deliveryVersion, version: activeEntrance.entrance?.version ?? null, point: { latitude: 37.502, longitude: 15.087 }, confirmed: true } });
-    const corrected = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: fixture.cookie }));
+    const corrected = CrewRouteSchema.parse(await h.ok(`/crew/routes/${route.id}`, { cookie: fixture.cookie }));
     assert.equal(corrected.road?.status, 'unavailable');
-    assert.deepEqual(corrected.stops[0]?.entrance, { latitude: 37.502, longitude: 15.087, addressKey: activeEntrance.addressKey });
+    assert.deepEqual(corrected.stops[0]?.entrance, { latitude: 37.502, longitude: 15.087 });
     assert.equal(corrected.stops[0]?.canStart, true, 'A correction during execution must not introduce an unsupported in-progress amendment requirement');
     assert.equal((await h.start(firstStop.appointmentId, fixture.cookie)).status, 'in_progress');
     const outsider = await h.person('Outside road access');
@@ -213,10 +215,11 @@ void test('reviewed manual travel remains publishable with acknowledgement when 
       const published = PublicationSummarySchema.parse(await h.ok(`/routes/${saved.id}/publish`, { method: 'POST', body: {
         ...command, acknowledgeEstimates: true, requestId: randomUUID(),
       } }));
-      const state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${published.id}`, { cookie: fixture.cookie }));
-      assert.equal(state.review.road?.status, expectedStatus);
+      const state = CrewRouteSchema.parse(await h.ok(`/crew/routes/${published.id}`, { cookie: fixture.cookie }));
+      const operations = RouteOperationsSchema.parse(await h.ok(`/routes/${published.id}/operations`));
+      assert.equal(operations.review.road?.status, expectedStatus);
       assert.equal(state.road?.status, expectedStatus);
-      assert.equal(state.review.timeline.travelMinutes, 16);
+      assert.equal(operations.review.timeline.travelMinutes, 16);
       const pending = CrewVisitDetailSchema.parse(await h.ok(`/crew/visits/${state.stops[0]?.appointmentId}`, { cookie: fixture.cookie }));
       assert.equal(pending.status, 'booked');
     }

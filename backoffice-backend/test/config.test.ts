@@ -289,7 +289,7 @@ void test('Crew LAN approval rejects public, ambiguous and non-origin URLs', () 
     'http://169.254.1.1:3032', 'http://255.255.255.255:3032',
     'http://crew.local:3032', 'http://remote.example:3032', 'http://[fd00::1]:3032',
     'http://172.20.10.2', 'http://172.20.10.2:3030', 'http://172.20.10.2:3002',
-    'https://172.20.10.2:3032', 'ftp://172.20.10.2:3032',
+    'ftp://172.20.10.2:3032',
     'http://172.20.10.2:3032/', 'http://172.20.10.2:3032/visits',
     'http://172.20.10.2:3032?test=1', 'http://172.20.10.2:3032#fragment',
     'http://user@172.20.10.2:3032', 'http://user:password@172.20.10.2:3032',
@@ -302,6 +302,24 @@ void test('Crew LAN approval rejects public, ambiguous and non-origin URLs', () 
       assert.throws(() => parseEnvironment({ ...odooEnvironment(), [key]: origin }), `${key}: ${origin}`);
     }
   }
+  assert.throws(() => parseEnvironment({ ...odooEnvironment(), CREW_LAN_ORIGIN: 'https://172.20.10.2:3032' }));
+});
+
+void test('Crew can use a single exact HTTPS origin without the Odoo integration', () => {
+  for (const origin of ['https://127.0.0.1:3442', 'https://localhost:3002', 'https://crew.example.test', 'https://192.168.1.10:3032']) {
+    assert.equal(parseEnvironment({ ...environment(), CREW_FRONTEND_ORIGIN: origin }).CREW_FRONTEND_ORIGIN, origin);
+  }
+  for (const origin of [
+    'https://*.example.test', 'https://crew.example.test.', 'https://0.0.0.0:3442', 'https://[::]:3442',
+    'https://crew.example.test:0', 'https://crew.example.test:443', 'https://crew.example.test/',
+    'https://crew.example.test/path', 'https://crew.example.test?query=value', 'https://crew.example.test#fragment',
+    'https://credentials@crew.example.test', ' https://crew.example.test', 'https://CREW.example.test', 'http://crew.example.test',
+  ]) {
+    assert.throws(() => parseEnvironment({ ...environment(), CREW_FRONTEND_ORIGIN: origin }), origin);
+  }
+  assert.throws(() => parseEnvironment({
+    ...odooEnvironment(), CREW_FRONTEND_ORIGIN: 'https://crew.example.test', CREW_LAN_ORIGIN: 'http://192.168.1.10:3032',
+  }));
 });
 
 void test('config/applicationUrl share the explicitly selected Docker runtime without changing NODE_ENV policy', { concurrency: false }, () => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { apiRequest } from '@/lib/api';
 import { confirmationEmailSchema, type ConfirmationEmail } from '@/lib/customer-confirmation';
@@ -11,6 +11,8 @@ import { DeliveryDetailCard } from './delivery-detail-card';
 import { VisitConfirmationBadge } from './visit-confirmation-badge';
 import { ActionForm } from './ui';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './ui/accordion';
+import { Button } from './ui/button';
+import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger, useDialogState } from './ui/dialog';
 
 export function VisitCustomerConfirmation({ appointment, deliveryId, version, refreshKey, onConfirm, onResend, onConfirmed, compact = false }: {
   appointment: Appointment; deliveryId?: string; version?: number; refreshKey?: number;
@@ -76,9 +78,7 @@ export function VisitCustomerConfirmation({ appointment, deliveryId, version, re
     {email?.nextRetryAt ? <p className="small muted">{emailText('nextRetryAt', { date: formatDateTime(email.nextRetryAt, locale) })}</p> : null}
     {resend}
   </>;
-  const manualForm = onConfirm ? <ActionForm submitLabel={t('recordCustomerConfirmation')} secondary onSubmit={onConfirm}>
-    <p className="small muted">{emailText('manualHint')}</p>
-  </ActionForm> : null;
+  const manualForm = onConfirm ? <VisitManualConfirmationForm onConfirm={onConfirm} /> : null;
 
   return <DeliveryDetailCard title={t('visitCustomerConfirmation')} icon="check" tone={confirmation ? 'success' : 'warning'}>
     <span role="status"><VisitConfirmationBadge state={state} /></span>
@@ -107,4 +107,46 @@ export function VisitCustomerConfirmation({ appointment, deliveryId, version, re
       </details> : null}
     </>}
   </DeliveryDetailCard>;
+}
+
+function VisitManualConfirmationForm({ onConfirm, version, descriptionId, disabled = false }: {
+  onConfirm: () => Promise<number>;
+  version?: number;
+  descriptionId?: string;
+  disabled?: boolean;
+}) {
+  const t = useTranslations('delivery');
+  const emailText = useTranslations('customerConfirmation');
+  return <ActionForm dataVersion={version} disabled={disabled} submitLabel={t('recordCustomerConfirmation')} secondary onSubmit={onConfirm}>
+    <p id={descriptionId} className="small muted">{emailText('manualHint')}</p>
+  </ActionForm>;
+}
+
+export function VisitManualConfirmationDialog({ appointment, version, onConfirm, closeLabel }: {
+  appointment: Appointment;
+  version: number;
+  onConfirm: () => Promise<number>;
+  closeLabel: string;
+}) {
+  const t = useTranslations('delivery');
+  const locale = useLocale();
+  const descriptionId = useId();
+  const [dialog, setDialog, open] = useDialogState<true>();
+  const staffed = appointment.assignments.some(({ people }) => people.length > 0);
+  const canConfirm = visitConfirmationState(appointment, staffed) === 'awaitingCustomerConfirmation' && !appointment.lineWorkReviewRequired;
+  return <Dialog open={open} onOpenChange={(next) => setDialog(next ? true : null)}>
+    <DialogTrigger asChild><Button type="button" disabled={!canConfirm}>{t('recordCustomerConfirmation')}</Button></DialogTrigger>
+    {dialog ? <DialogContent className="dialog visit-scheduling-dialog z-[60]" overlayClassName="z-[55]" aria-describedby={descriptionId}>
+      <div className="section-title">
+        <DialogTitle asChild><h2 className="text-base font-semibold">{t('visitCustomerConfirmation')}</h2></DialogTitle>
+        <DialogClose asChild><Button type="button" variant="ghost" size="icon" aria-label={closeLabel}>×</Button></DialogClose>
+      </div>
+      <p className="small muted">{formatDateTime(appointment.startsAt, locale)} → {formatDateTime(appointment.endsAt, locale)}</p>
+      <VisitManualConfirmationForm version={version} descriptionId={descriptionId} disabled={!canConfirm} onConfirm={async () => {
+        const savedVersion = await onConfirm();
+        setDialog(null);
+        return savedVersion;
+      }} />
+    </DialogContent> : null}
+  </Dialog>;
 }

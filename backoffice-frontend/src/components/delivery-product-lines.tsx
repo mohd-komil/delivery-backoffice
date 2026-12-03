@@ -21,28 +21,34 @@ import { DeliveryPriorWork } from './delivery-prior-work';
 import { TimeStandardsProvider } from './delivery-time-standard';
 import { EditWorkQuantities, WorkQuantitySummary } from './delivery-work-quantities';
 import type { WorkQuantitiesUpdate } from '@/lib/work-quantities';
+import { currentDeliveryDocuments, DeliveryDocumentLinks, type FileUploadCommand } from './delivery-files';
+import { DeliveryInstructionUploadDialog } from './delivery-document-upload';
 
 type ServiceUpdate = { version: number } & (
   { defaultService: ServiceType } | { sourceLineId: number; service: ServiceType | null }
 );
 
-export function DeliveryProductLines({ detail, saveService, saveWorkTimes, savePriorWork, applyTimeStandard, saveWorkQuantities }: {
+export function DeliveryProductLines({ detail, saveService, saveWorkTimes, savePriorWork, applyTimeStandard, saveWorkQuantities, uploadInstruction }: {
   detail: DeliveryDetail;
   saveService: (update: ServiceUpdate) => Promise<number>;
   saveWorkTimes?: (update: WorkTimesUpdate) => Promise<number>;
   savePriorWork?: (update: PriorWorkUpdate) => Promise<number>;
   applyTimeStandard?: (update: ApplyTimeStandard) => Promise<number>;
   saveWorkQuantities?: (update: WorkQuantitiesUpdate) => Promise<number>;
+  uploadInstruction?: FileUploadCommand;
 }) {
   const t = useTranslations('delivery');
   const workText = useTranslations('workPlan');
   const timeText = useTranslations('workTimes');
   const quantityText = useTranslations('workQuantities');
+  const documentText = useTranslations('operationsFlow');
+  const uploadText = useTranslations('documentUpload');
   const locale = useLocale();
   const format = useFormatter();
   const editorId = useId();
   const [editor, setEditor] = useState<'default' | number | null>(null);
   const [lineDraft, setLineDraft] = useState<string | null>(null);
+  const [instructionUpload, setInstructionUpload] = useState<{ lineId: number; open: boolean } | null>(null);
   const { delivery, lineServices, deliveredQuantities } = detail;
   const { source, version } = delivery;
   const defaultService = delivery.servicePlan?.defaultService ?? null;
@@ -51,6 +57,13 @@ export function DeliveryProductLines({ detail, saveService, saveWorkTimes, saveP
   const workTimesByLine = new Map(detail.lineWorkTimes?.map((line) => [line.sourceLineId, line]));
   const priorWorkByLine = new Map(detail.priorWork?.lines.map((line) => [line.sourceLineId, line]));
   const deliveredByLine = new Map(deliveredQuantities.map((line) => [line.sourceLineId, line.deliveredMilli]));
+  const documentsByLine = new Map<number, DeliveryDetail['files']>();
+  for (const file of currentDeliveryDocuments(detail.files)) {
+    if (file.itemId === null || file.appointmentId !== null) continue;
+    const documents = documentsByLine.get(file.itemId);
+    if (documents) documents.push(file);
+    else documentsByLine.set(file.itemId, [file]);
+  }
   const options = serviceTypeSchema.options.map((service) => <option key={service} value={service}>{deliveryServiceLabel(t, service)}</option>);
 
   return <TimeStandardsProvider><DeliveryDetailCard title={t('productLines')} icon="package" badge={source.items.length}>
@@ -83,6 +96,7 @@ export function DeliveryProductLines({ detail, saveService, saveWorkTimes, saveP
       const hasBookedWork = delivery.appointments.some((appointment) => appointment.status === 'booked'
         && appointment.workScope?.lines.some(({ sourceLineId }) => sourceLineId === item.sourceLineId));
       const lineLabel = sourceLineLabel(source, item, locale);
+      const documents = documentsByLine.get(item.sourceLineId) ?? [];
 
       return <article id={`product-line-${item.sourceLineId}`} tabIndex={-1} className={line ? 'product-row flex-wrap' : 'product-row'} key={item.sourceLineId}>
         <div className="product-photo">{item.photoUrl ? <Image unoptimized src={item.photoUrl} alt={item.name} width={72} height={72} /> : <span>{t('noPhoto')}</span>}</div>
@@ -94,6 +108,16 @@ export function DeliveryProductLines({ detail, saveService, saveWorkTimes, saveP
           <span className="cell-sub">{sourceLineOrder(source, item, locale)}</span>
           {item.sku ? <span className="cell-sub font-mono">SKU: {item.sku}</span> : null}
           <span className="mono small muted">{t('sourceLine', { id: item.sourceLineId })}</span>
+          {documents.length === 1 ? <div className="mt-2"><DeliveryDocumentLinks deliveryId={delivery.id} documents={documents} /></div>
+            : documents.length > 1 ? <details className="mt-2 text-sm">
+              <summary className="cursor-pointer font-medium">{documentText('documents')} ({documents.length})</summary>
+              <div className="mt-2"><DeliveryDocumentLinks deliveryId={delivery.id} documents={documents} /></div>
+            </details> : null}
+          {uploadInstruction && !delivery.completedAt ? <Button type="button" size="sm" variant="outline" className="mt-2"
+            aria-label={uploadText('instructionAction', { line: lineLabel })}
+            onClick={() => setInstructionUpload({ lineId: item.sourceLineId, open: true })}>
+            {uploadText('instructionTitle')}
+          </Button> : null}
         </div>
         <div className="product-quantity">
           <strong>{format.number(item.quantity)} {item.uom}</strong>
@@ -144,6 +168,9 @@ export function DeliveryProductLines({ detail, saveService, saveWorkTimes, saveP
       </article>;
     })}
     {lineServices ? <WorkAvailabilityTable source={source} lines={lineServices} /> : null}
+    {uploadInstruction && instructionUpload ? <DeliveryInstructionUploadDialog key={instructionUpload.lineId}
+      open={instructionUpload.open} detail={detail} sourceLineId={instructionUpload.lineId} command={uploadInstruction}
+      onClose={() => setInstructionUpload((current) => current ? { ...current, open: false } : null)} /> : null}
   </DeliveryDetailCard></TimeStandardsProvider>;
 }
 

@@ -15,16 +15,43 @@ import { uploadByteLimit } from '@/lib/document-file';
 import { evidenceUploadBody } from '@/lib/evidence-upload';
 import { Input } from './ui/input';
 import { Button } from './ui/button';
-import { ActionForm, Empty, Field } from './ui';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from './ui/accordion';
+import { ActionForm, Field } from './ui';
 import { DetailIcon, deliveryStatusLabel, type DeliveryText } from './delivery-detail-presentation';
 import { DeliveryDetailCard } from './delivery-detail-card';
 import { DocumentViewerLink } from './document-viewer';
 import { DeliveryDocumentationReadiness } from './delivery-documentation-readiness';
 import { DocumentRemove } from './document-remove';
 
-type Command = (path: string, body: unknown, method?: string) => Promise<number>;
+export type FileUploadCommand = (path: string, body: unknown, method?: string) => Promise<number>;
 type StoredFile = DeliveryDetail['files'][number];
 type Document = NonNullable<Appointment['results'][number]['documentSnapshot']>[number];
+
+function supersededFiles(files: StoredFile[], canSupersede: (file: StoredFile) => boolean) {
+  return new Set(files.filter(canSupersede).flatMap(({ supersedesFileId }) => supersedesFileId ? [supersedesFileId] : []));
+}
+
+export function currentDeliveryDocuments(files: StoredFile[]) {
+  const superseded = supersededFiles(files, (file) => file.status === 'ready');
+  return files.filter((file) => file.kind === 'document' && file.status === 'ready'
+    && !file.removedAt && !file.sourceWithdrawn && !superseded.has(file.id));
+}
+
+export function DeliveryDocumentLinks({ deliveryId, documents }: { deliveryId: string; documents: StoredFile[] }) {
+  return <ul className="grid gap-1">
+    {documents.map(({ id, name, mime }) => <li key={id} className="flex min-w-0 items-baseline gap-2">
+      <DetailIcon name="file" className="shrink-0 self-center" />
+      <DocumentViewerLink url={`${API_URL}/deliveries/${deliveryId}/files/${id}`} name={name} mime={mime}
+        className="min-w-0 break-words text-left text-sm text-foreground hover:underline" />
+    </li>)}
+  </ul>;
+}
+
+export function DeliveryDocumentSummary({ detail }: { detail: DeliveryDetail }) {
+  const t = useTranslations('delivery');
+  const documents = currentDeliveryDocuments(detail.files).slice(0, 3);
+  return documents.length ? <DeliveryDocumentLinks deliveryId={detail.delivery.id} documents={documents} /> : <p>{t('noFiles')}</p>;
+}
 
 function DocumentMetadata({ document }: { document: Document }) {
   const t = useTranslations('operationsFlow');
@@ -57,7 +84,7 @@ export function DeliveryResultDocuments({ result, deliveryId }: { result: Appoin
 }
 
 function FileCard({ file, detail, canReplace, replaced, onReplace, command }: {
-  file: StoredFile; detail: DeliveryDetail; canReplace: boolean; replaced: boolean; onReplace: () => void; command: Command;
+  file: StoredFile; detail: DeliveryDetail; canReplace: boolean; replaced: boolean; onReplace: () => void; command: FileUploadCommand;
 }) {
   const t = useTranslations('delivery');
   const docs = useTranslations('operationsFlow');
@@ -86,14 +113,14 @@ function FileCard({ file, detail, canReplace, replaced, onReplace, command }: {
   </article>;
 }
 
-export function DeliveryFiles({ detail, command }: { detail: DeliveryDetail; command: Command }) {
+export function DeliveryFiles({ detail, command }: { detail: DeliveryDetail; command: FileUploadCommand }) {
   const t = useTranslations('delivery');
   const docs = useTranslations('operationsFlow');
   const locale = useLocale();
   const [replacementId, setReplacementId] = useState<string | null>(null);
   const uploadSection = useRef<HTMLElement>(null);
-  const replaced = new Set(detail.files.filter((file) => file.status === 'ready').flatMap((file) => file.supersedesFileId ? [file.supersedesFileId] : []));
-  const replacing = new Set(detail.files.filter((file) => file.status !== 'failed').flatMap((file) => file.supersedesFileId ? [file.supersedesFileId] : []));
+  const replaced = supersededFiles(detail.files, (file) => file.status === 'ready');
+  const replacing = supersededFiles(detail.files, (file) => file.status !== 'failed');
   const documents = detail.files.filter((file) => file.kind === 'document');
   const groups = new Map<number | null, StoredFile[]>();
   for (const document of documents) groups.set(document.itemId, [...(groups.get(document.itemId) ?? []), document]);
@@ -109,21 +136,21 @@ export function DeliveryFiles({ detail, command }: { detail: DeliveryDetail; com
   }
   return <>
     <DeliveryDocumentationReadiness delivery={detail.delivery} command={command} />
-    <DeliveryDetailCard title={docs('generalDocuments')} icon="file" badge={t('privateStorage')}>
+    {generalDocuments.length > 0 ? <DeliveryDetailCard title={docs('generalDocuments')} icon="file" badge={t('privateStorage')}>
       <p className="small muted">{t('filesHint')}</p>
-      {generalDocuments.length ? renderFiles(generalDocuments) : <Empty title={t('noFiles')} />}
-    </DeliveryDetailCard>
-    <DeliveryDetailCard title={docs('documents')} icon="instructions" badge={documents.length - generalDocuments.length}>
-      {productGroups.length ? <div className="space-y-5">{productGroups.map(({ lineId, files }) => {
+      {renderFiles(generalDocuments)}
+    </DeliveryDetailCard> : null}
+    {productGroups.length > 0 ? <DeliveryDetailCard title={docs('documents')} icon="instructions" badge={documents.length - generalDocuments.length}>
+      <div className="space-y-5">{productGroups.map(({ lineId, files }) => {
         const item = detail.delivery.source.items.find((entry) => entry.sourceLineId === lineId);
         return <section className="rounded-lg border border-border bg-muted/30 p-4" key={lineId}>
           <h4 className="text-sm font-semibold [overflow-wrap:anywhere]">{item ? sourceLineLabel(detail.delivery.source, item, locale) : t('productLineId', { id: lineId })}</h4>{renderFiles(files)}
         </section>;
-      })}</div> : <Empty title={t('noFiles')} />}
-    </DeliveryDetailCard>
-    <DeliveryDetailCard title={t('linkedEvidence')} icon="shield" badge={evidence.length}>
-      {evidence.length ? renderFiles(evidence) : <Empty title={t('noFiles')} />}
-    </DeliveryDetailCard>
+      })}</div>
+    </DeliveryDetailCard> : null}
+    {evidence.length > 0 ? <DeliveryDetailCard title={t('linkedEvidence')} icon="shield" badge={evidence.length}>
+      {renderFiles(evidence)}
+    </DeliveryDetailCard> : null}
     {!detail.delivery.completedAt ? <section ref={uploadSection} className="scroll-mt-4">
       <DeliveryDetailCard title={replacement ? docs('replace') : t('attachFile')} icon="file">
       <Field label={docs('replace')}><Combobox name="replacementFileId" value={replacement?.id ?? ''} onChange={(event) => setReplacementId(event.currentTarget.value || null)}>
@@ -136,9 +163,9 @@ export function DeliveryFiles({ detail, command }: { detail: DeliveryDetail; com
   </>;
 }
 
-export function UploadForm({ detail, command, replacement, onUploaded, requireScopeChoice = false, documentOnly = false, renderForm }: {
-  detail: DeliveryDetail; command: Command; replacement: StoredFile | undefined; onUploaded: () => void;
-  requireScopeChoice?: boolean; documentOnly?: boolean; renderForm?: (form: ReactNode, uploading: boolean) => ReactNode;
+export function UploadForm({ detail, command, replacement, onUploaded, requireScopeChoice = false, documentOnly = false, instructionLineId, renderForm }: {
+  detail: DeliveryDetail; command: FileUploadCommand; replacement: StoredFile | undefined; onUploaded: () => void;
+  requireScopeChoice?: boolean; documentOnly?: boolean; instructionLineId?: number; renderForm?: (form: ReactNode, uploading: boolean) => ReactNode;
 }) {
   const t = useTranslations('delivery');
   const docs = useTranslations('operationsFlow');
@@ -146,16 +173,45 @@ export function UploadForm({ detail, command, replacement, onUploaded, requireSc
   const quick = useTranslations('documentUpload');
   const files = useTranslations('documentFiles');
   const [kind, setKind] = useState('document');
-  const [purpose, setPurpose] = useState(replacement?.documentPurpose ?? 'general');
-  const [scope, setScope] = useState(replacement ? replacement.itemId?.toString() ?? 'delivery' : requireScopeChoice ? '' : 'delivery');
+  const [selectedPurpose, setPurpose] = useState(replacement?.documentPurpose ?? 'general');
+  const [selectedScope, setScope] = useState(replacement ? replacement.itemId?.toString() ?? 'delivery' : requireScopeChoice ? '' : 'delivery');
   const [appointmentId, setAppointmentId] = useState(replacement?.appointmentId ?? '');
   const [issueId, setIssueId] = useState(replacement?.issueId ?? '');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const uploadReceipt = useRef<{ fingerprint: string; requestId: string } | null>(null);
+  const isLineInstruction = instructionLineId !== undefined;
+  const scope = isLineInstruction ? String(instructionLineId) : selectedScope;
+  const purpose = isLineInstruction ? 'instruction' : selectedPurpose;
   const selectedItem = detail.delivery.source.items.find((item) => String(item.sourceLineId) === scope);
   const invalidScope = scope !== '' && scope !== 'delivery' && !selectedItem;
+  const reviewRow = 'grid min-w-0 gap-1 py-3 @sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)] @sm:items-baseline @sm:gap-x-4';
+  const review = <section aria-label={quick('review')} className="@container my-4 min-w-0 rounded-lg border border-border bg-card text-sm">
+    <h3 className="rounded-t-lg border-b border-border bg-muted/50 px-4 py-3 text-sm font-semibold">{quick('review')}</h3>
+    <dl className="divide-y divide-border px-4 [overflow-wrap:anywhere] [&_dt]:text-muted-foreground">
+      <div className={reviewRow}>
+        <dt>{quick('delivery')}</dt>
+        <dd><span className="block font-mono font-semibold">{detail.delivery.source.pickingName}</span>
+          <span className="mt-0.5 block text-xs text-muted-foreground">{detail.delivery.source.customer.name}</span></dd>
+      </div>
+      <div className={reviewRow}>
+        <dt>{quick('target')}</dt>
+        <dd className="font-medium">{selectedItem ? sourceLineLabel(detail.delivery.source, selectedItem, locale) : scope === 'delivery' ? quick('generalScope') : quick('chooseScope')}</dd>
+      </div>
+      <div className={reviewRow}>
+        <dt>{quick('purpose')}</dt>
+        <dd><span className="font-medium">{kind === 'document' ? docs(purpose) : t('operatorPhoto')}</span>
+          {kind === 'document' ? <span className="mt-1 flex flex-wrap gap-1.5 text-xs text-muted-foreground">
+            <span className="rounded-md bg-muted px-2 py-0.5">{quick('version', { version: (replacement?.documentVersion ?? 0) + 1 })}</span>
+            <span className="rounded-md bg-muted px-2 py-0.5">{quick('source')}</span>
+          </span> : null}</dd>
+      </div>
+      {selectedFile ? <div className={reviewRow}>
+        <dt>{quick('file')}</dt><dd className="font-medium">{selectedFile.name}</dd>
+      </div> : null}
+    </dl>
+  </section>;
   const form = <ActionForm submitLabel={t('uploadFile')} successMessage={quick('saved')} disabled={Boolean(detail.delivery.completedAt)} submitDisabled={invalidScope || uploading} onSubmit={async () => {
     const file = selectedFile;
     if (!scope) throw new Error(quick('chooseScopeError'));
@@ -182,27 +238,27 @@ export function UploadForm({ detail, command, replacement, onUploaded, requireSc
       onUploaded();
     } finally { setUploading(false); }
   }}>
+    {isLineInstruction ? review : null}
     <Field label={t('file')} hint={files(kind === 'document' ? 'documentHint' : 'photoHint')}><Input ref={fileInput} type="file" name="file" accept="application/pdf,image/png,image/jpeg,text/plain" required={!selectedFile} onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file) setSelectedFile(file); }} /></Field>
     {uploading ? <p role="status" className="small muted">{files('uploading')}</p> : null}
     {selectedFile ? <p className="small break-words text-info-foreground">{quick('selectedFile')}: {selectedFile.name}</p> : null}
-    {!documentOnly ? <Field label={t('kind')}><Combobox name="kind" value={kind} disabled={Boolean(replacement)} onChange={(event) => setKind(event.currentTarget.value)}><option value="document">{t('operatorDocument')}</option><option value="photo">{t('operatorPhoto')}</option></Combobox></Field> : null}
-    <div className="form-grid"><Field label={quick('scope')}><Combobox name="itemId" disabled={Boolean(replacement)} value={scope} required onChange={(event) => setScope(event.currentTarget.value)}>
+    {!documentOnly && !isLineInstruction ? <Field label={t('kind')}><Combobox name="kind" value={kind} disabled={Boolean(replacement)} onChange={(event) => setKind(event.currentTarget.value)}><option value="document">{t('operatorDocument')}</option><option value="photo">{t('operatorPhoto')}</option></Combobox></Field> : null}
+    {!isLineInstruction ? <div className="form-grid"><Field label={quick('scope')}><Combobox name="itemId" disabled={Boolean(replacement)} value={scope} required onChange={(event) => setScope(event.currentTarget.value)}>
       {requireScopeChoice ? <option value="" disabled>{quick('chooseScope')}</option> : null}<option value="delivery">{quick('generalScope')}</option>{detail.delivery.source.items.map((item) => <option key={item.sourceLineId} value={item.sourceLineId}>{sourceLineLabel(detail.delivery.source, item, locale)}</option>)}
     </Combobox></Field>
-    {kind === 'document' ? <Field label={docs('purpose')}><Combobox name="documentPurpose" value={purpose} onChange={(event) => setPurpose(z.enum(['general', 'instruction', 'drawing']).parse(event.currentTarget.value))}><option value="general">{docs('general')}</option><option value="instruction">{docs('instruction')}</option><option value="drawing">{docs('drawing')}</option></Combobox></Field> : null}</div>
+    {kind === 'document' ? <Field label={docs('purpose')}><Combobox name="documentPurpose" value={purpose} onChange={(event) => setPurpose(z.enum(['general', 'instruction', 'drawing']).parse(event.currentTarget.value))}><option value="general">{docs('general')}</option><option value="instruction">{docs('instruction')}</option><option value="drawing">{docs('drawing')}</option></Combobox></Field> : null}</div> : null}
     {invalidScope ? <p role="alert" className="text-sm text-destructive">{quick('inactiveLine')}</p> : null}
-    {!documentOnly || detail.delivery.appointments.length > 0 || detail.delivery.issues.length > 0 ? <details className="rounded-lg border border-border p-3"><summary className="cursor-pointer text-xs font-medium">{t('relatedVisit')} / {t('relatedIssue')}</summary><div className="mt-3 form-grid">
-      <Field label={t('relatedVisit')}><Combobox name="appointmentId" disabled={Boolean(replacement)} value={appointmentId} onChange={(event) => setAppointmentId(event.currentTarget.value)}><option value="">{t('deliveryOnly')}</option>{detail.delivery.appointments.map((visit, index) => <option key={visit.id} value={visit.id}>{t('visitNumber', { number: index + 1 })} · {formatDateTime(visit.startsAt, locale)}</option>)}</Combobox></Field>
-      <Field label={t('relatedIssue')}><Combobox name="issueId" disabled={Boolean(replacement)} value={issueId} onChange={(event) => setIssueId(event.currentTarget.value)}><option value="">{t('none')}</option>{detail.delivery.issues.map((issue) => <option key={issue.id} value={issue.id}>{deliveryStatusLabel(t, issue.type)} · {issue.description.slice(0, 40)}</option>)}</Combobox></Field>
-    </div></details> : null}
-    <section aria-label={quick('review')} className="rounded-lg border border-info-foreground/25 bg-info p-4 text-sm">
-      <h3 className="mb-3 font-semibold">{quick('review')}</h3><dl className="grid gap-2 text-xs [overflow-wrap:anywhere]">
-        <div><dt className="text-muted-foreground">{quick('delivery')}</dt><dd className="font-semibold">{detail.delivery.source.pickingName} · {detail.delivery.source.customer.name}</dd></div>
-        <div><dt className="text-muted-foreground">{quick('target')}</dt><dd>{selectedItem ? sourceLineLabel(detail.delivery.source, selectedItem, locale) : scope === 'delivery' ? quick('generalScope') : quick('chooseScope')}</dd></div>
-        <div className="flex flex-wrap gap-2"><dt className="sr-only">{quick('purpose')}</dt><dd>{kind === 'document' ? docs(purpose) : t('operatorPhoto')}</dd>{kind === 'document' ? <dd>· {quick('version', { version: (replacement?.documentVersion ?? 0) + 1 })} · {quick('source')}</dd> : null}</div>
-        {selectedFile ? <div><dt className="text-muted-foreground">{quick('file')}</dt><dd>{selectedFile.name}</dd></div> : null}
-      </dl>
-    </section>
+    {!isLineInstruction && (!documentOnly || detail.delivery.appointments.length > 0 || detail.delivery.issues.length > 0) ?
+      <Accordion type="single" collapsible className="@container my-4 min-w-0 rounded-lg border border-border bg-card">
+        <AccordionItem value="related-records">
+          <AccordionTrigger className="min-h-11 px-4 focus-visible:ring-inset data-[state=open]:rounded-b-none">{quick('relatedRecords')}</AccordionTrigger>
+          <AccordionContent forceMount className="grid min-w-0 gap-x-4 gap-y-3 rounded-b-lg border-t border-border px-4 py-4 data-[state=closed]:hidden @sm:grid-cols-2 [&_.field]:m-0 [&_.field]:min-w-0">
+            <Field label={t('relatedVisit')}><Combobox name="appointmentId" disabled={Boolean(replacement)} value={appointmentId} onChange={(event) => setAppointmentId(event.currentTarget.value)}><option value="">{t('deliveryOnly')}</option>{detail.delivery.appointments.map((visit, index) => <option key={visit.id} value={visit.id}>{t('visitNumber', { number: index + 1 })} · {formatDateTime(visit.startsAt, locale)}</option>)}</Combobox></Field>
+            <Field label={t('relatedIssue')}><Combobox name="issueId" disabled={Boolean(replacement)} value={issueId} onChange={(event) => setIssueId(event.currentTarget.value)}><option value="">{t('none')}</option>{detail.delivery.issues.map((issue) => <option key={issue.id} value={issue.id}>{deliveryStatusLabel(t, issue.type)} · {issue.description.slice(0, 40)}</option>)}</Combobox></Field>
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion> : null}
+    {isLineInstruction ? null : review}
   </ActionForm>;
   return renderForm ? renderForm(form, uploading) : form;
 }

@@ -7,6 +7,7 @@ import { resolveRouteCalendar } from '../src/planning/calendar';
 import { RouteDraftInputSchema } from '../src/routing/contracts';
 import { RouteDetailSchema, RoutePreviewSchema, RouteSuggestionSchema } from '../src/routing/http-contracts';
 import { RouteAmendReviewSchema, RouteOperationsSchema } from '../src/routing/lifecycle-contracts';
+import { CrewRouteSchema } from '../src/routing/crew-route-contracts';
 import { PublicationReviewSchema } from '../src/routing/publication-contracts';
 import { lifecycleFixture, type LifecycleFixture } from './support/route-lifecycle-fixture';
 
@@ -147,17 +148,17 @@ void test('shared calendar changes invalidate publication review and require ame
     state = RouteOperationsSchema.parse(await h.ok(`/routes/${saved.id}/amend`, { method: 'POST', body: { ...amend, requestId: randomUUID(), fingerprint: reviewed.fingerprint, acknowledgeEstimates: true } }));
     assert.deepEqual(await h.ok(`/routes/${saved.id}/revisions/1`), originalRevision, 'Frozen publication is never rewritten from current roster');
     await h.confirm(stop.deliveryId, stop.appointmentId);
-    state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${saved.id}/depart`, { method: 'POST', cookie: f.cookie, body: { version: state.version, requestId: randomUUID() } }));
-    assert.equal(state.status, 'in_progress');
+    const departed = CrewRouteSchema.parse(await h.ok(`/crew/routes/${saved.id}/depart`, { method: 'POST', cookie: f.cookie, body: { version: state.version, requestId: randomUUID() } }));
+    assert.equal(departed.status, 'in_progress');
     await h.ok(`/planning/calendar/${first.id}`, { method: 'PATCH', body: change(restored.entry, { archived: true }) });
     await h.start(stop.appointmentId, f.cookie);
     await h.finish(stop.appointmentId, f.cookie, [{ sourceLineId: 31, deliveredMilli: 1000, installedMilli: 0 }, { sourceLineId: 32, deliveredMilli: 1000, installedMilli: 0 }]);
-    state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${saved.id}`, { cookie: f.cookie }));
-    state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${saved.id}/returning`, { method: 'POST', cookie: f.cookie, body: { version: state.version, requestId: randomUUID() } }));
-    state = RouteOperationsSchema.parse(await h.ok(`/crew/routes/${saved.id}/return`, { method: 'POST', cookie: f.cookie, body: {
-      version: state.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString(), note: 'DEMO actual return despite later roster edit',
+    const finished = CrewRouteSchema.parse(await h.ok(`/crew/routes/${saved.id}`, { cookie: f.cookie }));
+    const returning = CrewRouteSchema.parse(await h.ok(`/crew/routes/${saved.id}/returning`, { method: 'POST', cookie: f.cookie, body: { version: finished.version, requestId: randomUUID() } }));
+    const returned = CrewRouteSchema.parse(await h.ok(`/crew/routes/${saved.id}/return`, { method: 'POST', cookie: f.cookie, body: {
+      version: returning.version, requestId: randomUUID(), actualReturnedAt: new Date().toISOString(), note: 'DEMO actual return despite later roster edit',
     } }));
-    assert.equal(state.status, 'returned');
+    assert.equal(returned.status, 'returned');
     assert.deepEqual(await h.ok(`/routes/${saved.id}/revisions/1`), originalRevision);
   } finally { await h.close(); }
 });
