@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { act, createElement } from 'react';
-import { deliveryListSchema, deliveryPlanningSchema, type DeliveryList } from '../src/lib/contracts';
+import { deliveryListSchema, deliveryPlanningSchema, views, type DeliveryList } from '../src/lib/contracts';
 import { ApiFixture, click, domHarness, listFixture, user, waitFor } from './refresh-fixtures';
 
 const firstVisitId = '60000000-0000-4000-8000-000000000001';
@@ -195,7 +195,7 @@ void test('Inbox shows product services and a second line only for a differing k
   } finally { await page.close(); }
 });
 
-void test('multiple active visits expose each date and team while refresh preserves the row, disclosure and horizontal scroll', async () => {
+void test('In progress exposes every visit date and team while refresh preserves the row and disclosure', async () => {
   const page = await domHarness(new ApiFixture());
   try {
     const { DeliveryListTable } = await import('../src/components/delivery-list-table');
@@ -204,7 +204,7 @@ void test('multiple active visits expose each date and team while refresh preser
       { id: secondVisitId, status: 'booked', startsAt: '2026-11-11T13:00:00Z', endsAt: '2026-11-11T15:00:00Z', crews: [{ id: crewId, name: 'Catania Uno' }, { id: otherCrewId, name: 'Assembly Studio' }] },
     ] }));
     const onOpen = () => undefined;
-    await page.render(createElement(DeliveryListTable, { items: [item], selected: item.id, onOpen }));
+    await page.render(createElement(DeliveryListTable, { items: [item], selected: item.id, onOpen, view: 'in_progress' }));
     const document = page.dom.window.document;
     const row = tableRow(document);
     assert.equal(row.className, 'row-selected');
@@ -214,19 +214,39 @@ void test('multiple active visits expose each date and team while refresh preser
     assert.match(scheduled.textContent ?? '', /09 Nov 2026, 09:00 UTC\+01:00/);
     assert.equal(scheduled.querySelector('time')?.dateTime, '2026-11-09T08:00:00Z');
     const details = scheduled.querySelector('details');
-    const scroll = document.querySelector('.table-wrap');
-    assert.ok(details && scroll);
+    const tableWrap = document.querySelector('.delivery-table-wrap');
+    assert.ok(details && tableWrap);
     details.open = true;
-    scroll.scrollLeft = 264;
     assert.deepEqual(Array.from(details.querySelectorAll('time'), (time) => time.dateTime), ['2026-11-09T08:00:00Z', '2026-11-09T10:00:00Z', '2026-11-11T13:00:00Z', '2026-11-11T15:00:00Z']);
     const updated = rowFixture(planning({ ...item.planning, remainingWorkEstimate: { minutes: 15, basis: 'proportional_remaining_operations', sourceMinutes: 120 } }));
-    await page.render(createElement(DeliveryListTable, { items: [updated], selected: item.id, onOpen }));
+    await page.render(createElement(DeliveryListTable, { items: [updated], selected: item.id, onOpen, view: 'in_progress' }));
     assert.equal(tableRow(document), row);
     assert.equal(cell(document, 'Scheduled visit').querySelector('details'), details);
     assert.equal(details.open, true);
-    assert.equal(document.querySelector('.table-wrap'), scroll);
-    assert.equal(scroll.scrollLeft, 264);
+    assert.equal(document.querySelector('.delivery-table-wrap'), tableWrap);
     assert.match(cell(document, 'Remaining work').textContent ?? '', /≈ 15 min/);
+  } finally { await page.close(); }
+});
+
+void test('every delivery view uses responsive rows with matching labels and selection only in Inbox', async () => {
+  const page = await domHarness(new ApiFixture());
+  try {
+    const { DeliveryListTable } = await import('../src/components/delivery-list-table');
+    const item = rowFixture();
+    item.completedAt = '2026-11-09T10:00:00Z';
+    const bulkSelection = { ids: [], disabled: false, onChange: () => undefined };
+    const document = page.dom.window.document;
+
+    for (const { id: view } of views) {
+      await page.render(createElement(DeliveryListTable, { items: [item], selected: null, onOpen: () => undefined, view, bulkSelection }));
+      const table = document.querySelector('.delivery-table-wrap > table');
+      assert.equal(table?.className, 'delivery-table', view);
+      assert.equal(table?.querySelectorAll('input[type="checkbox"]').length, view === 'inbox' ? 2 : 0, view);
+      const heading = view === 'completed' ? 'Completion date' : 'Scheduled visit';
+      assert.equal(cell(document, heading).querySelector('.delivery-table-cell-label')?.textContent, heading, view);
+      assert.equal(cell(document, 'Delivery status').querySelector('.delivery-table-cell-label')?.getAttribute('aria-hidden'), 'true', view);
+    }
+    assert.equal(cell(document, 'Completion date').querySelector('time')?.dateTime, item.completedAt);
   } finally { await page.close(); }
 });
 

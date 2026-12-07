@@ -159,7 +159,7 @@ void test('a failed preview preserves edited map pins without promoting earlier 
   }
 });
 
-void test('opening a saved in-progress route retains a read-only map through publication loading and Refresh', async () => {
+void test('opening a saved in-progress route waits for its status and keeps a read-only map through Refresh', async () => {
   const api = new ApiFixture();
   const live = operationsFixture('in_progress');
   live.resources.start.point = { latitude: 37.5, longitude: 15.1 };
@@ -173,16 +173,20 @@ void test('opening a saved in-progress route retains a read-only map through pub
   api.defer('/routes').reply({ drafts: [{ id: live.id, name: live.name, version: 1, departAt: draft.departAt, updatedAt: departure, stopCount: 2 }], points: [] });
   api.defer('/routes/jobs').reply({ jobs: [], anchorHasCoordinates: null });
   api.defer(`/routes/${live.id}`).reply(draft);
-  api.defer('/routes/preview', 'POST').reply(draft);
-  api.defer(`/routes/${live.id}/publication`).reply({ id: live.id, version: live.version, status: live.status, draftVersion: 1,
-    publishedAt: draft.departAt, stops: live.stops.map(({ deliveryId, appointmentId, source }) => ({ deliveryId, appointmentId, source })), review: live.review });
+  const publication = api.defer(`/routes/${live.id}/publication`);
   api.defer(`/routes/${live.id}/operations`).reply(live);
   const page = await domHarness(api);
   try {
     const { RouteDrafts } = await import('../src/components/route-drafts');
     await page.render(createElement(RouteDrafts, { initialDraftId: live.id }));
     const document = page.dom.window.document;
+    await waitFor(() => publication.called && document.body.textContent?.includes('Loading route…') === true, 'publication state pending');
+    assert.equal(document.querySelector('input[name="name"]'), null, 'Never mount the editor before the publication state is known');
+    assert.doesNotMatch(document.body.textContent ?? '', /Save draft|Publish the route/);
+    await act(async () => { publication.reply({ id: live.id, version: live.version, status: live.status, draftVersion: 1,
+      publishedAt: draft.departAt, stops: live.stops.map(({ deliveryId, appointmentId, source }) => ({ deliveryId, appointmentId, source })), review: live.review }); });
     await waitFor(() => document.body.textContent?.includes('Current revision 1') === true, 'published route operations');
+    assert.equal(document.querySelector('input[name="name"]'), null, 'Published routes never mount the editor');
     const workspace = Array.from(document.querySelectorAll('[data-route-workspace]')).find((node) => !node.closest('[hidden]'));
     assert.ok(workspace, 'The normal route entry point retains a visible map after publication loads');
     assert.equal(workspace.querySelector('[draggable]'), null);
@@ -200,7 +204,7 @@ void test('opening a saved in-progress route retains a read-only map through pub
     assert.equal(workspace.querySelector('.route-workspace-map'), canvas);
     assert.equal(second.getAttribute('aria-pressed'), 'true');
     assert.equal(api.calls.some(({ method }) => method === 'PATCH'), false);
-    assert.equal(api.calls.some(({ pathname }) => pathname.endsWith('/depart') || pathname.endsWith('/publish')), false);
+    assert.equal(api.calls.some(({ method }) => method !== 'GET'), false, 'Opening a published route does not run draft previews or mutations');
   } finally { await page.close(); }
 });
 
@@ -250,7 +254,7 @@ void test('route refresh preserves an active draft and search-only anchor, and g
     const nearbyRefresh = api.defer('/routes/jobs', 'GET', near);
     const previewRefresh = api.defer('/routes/preview', 'POST');
     await editInput(name, 'Operator draft');
-    await click(button(document, 'Refresh drafts'));
+    await click(button(document, 'Refresh routes'));
     assert.equal(field(document, 'Route name'), name);
     assert.equal(name.value, 'Operator draft');
     assert.equal(anchorField.value, anchorId);
@@ -362,7 +366,7 @@ void test('reorder and Refresh retain the timeline and editor; manual zero binds
     api.defer(`/routes/${draftId}`).reply(twoStops);
     const refreshing = api.defer('/routes/preview', 'POST');
     const name = field(document, 'Route name');
-    await click(button(document, 'Refresh drafts'));
+    await click(button(document, 'Refresh routes'));
     assert.equal(field(document, 'Route name'), name);
     assert.equal(document.querySelector('[data-route-timeline]'), timeline);
     assert.equal(manual.getAttribute('aria-expanded'), 'true');
@@ -654,7 +658,7 @@ void test('Inbox stops open a single draft and recalculate after shared route se
     api.defer('/routes').reply(routeList);
     api.defer('/routes/jobs', 'GET', '').reply(routeJobs);
     const refreshedPreview = api.defer('/routes/preview', 'POST');
-    await click(button(document, 'Refresh drafts'));
+    await click(button(document, 'Refresh routes'));
     await waitFor(() => refreshedPreview.called, 'refresh recalculates the configured route');
     assert.deepEqual(stopIds(), [stopId, anchorId]);
     assert.equal(field(document, 'Crew').value, crewId);
@@ -738,7 +742,7 @@ void test('route work requires an explicit visit, keeps order-line identity, and
     api.defer('/routes/jobs', 'GET', '').reply({ jobs: [available], anchorHasCoordinates: null });
     api.defer(`/routes/${draftId}`).reply(unbound);
     const refreshing = api.defer('/routes/preview', 'POST');
-    await click(button(document, 'Refresh drafts'));
+    await click(button(document, 'Refresh routes'));
     await waitFor(() => refreshing.called, 'scoped refresh');
     assert.equal(field(document, 'Work for this stop'), work);
     assert.equal(work.value, secondVisitId);

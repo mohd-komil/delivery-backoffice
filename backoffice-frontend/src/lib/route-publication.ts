@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { publicationStatusSchema } from './route-status';
 import { appointmentSchema, workLineSchema, workScopeSchema } from './contracts';
 import { routePreviewSchema } from './route-drafts';
 
@@ -18,7 +19,7 @@ export const publicationRequestSchema = z.object({
 export type PublicationRequest = z.infer<typeof publicationRequestSchema>;
 export const publicationCapabilitySchema = z.object({ enabled: z.boolean(), reason: z.string().nullable() });
 export const publicationSummarySchema = z.object({
-  id, version: z.number().int().positive(), status: z.enum(['published', 'in_progress', 'returning', 'returned', 'closed', 'cancelled']),
+  id, version: z.number().int().positive(), status: publicationStatusSchema,
   draftVersion: z.number().int().positive(), publishedAt: instant,
   stops: z.array(z.object({ deliveryId: id, appointmentId: id, source: z.enum(['created', 'attached']) })),
 });

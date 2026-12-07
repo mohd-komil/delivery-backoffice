@@ -3,6 +3,7 @@ import { GeoPointSchema, IdSchema, InstantSchema, RemainingWorkEstimateSchema } 
 import { MAX_ROUTE_STOPS, RouteAddressKeySchema, RouteDraftInputSchema, RoutePointContextSchema, RoutePointIdSchema, RouteTimelineSchema } from './contracts';
 import { RouteFeasibilitySchema } from './feasibility';
 import { GeocodingMetadataSchema } from './geocoding-contracts';
+import { PublicationStatusSchema } from './publication-contracts';
 import { RouteLocationsSchema } from '../planning/location-contracts';
 import { RouteCalendarSchema } from '../planning/calendar-contracts';
 import { RouteRoadSchema } from './road-contracts';
@@ -116,6 +117,7 @@ const DraftMetadataSchema = z.object({
 export const RouteDetailSchema = RouteDraftInputSchema.extend({ ...DraftMetadataSchema.shape, ...RoutePreviewSchema.shape });
 export const RouteDraftSummarySchema = DraftMetadataSchema.omit({ createdAt: true }).extend({
   name: z.string(), departAt: InstantSchema, stopCount: z.number().int().nonnegative(),
+  status: z.enum(['draft', ...PublicationStatusSchema.options]),
 });
 export const RouteDraftListSchema = z.object({
   drafts: z.array(RouteDraftSummarySchema),

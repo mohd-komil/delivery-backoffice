@@ -137,6 +137,50 @@ void test('select all is explicit, uses filter context, replaces IDs and ignores
     await act(async () => { broad.reply({ deliveryIds: [], total: 1001, limit: 1000 }); });
     assert.match(page.dom.window.document.body.textContent ?? '', /Narrow the filters/);
     assert.deepEqual(selections, [[second, third]]);
+
+    const pending = api.defer(selectionPath);
+    await click(button(page.dom.window.document, 'Select all 12 matching Pickings'));
+    await page.render(createElement(InboxBulkServices, { ...props, filterQuery: 'city=Milano', selectedIds: [first, third] }));
+    await act(async () => { pending.reply({ deliveryIds: [first, second], total: 2, limit: 1000 }); });
+    assert.deepEqual(selections, [[second, third]], 'The delayed response must not replace a newer row selection');
+  } finally { await page.close(); }
+});
+
+void test('all matching and page-only selection are distinct and page-only selection enables a route again', async () => {
+  const api = new ApiFixture();
+  const page = await domHarness(api);
+  const changed: string[][] = [];
+  try {
+    const { InboxBulkServices } = await import('../src/components/inbox-bulk-services');
+    const ids = Array.from({ length: 31 }, (_, index) => `72000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`);
+    const pageIds = ids.slice(10, 20);
+    const props = { selectedIds: [], filterQuery: '', total: ids.length, pageIds, disabled: false,
+      onSelectionChange: (selection: string[]) => { changed.push(selection); }, onApplied: () => undefined, onOpenRoute: () => undefined };
+    const document = page.dom.window.document;
+    await page.render(createElement(InboxBulkServices, props));
+    const matching = api.defer(selectionPath);
+    await click(button(document, 'Select all 31 matching Pickings'));
+    await act(async () => { matching.reply({ deliveryIds: ids, total: ids.length, limit: 1000 }); });
+    const selectedIds = changed.at(-1);
+    assert.deepEqual(selectedIds, ids);
+    assert.ok(selectedIds);
+    await page.render(createElement(InboxBulkServices, { ...props, selectedIds }));
+    assert.equal(button(document, 'All 31 matching Pickings selected').disabled, true);
+    assert.equal(button(document, 'Add to route').disabled, true);
+    assert.equal(button(document, 'Default service').disabled, false);
+
+    await click(button(document, 'Select only this page (10)'));
+    const pageSelection = changed.at(-1);
+    assert.deepEqual(pageSelection, pageIds);
+    assert.ok(pageSelection);
+    await page.render(createElement(InboxBulkServices, { ...props, selectedIds: pageSelection }));
+    assert.equal(button(document, 'This page selected (10)').disabled, true);
+    assert.equal(button(document, 'Add to route').disabled, false);
+    assert.equal(api.calls.length, 1, 'Selecting just this page reads the loaded row identities');
+
+    await page.render(createElement(InboxBulkServices, { ...props, total: 1001, selectedIds: pageSelection }));
+    assert.equal(button(document, 'Select all 1001 matching Pickings').disabled, true);
+    assert.match(document.body.textContent ?? '', /Narrow the filters/);
   } finally { await page.close(); }
 });
 

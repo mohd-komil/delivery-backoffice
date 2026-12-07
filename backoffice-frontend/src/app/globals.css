@@ -492,36 +492,36 @@
   .login-form .form-actions { @apply block; }
   .login-help { @apply mt-6 text-[11px] leading-relaxed text-muted-foreground; }
 }
-.inbox-table-wrap {
-  container: inbox-table / inline-size;
+.delivery-table-wrap {
+  container: delivery-table / inline-size;
   overflow: visible;
 }
-.inbox-table { table-layout: fixed; overflow-wrap: anywhere; }
-.inbox-table :is(th, td) { @apply px-3; }
-.inbox-table .inbox-select-heading { width: 2.75rem; }
-.inbox-table th.inbox-picking { width: 14%; }
-.inbox-table th.inbox-customer { width: 21%; }
-.inbox-table th.inbox-visit { width: 14%; }
-.inbox-table th.inbox-actions { width: 14%; }
-.inbox-table .badge { @apply whitespace-normal; }
-.inbox-table .inbox-actions > div > :is(a, button) { @apply h-auto min-h-8 max-w-full py-1.5 text-center whitespace-normal; }
-.inbox-cell-label, .inbox-select-page-label { @apply hidden; }
+.delivery-table { table-layout: fixed; overflow-wrap: anywhere; }
+.delivery-table :is(th, td) { @apply px-3; }
+.delivery-table-select-heading { width: 2.75rem; }
+th.delivery-table-picking { width: 14%; }
+th.delivery-table-customer { width: 21%; }
+th.delivery-table-visit { width: 14%; }
+th.delivery-table-actions { width: 14%; }
+.delivery-table .badge { @apply whitespace-normal; }
+.delivery-table-actions > div > :is(a, button) { @apply h-auto min-h-8 max-w-full py-1.5 text-center whitespace-normal; }
+.delivery-table-cell-label, .delivery-table-select-label { @apply hidden; }
 
-@container inbox-table (width < 54rem) {
-  .inbox-table, .inbox-table :is(thead, tbody), .inbox-table thead > tr { display: block; }
-  .inbox-table thead th:not(.inbox-select-heading) { @apply sr-only; }
-  .inbox-table .inbox-select-heading { @apply block w-auto rounded-t-lg p-0; }
-  .inbox-select-heading label { @apply flex min-h-10 cursor-pointer items-center gap-2.5 px-4 py-2; }
-  .inbox-select-page-label { @apply block normal-case; }
-  .inbox-table tbody > tr {
+@container delivery-table (width < 54rem) {
+  .delivery-table, .delivery-table :is(thead, tbody), .delivery-table thead > tr { display: block; }
+  .delivery-table thead th:not(.delivery-table-select-heading) { @apply sr-only; }
+  .delivery-table .delivery-table-select-heading { @apply block w-auto rounded-t-lg p-0; }
+  .delivery-table-select-heading label { @apply flex min-h-10 cursor-pointer items-center gap-2.5 px-4 py-2; }
+  .delivery-table-select-label { @apply block normal-case; }
+  .delivery-table tbody > tr {
     @apply relative grid grid-cols-2 gap-x-4 gap-y-3 border-b border-border p-4 last:border-b-0;
   }
-  .inbox-table tbody td { @apply min-w-0 border-none p-0; }
-  .inbox-table td:is(.inbox-picking, .inbox-customer, .inbox-actions) { @apply col-span-full; }
-  .inbox-table td.inbox-select-cell { @apply absolute top-4 left-4; }
-  .inbox-select-cell + .inbox-picking { @apply pl-7; }
-  .inbox-cell-label { @apply mb-1 block text-[10px] font-medium tracking-wide text-muted-foreground uppercase; }
-  .inbox-table .inbox-actions > div { @apply flex-row flex-wrap items-center; }
+  .delivery-table tbody td { @apply min-w-0 border-none p-0; }
+  .delivery-table td:is(.delivery-table-picking, .delivery-table-customer, .delivery-table-actions) { @apply col-span-full; }
+  .delivery-table-select-cell { @apply absolute top-4 left-4; }
+  .delivery-table-select-cell + .delivery-table-picking { @apply pl-7; }
+  .delivery-table-cell-label { @apply mb-1 block text-[10px] font-medium tracking-wide text-muted-foreground uppercase; }
+  .delivery-table-actions > div { @apply flex-row flex-wrap items-center; }
 }
 
 /* The hourly calendar uses imperative pixel geometry because intervals originate in data.
@@ -543,7 +543,7 @@
   .page-heading { @apply mb-6; } .page-heading h1 { @apply text-2xl; } .page-heading .subtitle { @apply text-xs; }
   .summary-strip { @apply py-4; } .summary-strip > div { @apply px-3; } .summary-strip strong { @apply text-2xl; }
   .summary-strip > div > span:last-child { @apply text-[10px]; } .metric-label { @apply text-[8px]; }
-  .delivery-table:not(.inbox-table) { @apply min-w-[760px]; } .login-page { @apply grid-cols-1; }
+  .login-page { @apply grid-cols-1; }
   .login-story { @apply min-h-64 border-r-0 border-b p-7; } .login-story h1 { @apply mt-5 mb-0 text-2xl; }
   .login-story p:not(.eyebrow), .login-story .eyebrow, .login-foot { @apply hidden; } .login-form { @apply px-6 py-9; }
   .login-form-inner > .appearance-controls { @apply mb-6; }

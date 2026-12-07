@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { ApiError, apiRequest, errorMessage, mutate } from '@/lib/api';
 import { detailSchema, templateSchema, type DeliveryDetail, type Participant, type TaskTemplate } from '@/lib/contracts';
 import type { RouteDraft } from '@/lib/route-drafts';
-import { publicationCapabilitySchema, publicationDetailSchema, publicationRequestSchema, publicationReviewSchema, publicationSummarySchema, type PublicationDetail, type PublicationRequest, type PublicationReview, type PublicationSummary } from '@/lib/route-publication';
+import { publicationCapabilitySchema, publicationRequestSchema, publicationReviewSchema, publicationSummarySchema, type PublicationDetail, type PublicationRequest, type PublicationReview, type PublicationSummary } from '@/lib/route-publication';
 import { initialWorkDrafts, validateWorkDrafts, type WorkDraft } from '@/lib/visit-work';
 import { formatDateTime } from '@/lib/time';
 import { Field, Notice } from './ui';
@@ -27,43 +27,36 @@ type Loaded = { key: string; details: DeliveryDetail[]; templates: TaskTemplate[
 type PreparationIssue = { message: string; fieldId?: string; openDelivery?: () => void };
 const stopKey = (stop: RouteDraft['stops'][number]) => `${stop.deliveryId}:${stop.appointmentId ?? 'new'}`;
 
-export function RoutePublication({ route, dirty, revision, participants, onPublished, onOpenDelivery, vehicleName, operationCatalogs, preparationId, participantsFieldId, onReviewParticipants }: {
-  route?: RouteDraft; dirty: boolean; revision: number; participants: readonly Participant[]; onPublished: (summary: PublicationSummary) => void;
+export function RoutePublication({ route, dirty, revision, participants, onPublished, onOpenDelivery, vehicleName, preparationId, participantsFieldId, onReviewParticipants }: {
+  route?: RouteDraft; dirty: boolean; revision: number; participants: readonly Participant[]; onPublished: (summary: PublicationDetail) => void;
   onOpenDelivery?: (deliveryId: string) => void;
   vehicleName?: string;
-  operationCatalogs?: RouteOperationCatalogs;
   preparationId?: string;
   participantsFieldId?: string;
   onReviewParticipants?: () => void;
 }) {
   const t = useTranslations('routePublication');
-  const operations = useTranslations('routeOperations');
-  const locale = useLocale();
   const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState(false);
-  const [summary, setSummary] = useState<PublicationDetail | null>(null);
-  const [summaryError, setSummaryError] = useState<unknown>(null);
-  const routeId = route?.id;
-  useEffect(() => {
-    if (!routeId) return;
-    const controller = new AbortController();
-    void apiRequest(`/routes/${routeId}/publication`, publicationDetailSchema.nullable(), { signal: controller.signal }).then((value) => {
-      if (controller.signal.aborted) return;
-      setSummary(value); setSummaryError(null);
-      if (value) onPublished(value);
-    }, (error: unknown) => { if (!controller.signal.aborted) setSummaryError(error); });
-    return () => controller.abort();
-  }, [routeId, revision, onPublished]);
   return <Card id={preparationId} tabIndex={preparationId ? -1 : undefined} className="mt-4 grid scroll-mt-24 gap-3 border-info-foreground/25 p-4 sm:p-5">
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-base font-semibold">{summary ? operations('title') : t('title')}</h2><p className="mt-1 text-sm text-muted-foreground">{summary ? operations('currentHelp') : t('intro')}</p></div>
-      {!summary ? <Button type="button" variant="outline" disabled={!route} aria-expanded={open} onClick={() => { setOpened(true); setOpen((value) => !value); }}>{t(open ? 'hide' : 'open')}</Button> : null}</div>
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-base font-semibold">{t('title')}</h2><p className="mt-1 text-sm text-muted-foreground">{t('intro')}</p></div>
+      <Button type="button" variant="outline" disabled={!route} aria-expanded={open} onClick={() => { setOpened(true); setOpen((value) => !value); }}>{t(open ? 'hide' : 'open')}</Button></div>
     {!route ? <p className="text-xs text-muted-foreground">{t('saveFirst')}</p> : null}
-    {summary ? <p className="text-xs text-muted-foreground">{t('alreadyPublished')} {t('publishedHelp')}</p> : null}
-    {summary ? <RouteOperationsPanel routeId={summary.id} revision={revision} fallbackReview={summary.review} catalogs={operationCatalogs ?? { participants, crews: [], vehicles: [], points: [] }} onOpenDelivery={onOpenDelivery} /> : null}
-    {summaryError && open ? <Notice tone="error">{errorMessage(summaryError, locale)}</Notice> : null}
-    {route && opened && !summary ? <MotionConfig reducedMotion="user"><motion.div hidden={!open} initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
-      <PublicationForm key={route.id} route={route} dirty={dirty || !!summaryError} revision={revision} participants={participants} onPublished={(value) => { setSummary(value); onPublished(value); }} onOpenDelivery={onOpenDelivery} vehicleName={vehicleName} participantsFieldId={participantsFieldId} onReviewParticipants={onReviewParticipants} />
+    {route && opened ? <MotionConfig reducedMotion="user"><motion.div hidden={!open} initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+      <PublicationForm key={route.id} route={route} dirty={dirty} revision={revision} participants={participants} onPublished={onPublished} onOpenDelivery={onOpenDelivery} vehicleName={vehicleName} participantsFieldId={participantsFieldId} onReviewParticipants={onReviewParticipants} />
     </motion.div></MotionConfig> : null}
+  </Card>;
+}
+
+export function PublishedRoute({ publication, revision, catalogs, onOpenDelivery }: {
+  publication: PublicationDetail; revision: number; catalogs: RouteOperationCatalogs; onOpenDelivery?: (deliveryId: string) => void;
+}) {
+  const t = useTranslations('routePublication');
+  const operations = useTranslations('routeOperations');
+  return <Card className="mt-4 grid min-w-0 gap-3 border-info-foreground/25 p-4 sm:p-5">
+    <div><h2 className="text-base font-semibold">{operations('title')}</h2><p className="mt-1 text-sm text-muted-foreground">{operations('currentHelp')}</p></div>
+    <p className="text-xs text-muted-foreground">{t('alreadyPublished')} {t('publishedHelp')}</p>
+    <RouteOperationsPanel routeId={publication.id} revision={revision} fallbackReview={publication.review} catalogs={catalogs} onOpenDelivery={onOpenDelivery} />
   </Card>;
 }
 

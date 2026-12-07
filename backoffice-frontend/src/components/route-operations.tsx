@@ -78,7 +78,7 @@ export function RouteOperationsPanel({ routeId, revision, fallbackReview, catalo
   if (!data) return <section className="grid gap-3">
     <Notice>{failure ? t('unavailable') : pub('loading')}</Notice>{failure ? <p className="text-sm text-destructive">{errorMessage(failure, locale)}</p> : null}
     {failure ? <Button type="button" variant="outline" onClick={() => setRefresh((value) => value + 1)}>{t('retry')}</Button> : null}
-    {fallbackReview ? <FrozenPublication review={fallbackReview} /> : null}
+    {failure && fallbackReview ? <FrozenPublication review={fallbackReview} /> : null}
   </section>;
   return <section className="grid min-w-0 gap-4">
     <div className="flex flex-wrap items-start justify-between gap-3"><p className="text-xs text-muted-foreground">{t('revision', { version: data.version })}</p><Button type="button" variant="outline" disabled={pending} onClick={() => setRefresh((value) => value + 1)}>{t('refresh')}</Button></div>
