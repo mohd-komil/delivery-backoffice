@@ -64,10 +64,10 @@ export function DataTable({ caption, header, rows, className, containerClassName
 
   return <>
     <div className={cn('table-wrap', containerClassName)}>
-      <table id={tableId} className={className}>
+      <table id={tableId} className={className} role="table">
         <caption className="sr-only">{caption}</caption>
-        <thead>{header}</thead>
-        <tbody>{visibleRows.length > 0 ? visibleRows : emptyRow}</tbody>
+        <thead role="rowgroup">{header}</thead>
+        <tbody role="rowgroup">{visibleRows.length > 0 ? visibleRows : emptyRow}</tbody>
       </table>
     </div>
     <TablePagination caption={caption} tableId={tableId} page={page} pageSize={pageSize} total={total} onPageChange={onPageChange} disabled={pagination?.disabled} />

@@ -71,8 +71,8 @@ void test('delivery list shows required planning fields and remaining estimate w
     assert.match(cell(document, 'Delivery / sales orders').textContent ?? '', /DEMO\/TABLE\/01.*SO\/ONE, SO\/TWO/);
     assert.match(cell(document, 'Customer & destination').textContent ?? '', /Synthetic customer.*Via sintetica 12.*Catania, CT, 00100, IT/);
     assert.match(cell(document, 'Customer & destination').textContent ?? '', /Product services\s*Installation only$/);
-    assert.equal(cell(document, 'Delivery status').textContent, 'partially completedAssigned teamsNot assigned');
-    assert.equal(cell(document, 'Scheduled visit').textContent, 'Not scheduled');
+    assert.equal(cell(document, 'Delivery status').textContent, 'Delivery statuspartially completedAssigned teamsNot assigned');
+    assert.equal(cell(document, 'Scheduled visit').textContent, 'Scheduled visitNot scheduled');
     assert.match(cell(document, 'Remaining work').textContent ?? '', /≈ 30 min.*Provisional proportional estimate.*Original source estimate: 120 min/);
     assert.match(cell(document, 'Source').textContent ?? '', /Imported.*Odoo/);
     assert.doesNotMatch(tableRow(document).textContent ?? '', /Historical crew only|01 Oct|2026-10-01/);
@@ -242,13 +242,13 @@ void test('zero remaining work, unknown estimates and older responses without pl
     delete legacy.planning;
     await page.render(createElement(DeliveryListTable, { items: [zero, unknown, legacy], selected: null, onOpen: () => undefined }));
     const document = page.dom.window.document;
-    assert.match(cell(document, 'Remaining work', 0).textContent ?? '', /^0 minNo remaining quantities/);
+    assert.match(cell(document, 'Remaining work', 0).textContent ?? '', /^Remaining work0 minNo remaining quantities/);
     assert.doesNotMatch(cell(document, 'Remaining work', 0).textContent ?? '', /≈|Provisional/);
     assert.match(cell(document, 'Delivery status', 0).textContent ?? '', /Awaiting closure/);
-    assert.match(cell(document, 'Remaining work', 1).textContent ?? '', /^Estimate unavailable.*Original source estimate: 120 min/);
-    assert.equal(cell(document, 'Delivery status', 2).textContent, 'Planning data unavailableAssigned teamsPlanning data unavailable');
-    assert.equal(cell(document, 'Scheduled visit', 2).textContent, 'Planning data unavailable');
-    assert.equal(cell(document, 'Remaining work', 2).textContent, 'Estimate unavailable');
+    assert.match(cell(document, 'Remaining work', 1).textContent ?? '', /^Remaining workEstimate unavailable.*Original source estimate: 120 min/);
+    assert.equal(cell(document, 'Delivery status', 2).textContent, 'Delivery statusPlanning data unavailableAssigned teamsPlanning data unavailable');
+    assert.equal(cell(document, 'Scheduled visit', 2).textContent, 'Scheduled visitPlanning data unavailable');
+    assert.equal(cell(document, 'Remaining work', 2).textContent, 'Remaining workEstimate unavailable');
   } finally { await page.close(); }
 });
 

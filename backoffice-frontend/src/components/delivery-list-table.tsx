@@ -61,16 +61,18 @@ export function DeliveryListTable({ items, selected, onOpen, onPlan, onPrepareRo
   const allPageSelected = items.length > 0 && selectedOnPage === items.length;
 
   return <TooltipProvider delayDuration={250}><div className="min-w-0 space-y-2">
-    <DataTable className="delivery-table min-w-[1000px]" containerClassName="relative" caption={labels('caption')} pagination={pagination}
-        header={<tr>
-          {selection ? <th scope="col" className="w-12"><Input type="checkbox" aria-label={bulkText('selectPage')}
+    <DataTable className={cn('delivery-table', inbox ? 'inbox-table' : 'min-w-[1000px]')}
+      containerClassName={inbox ? 'relative inbox-table-wrap' : 'relative'} caption={labels('caption')} pagination={pagination}
+        header={<tr role="row">
+          {selection ? <th scope="col" role="columnheader" className="inbox-select-heading"><label><Input type="checkbox" aria-label={bulkText('selectPage')}
             checked={allPageSelected} aria-checked={selectedOnPage > 0 && !allPageSelected ? 'mixed' : allPageSelected}
             ref={(element) => { if (element) element.indeterminate = selectedOnPage > 0 && !allPageSelected; }}
             disabled={selection.disabled || !allPageSelected && selection.ids.length + items.length - selectedOnPage > BULK_SERVICE_LIMIT}
-            onChange={(event) => selection.onChange(event.currentTarget.checked ? [...new Set([...selection.ids, ...items.map(({ id }) => id)])] : selection.ids.filter((id) => !items.some((item) => item.id === id)))} /></th> : null}
-          <th scope="col">{t('deliverySalesOrders')}</th><th scope="col">{t('customerDestination')}</th>
-          <th scope="col">{labels('status')}</th><th scope="col">{labels(completed ? 'completionDate' : 'scheduled')}</th>
-          <th scope="col" aria-describedby={estimateHintId}>{labels('remaining')}</th><th scope="col">{t('source')}</th><th scope="col"><span className="sr-only">{t('open')}</span></th>
+            onChange={(event) => selection.onChange(event.currentTarget.checked ? [...new Set([...selection.ids, ...items.map(({ id }) => id)])] : selection.ids.filter((id) => !items.some((item) => item.id === id)))} />
+            <span className="inbox-select-page-label" aria-hidden="true">{bulkText('selectPage')}</span></label></th> : null}
+          <th scope="col" className={inbox ? 'inbox-picking' : undefined}>{t('deliverySalesOrders')}</th><th scope="col" className={inbox ? 'inbox-customer' : undefined}>{t('customerDestination')}</th>
+          <th scope="col">{labels('status')}</th><th scope="col" className={inbox ? 'inbox-visit' : undefined}>{labels(completed ? 'completionDate' : 'scheduled')}</th>
+          <th scope="col" aria-describedby={estimateHintId}>{labels('remaining')}</th><th scope="col">{t('source')}</th><th scope="col" className={inbox ? 'inbox-actions' : undefined}><span className="sr-only">{t('open')}</span></th>
         </tr>}
         rows={items.map((delivery) => {
           const { source, planning } = delivery;
@@ -92,12 +94,12 @@ export function DeliveryListTable({ items, selected, onOpen, onPlan, onPrepareRo
               : issue ? { tab: 'issues', focus: { issueId: issue.id, appointmentId: issue.appointmentId ?? null, sourceLineId: null }, label: labels('reviewIssue'), reason: showInboxBlocker ? labels('openIssueBlocked') : undefined }
                 : null;
           const overviewHref = deliveryPageHref({ id: delivery.id, tab: 'overview' }, listQuery);
-          return <tr key={delivery.id} className={cn(selected === delivery.id ? 'row-selected' : '', selection?.ids.includes(delivery.id) && 'bg-info/30')}>
-            {selection ? <td><Input type="checkbox" aria-label={bulkText('selectPicking', { name: source.pickingName })} checked={selection.ids.includes(delivery.id)}
+          return <tr key={delivery.id} role="row" className={cn(selected === delivery.id ? 'row-selected' : '', selection?.ids.includes(delivery.id) && 'bg-info/30')}>
+            {selection ? <td role="cell" className="inbox-select-cell"><Input type="checkbox" aria-label={bulkText('selectPicking', { name: source.pickingName })} checked={selection.ids.includes(delivery.id)}
               disabled={selection.disabled || !selection.ids.includes(delivery.id) && selection.ids.length >= BULK_SERVICE_LIMIT}
               onChange={(event) => selection.onChange(event.currentTarget.checked ? [...selection.ids, delivery.id] : selection.ids.filter((id) => id !== delivery.id))} /></td> : null}
-            <td className="min-w-40"><a className="reference" href={overviewHref} onClick={(event) => openInWorkspace(event, () => onOpen(delivery.id))}>{source.pickingName}</a><span className="cell-sub max-w-56 break-words">{sourceOrders(source).map((order) => order.name).join(', ')} · {t('productLines', { count: source.items.length })}</span></td>
-            <td className="min-w-48 max-w-64 break-words">
+            <td role="cell" className={inbox ? 'inbox-picking' : 'min-w-40'}><a className="reference" href={overviewHref} onClick={(event) => openInWorkspace(event, () => onOpen(delivery.id))}>{source.pickingName}</a><span className="cell-sub max-w-56 break-words">{sourceOrders(source).map((order) => order.name).join(', ')} · {t('productLines', { count: source.items.length })}</span></td>
+            <td role="cell" className={inbox ? 'inbox-customer' : 'min-w-48 max-w-64 break-words'}>
               <strong>{source.customer.name}</strong>
               {source.customer.address ? <span className="cell-sub">{source.customer.address}</span> : null}
               <span className="cell-sub">{[source.customer.city, delivery.geography?.province, delivery.geography?.postalCode, source.customer.country].filter(Boolean).join(', ') || t('destinationMissing')}</span>
@@ -107,19 +109,26 @@ export function DeliveryListTable({ items, selected, onOpen, onPlan, onPrepareRo
                 {differentDefault ? <span className="cell-sub"><span className="font-medium">{deliveryText('defaultService')}</span> · {deliveryServiceLabel(deliveryText, differentDefault)}</span> : null}
               </div>
             </td>
-            <td className="min-w-44 max-w-56">
+            <td role="cell" className={inbox ? undefined : 'min-w-44 max-w-56'}>
+              {inbox ? <span className="inbox-cell-label" aria-hidden="true">{labels('status')}</span> : null}
               {planning ? <PlanningStatus planning={planning} pickingName={source.pickingName} /> : <span className="muted">{labels('unavailable')}</span>}
               <div className="mt-3 space-y-1.5">
                 <span className="block text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{labels(completed || showHistory && visits.length > 0 ? 'visitTeams' : 'teams')}</span>
                 {crews.length ? <ul className="space-y-1 font-medium">{crews.map((crew) => <li key={crew.id} className="break-words">{crew.name}</li>)}</ul> : <span className="muted">{labels(planning ? 'unassigned' : 'unavailable')}</span>}
               </div>
             </td>
-            <td className="min-w-56">{completed
+            <td role="cell" className={inbox ? 'inbox-visit' : 'min-w-56'}>
+              {inbox ? <span className="inbox-cell-label" aria-hidden="true">{labels('scheduled')}</span> : null}
+              {completed
               ? delivery.completedAt ? <time className="text-xs tabular-nums" dateTime={delivery.completedAt}>{formatDateTime(delivery.completedAt, locale)}</time> : <span className="muted">{labels('unavailable')}</span>
               : <ScheduledVisits visits={visits} hasPlanning={Boolean(planning)} showHistory={showHistory} />}</td>
-            <td className="min-w-44 max-w-52"><RemainingWork planning={planning} /></td>
-            <td className="min-w-28"><span className={delivery.sourceReview || delivery.sourceChanged ? 'badge warning' : 'badge success'}>{t(delivery.sourceReview ? 'reviewSource' : delivery.sourceChanged ? 'sourceChanged' : 'imported')}</span><span className="cell-sub">Odoo · {sourceStateLabel(source.sourceState, locale)}</span></td>
-            <td><div className={cn('flex flex-col gap-2', plan ? 'items-stretch' : 'items-start')}>
+            <td role="cell" className={inbox ? undefined : 'min-w-44 max-w-52'}>
+              {inbox ? <span className="inbox-cell-label" aria-hidden="true">{labels('remaining')}</span> : null}
+              <RemainingWork planning={planning} /></td>
+            <td role="cell" className={inbox ? undefined : 'min-w-28'}>
+              {inbox ? <span className="inbox-cell-label" aria-hidden="true">{t('source')}</span> : null}
+              <span className={delivery.sourceReview || delivery.sourceChanged ? 'badge warning' : 'badge success'}>{t(delivery.sourceReview ? 'reviewSource' : delivery.sourceChanged ? 'sourceChanged' : 'imported')}</span><span className="cell-sub">Odoo · {sourceStateLabel(source.sourceState, locale)}</span></td>
+            <td role="cell" className={inbox ? 'inbox-actions' : undefined}><div className={cn('flex flex-col gap-2', plan ? 'items-stretch' : 'items-start')}>
               {plan ? <>
                 <a className={buttonVariants({ size: 'sm' })} aria-label={labels('planDelivery', { name: source.pickingName })}
                   href={deliveryPageHref({ id: delivery.id, tab: 'visits', openBooking: true }, listQuery)}
