@@ -15,7 +15,7 @@ async function shellView(onNavigate = () => {}) {
   const { WorkspaceShell, WorkspaceNav } = await import('../src/components/workspace-shell');
   const props = {
     navigation: createElement('nav', { 'aria-label': 'Example sections' }, createElement(WorkspaceNav, {
-      href: undefined, label: 'Calendar', icon: '▦', className: 'nav-item', onClick: onNavigate,
+      href: undefined, label: 'Calendar', icon: 'calendar', className: 'nav-item', onClick: onNavigate,
     })),
     header: createElement('span', null, 'Current page'),
     children: createElement('section', null, createElement('input', { name: 'draft', defaultValue: 'Saved value' })),
