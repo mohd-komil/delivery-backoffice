@@ -158,6 +158,22 @@ void test('authenticated list, calendar and Nearby read after row 5000 through r
       assert.deepEqual(filtered.geographyFacets.provinces, [{ value: 'FC', count: 1 }]);
       assert.deepEqual(filtered.matchingGeographyFacets.postalCodes, [{ value: '99999', count: 1 }]);
     });
+    await context.test('bulk service selection uses the Inbox filters across pages and never truncates an oversized group', async () => {
+      const selectionSchema = z.object({ deliveryIds: z.array(z.string().uuid()), total: z.number(), limit: z.number() }).strict();
+      const path = '/deliveries/bulk-services/selection';
+      const filters = 'city=Catania&province=CT&postalCode=95121&search=LARGE%2F059';
+      const matches = selectionSchema.parse(await request(`${path}?${filters}`));
+      const list = DeliveryListSchema.parse(await request(`/deliveries?view=inbox&${filters}&page=10`));
+      assert.equal(matches.total, 100);
+      assert.equal(new Set(matches.deliveryIds).size, matches.total);
+      assert.deepEqual(matches.deliveryIds.slice(-10), list.items.map(({ id }) => id));
+      assert.deepEqual(selectionSchema.parse(await request(`${path}?city=Catania`)), {
+        deliveryIds: [], total: 6004, limit: 1000,
+      });
+      assert.equal(selectionSchema.parse(await request(`${path}?city=Final%20City`)).total, 0, 'Assigned work is outside Inbox');
+      await request(`${path}?view=assigned`, 400);
+      await request(path, 401, '');
+    });
     await context.test('database interval/participant selection finds the final appointment and excludes unrelated intervals', async () => {
       const interval = 'from=2031-01-01T08%3A00%3A00Z&to=2031-01-01T12%3A00%3A00Z';
       const calendar = z.array(z.object({ deliveryId: z.string().uuid(), appointment: AppointmentSchema })).parse(await request(`/calendar?${interval}`));

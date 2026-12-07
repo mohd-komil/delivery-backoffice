@@ -13,6 +13,8 @@ import { DataTable, type DataTablePagination } from './ui/data-table';
 import { WorkEstimateProvenance } from './delivery-work-time';
 import { Button, buttonVariants } from './ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from './ui/tooltip';
+import { Input } from './ui/input';
+import { BULK_SERVICE_LIMIT } from '@/lib/bulk-services';
 
 type ListItem = DeliveryList['items'][number];
 type Planning = NonNullable<ListItem['planning']>;
@@ -34,28 +36,38 @@ function openInWorkspace(event: MouseEvent<HTMLAnchorElement>, open: () => void)
   open();
 }
 
-export function DeliveryListTable({ items, selected, onOpen, onPlan, onPrepareRoute, onUpload, pagination, view = 'inbox', includeHistory = false }: {
+export function DeliveryListTable({ items, selected, onOpen, onPlan, onPrepareRoute, onUpload, pagination, view = 'inbox', includeHistory = false, bulkSelection }: {
   items: DeliveryList['items']; selected: string | null; onOpen: (id: string, tab?: DeliveryTab, focus?: DeliveryFocus) => void; pagination?: DataTablePagination;
   onPlan?: (id: string) => void;
   onPrepareRoute?: (id: string) => void;
   onUpload?: (id: string) => void;
   view?: View; includeHistory?: boolean;
+  bulkSelection?: { ids: string[]; onChange: (ids: string[]) => void; disabled: boolean };
 }) {
   const t = useTranslations('workspace');
   const labels = useTranslations('deliveryList');
   const deliveryText = useTranslations('delivery');
   const common = useTranslations('common');
   const uploads = useTranslations('documentUpload');
+  const bulkText = useTranslations('bulkServices');
   const locale = useLocale();
   const estimateHintId = useId();
   const inbox = view === 'inbox';
   const completed = view === 'completed';
   const supportsHistory = view === 'partially_completed' || view === 'return_required' || view === 'issues';
   const listQuery = new URLSearchParams({ view }).toString();
+  const selection = inbox ? bulkSelection : undefined;
+  const selectedOnPage = selection ? items.filter(({ id }) => selection.ids.includes(id)).length : 0;
+  const allPageSelected = items.length > 0 && selectedOnPage === items.length;
 
   return <TooltipProvider delayDuration={250}><div className="min-w-0 space-y-2">
     <DataTable className="delivery-table min-w-[1000px]" containerClassName="relative" caption={labels('caption')} pagination={pagination}
         header={<tr>
+          {selection ? <th scope="col" className="w-12"><Input type="checkbox" aria-label={bulkText('selectPage')}
+            checked={allPageSelected} aria-checked={selectedOnPage > 0 && !allPageSelected ? 'mixed' : allPageSelected}
+            ref={(element) => { if (element) element.indeterminate = selectedOnPage > 0 && !allPageSelected; }}
+            disabled={selection.disabled || !allPageSelected && selection.ids.length + items.length - selectedOnPage > BULK_SERVICE_LIMIT}
+            onChange={(event) => selection.onChange(event.currentTarget.checked ? [...new Set([...selection.ids, ...items.map(({ id }) => id)])] : selection.ids.filter((id) => !items.some((item) => item.id === id)))} /></th> : null}
           <th scope="col">{t('deliverySalesOrders')}</th><th scope="col">{t('customerDestination')}</th>
           <th scope="col">{labels('status')}</th><th scope="col">{labels(completed ? 'completionDate' : 'scheduled')}</th>
           <th scope="col" aria-describedby={estimateHintId}>{labels('remaining')}</th><th scope="col">{t('source')}</th><th scope="col"><span className="sr-only">{t('open')}</span></th>
@@ -80,7 +92,10 @@ export function DeliveryListTable({ items, selected, onOpen, onPlan, onPrepareRo
               : issue ? { tab: 'issues', focus: { issueId: issue.id, appointmentId: issue.appointmentId ?? null, sourceLineId: null }, label: labels('reviewIssue'), reason: showInboxBlocker ? labels('openIssueBlocked') : undefined }
                 : null;
           const overviewHref = deliveryPageHref({ id: delivery.id, tab: 'overview' }, listQuery);
-          return <tr key={delivery.id} className={selected === delivery.id ? 'row-selected' : ''}>
+          return <tr key={delivery.id} className={cn(selected === delivery.id ? 'row-selected' : '', selection?.ids.includes(delivery.id) && 'bg-info/30')}>
+            {selection ? <td><Input type="checkbox" aria-label={bulkText('selectPicking', { name: source.pickingName })} checked={selection.ids.includes(delivery.id)}
+              disabled={selection.disabled || !selection.ids.includes(delivery.id) && selection.ids.length >= BULK_SERVICE_LIMIT}
+              onChange={(event) => selection.onChange(event.currentTarget.checked ? [...selection.ids, delivery.id] : selection.ids.filter((id) => id !== delivery.id))} /></td> : null}
             <td className="min-w-40"><a className="reference" href={overviewHref} onClick={(event) => openInWorkspace(event, () => onOpen(delivery.id))}>{source.pickingName}</a><span className="cell-sub max-w-56 break-words">{sourceOrders(source).map((order) => order.name).join(', ')} · {t('productLines', { count: source.items.length })}</span></td>
             <td className="min-w-48 max-w-64 break-words">
               <strong>{source.customer.name}</strong>

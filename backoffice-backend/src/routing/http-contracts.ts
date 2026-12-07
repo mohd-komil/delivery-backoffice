@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { GeoPointSchema, IdSchema, InstantSchema, RemainingWorkEstimateSchema } from '../domain/model';
-import { RouteAddressKeySchema, RouteDraftInputSchema, RoutePointContextSchema, RoutePointIdSchema, RouteTimelineSchema } from './contracts';
+import { MAX_ROUTE_STOPS, RouteAddressKeySchema, RouteDraftInputSchema, RoutePointContextSchema, RoutePointIdSchema, RouteTimelineSchema } from './contracts';
 import { RouteFeasibilitySchema } from './feasibility';
 import { GeocodingMetadataSchema } from './geocoding-contracts';
 import { RouteLocationsSchema } from '../planning/location-contracts';
@@ -74,6 +74,17 @@ export const RouteJobsSchema = z.object({
   anchorJob: RouteJobSchema.nullable(),
   anchorHasCoordinates: z.boolean().nullable(),
 });
+export const RouteJobSelectionInputSchema = z.object({
+  deliveryIds: z.array(IdSchema.toLowerCase()).min(1).max(MAX_ROUTE_STOPS)
+    .refine((ids) => new Set(ids).size === ids.length, 'Select each delivery only once'),
+}).strict();
+const RouteJobSelectionItemSchema = z.discriminatedUnion('status', [
+  z.object({ deliveryId: IdSchema, pickingName: z.string(), status: z.literal('ready'), job: RouteJobSchema }).strict(),
+  z.object({ deliveryId: IdSchema, pickingName: z.null(), status: z.literal('not_found'), job: z.null() }).strict(),
+  z.object({ deliveryId: IdSchema, pickingName: z.string(), status: z.enum(['service_required', 'source_review', 'reserved', 'unavailable']), job: z.null() }).strict(),
+]);
+export const RouteJobSelectionSchema = z.object({ items: z.array(RouteJobSelectionItemSchema).max(MAX_ROUTE_STOPS) }).strict();
+export type RouteJobSelection = z.infer<typeof RouteJobSelectionSchema>;
 export const RouteWarningSchema = z.object({
   code: z.enum(['manual_estimate_stale', 'manual_estimate_unverified']),
   fromPointId: RoutePointIdSchema, toPointId: RoutePointIdSchema,

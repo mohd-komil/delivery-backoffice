@@ -32,6 +32,13 @@ export class DeliveryStore {
       return read(manager);
     });
   }
+  writeSchedule<T>(write: (manager: EntityManager) => Promise<T>) {
+    return this.db.source.transaction(async (manager) => {
+      // All scheduling writers share this database lock; independent HTTP requests cannot race resources.
+      await manager.query('SELECT pg_advisory_xact_lock(7041001)');
+      return write(manager);
+    });
+  }
   /** Bounded keyset batches, with no total-row cutoff or offset-dependent omissions. */
   async scan(manager: EntityManager, consume: (deliveries: Delivery[]) => Promise<void> | void) {
     let cursor: { sourceId: number; id: string } | null = null;
@@ -65,25 +72,22 @@ export class DeliveryStore {
           WHERE lower(person->>'id')=$3::text))) ORDER BY source_id,id`, [from, to, participantId]);
     return found.map(({ data }) => DeliverySchema.parse(data));
   }
-  async getMany(ids: readonly string[], executor: EntityManager = this.db.source.manager) {
+  async getMany(ids: readonly string[], executor: EntityManager = this.db.source.manager, lock = false) {
     if (ids.length === 0) return [];
-    const found = await rows(executor, DataRow, 'SELECT data FROM delivery WHERE id=ANY($1::uuid[])', [ids]);
+    const found = await rows(executor, DataRow, 'SELECT data FROM delivery WHERE id=ANY($1::uuid[])' + (lock ? ' ORDER BY id FOR UPDATE' : ''), [ids]);
     return found.map(({ data }) => DeliverySchema.parse(data));
   }
-  async save(executor:EntityManager,delivery:Delivery) {
-    const previous=await this.get(delivery.id,executor);
-    await this.visitEmails.reconcile(executor,previous,delivery);
+  async save(executor:EntityManager,delivery:Delivery,previous?:Delivery) {
+    await this.visitEmails.reconcile(executor,previous ?? await this.get(delivery.id,executor),delivery);
     const valid=DeliverySchema.parse(delivery);
     await executor.query('UPDATE delivery SET data=$2::jsonb,version=$3 WHERE id=$1',[valid.id,JSON.stringify(valid),valid.version]);
   }
-  async audit(executor:EntityManager,principal:Pick<OperatorActor,'id'|'name'>,action:string,details:unknown,deliveryId:string|null=null) {
-    await executor.query('INSERT INTO audit(id,delivery_id,actor_id,actor_name,action,details) VALUES($1,$2,$3,$4,$5,$6::jsonb)',[randomUUID(),deliveryId,principal.id,principal.name,action,JSON.stringify(details)]);
+  async audit(executor:EntityManager,principal:Pick<OperatorActor,'id'|'name'>,action:string,details:unknown,deliveryId:string|null=null,auditId:string=randomUUID()) {
+    await executor.query('INSERT INTO audit(id,delivery_id,actor_id,actor_name,action,details) VALUES($1,$2,$3,$4,$5,$6::jsonb)',[auditId,deliveryId,principal.id,principal.name,action,JSON.stringify(details)]);
   }
   async mutate(id:string,version:number,principal:Pick<OperatorActor,'id'|'name'>,action:MutationAudit,change:(delivery:Delivery,manager:EntityManager)=>Promise<Delivery>|Delivery,receipt?:{id:string;input:unknown},authorize?:(delivery:Delivery,manager:EntityManager)=>Promise<void>|void) {
     const actionName = typeof action === 'string' ? action : action.name;
-    return this.db.source.transaction(async(manager)=>{
-      // All scheduling writers share this database lock; independent HTTP requests cannot race resources.
-      await manager.query('SELECT pg_advisory_xact_lock(7041001)');
+    return this.writeSchedule(async(manager)=>{
       const delivery=await this.get(id,manager,true);
       await authorize?.(delivery,manager);
       const fingerprint=receipt?createHash('sha256').update(JSON.stringify({action:actionName,input:receipt.input})).digest('hex'):null;

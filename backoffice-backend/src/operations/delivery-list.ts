@@ -36,6 +36,9 @@ export const DeliveryListQuerySchema = DeliveryFilterQuerySchema.extend({
   validateGeographyFilterPairs(query, context);
   validateDeliveryActivityQuery(query, context);
 });
+export const InboxDeliveryFilterQuerySchema = DeliveryFilterQuerySchema.extend({
+  view: z.literal('inbox').default('inbox'),
+}).superRefine(validateGeographyFilterPairs);
 export const DeliveryMapQuerySchema = DeliveryFilterQuerySchema.extend({
   view: z.literal('inbox').default('inbox'),
   missingSearch: z.string().trim().max(100).optional(),

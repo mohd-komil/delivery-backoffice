@@ -40,6 +40,12 @@ class RouteController {
     return this.routes.jobs(query);
   }
 
+  @Post('jobs/selection')
+  @HttpCode(200)
+  selectJobs(@Body() input: unknown) {
+    return this.routes.selectJobs(input);
+  }
+
   @Get('publication-capability')
   publicationCapability() { return this.publication.capability(); }
 

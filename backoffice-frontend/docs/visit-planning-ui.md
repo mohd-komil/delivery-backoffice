@@ -4,6 +4,20 @@
 
 In **Inbox to plan**, the Picking number opens the full delivery page. **Plan visit** opens its booking form directly. **Prepare route** opens the same Picking in Overview and moves focus to Nearby work. Selecting nearby stops and creating a draft does not reserve anything. Review the draft in Routes and publish it when ready. An Inbox item blocked by source review or an open issue explains the reason and links to the relevant delivery section. The page keeps Overview, Visits & tasks, Issues & returns, Documents & evidence, and History in the header. The address can open a specific section, visit, issue, or report. Calendar and map selections still open the drawer for quick inspection. **Manage this visit** opens the same visit on the full page.
 
+## Set a default service for several Pickings
+
+Filter the Inbox, select individual Pickings or the matching group, and open the default service action. Choose a service and review the current and proposed values by order and product line. The preview identifies protected lines and deliveries and explains why they were skipped. Apply the eligible Pickings from the review. The changes appear in the Inbox and in each delivery's History.
+
+Select up to 1,000 Pickings across pages. If the matching group or its product-line volume exceeds the review limit, narrow the filters or make a smaller selection.
+
+Custom line services, custom operation quantities, reservations and recorded work are protected. A change to a reviewed delivery requires a fresh preview before the batch can be saved. If the save response is lost, retry the same operation to recover its receipt. A new import uses a mapped source service when available and preserves manual Backoffice decisions. Unknown source services remain available for explicit review.
+
+## Prepare one route from the Inbox
+
+Select up to 30 Pickings and choose **Add to route**. The review shows available work and explains skipped Pickings, including cases with unknown services, source review or existing bookings. **Open route draft** preloads the ready stops in selection order. Enter the departure date and time in Europe/Rome, crew and vehicle once for the route. Routes calculates each stop's estimated arrival, on-site work and return using its configured travel provider and the remaining work estimate. A missing location or duration stays visible for review.
+
+Use **Save draft** to keep the route. Publishing is the separate action that creates visits and reserves resources. **Back to Inbox** returns to the current filters and selection.
+
 **Book & return** resumes the original Inbox. When the current filtered list has a next eligible Picking available, the booking form names it and offers **Book & next**. Both commands use the same booking validation and request receipt. A confirmed save advances to a fresh form for the next Picking. A conflict keeps the current form and allows the existing retry flow. The originating list remains mounted, preserving filters, pagination, and scroll position when returning.
 
 Overview links from a product row to its current delivery-scoped documents by exact source line ID. The private preview and signed report history retain their existing access and version rules.

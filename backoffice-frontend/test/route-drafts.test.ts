@@ -558,6 +558,125 @@ void test('manual stale-point warning is visible outside the collapsed manual ed
   } finally { await page.close(); }
 });
 
+void test('Inbox stops open a single draft and recalculate after shared route settings change', async () => {
+  const api = new ApiFixture();
+  const crewId = '50000000-0000-4000-8000-000000000064';
+  const vehicleId = '50000000-0000-4000-8000-000000000065';
+  const nearer = { id: 'nearer-warehouse', name: 'Nearby warehouse', latitude: 38.01, longitude: 15.01 };
+  const far = { ...point, latitude: 37, longitude: 14 };
+  const known = routeJobSchema.parse({ ...stop, workFingerprint: 'a'.repeat(64) });
+  const unknown = routeJobSchema.parse({ ...anchor, point: null, suggestedWorkMinutes: null, workFingerprint: 'b'.repeat(64) });
+  const selectedJobs = [known, unknown];
+  const routeList = { drafts: [], points: [far, nearer] };
+  const routeJobs = { jobs: [], anchorHasCoordinates: null };
+  api.crews = [{ id: crewId, version: 1, name: 'DEMO crew', classification: 'outdoor', area: 'Messina', enabled: true, people: [] }];
+  api.vehicles = [{ id: vehicleId, version: 1, name: 'DEMO van', plate: 'DEMO5', ownership: 'company', providerName: null,
+    providerContact: null, operationalStatus: 'available', enabled: true, notes: null }];
+  api.defer('/routes').reply(routeList);
+  api.defer('/routes/jobs', 'GET', '').reply(routeJobs);
+
+  const page = await domHarness(api);
+  try {
+    const { RouteDrafts } = await import('../src/components/route-drafts');
+    await page.render(createElement(RouteDrafts, { initialJobs: selectedJobs }));
+    const document = page.dom.window.document;
+    const writes = () => api.calls.filter(({ method, pathname }) => method !== 'GET' && pathname !== '/routes/preview');
+    const previewInput = () => routeDraftInputSchema.parse(api.calls.filter(({ pathname }) => pathname === '/routes/preview').at(-1)?.body);
+    const stopIds = () => Array.from(document.querySelectorAll('[data-route-stop-row]')).map((row) => row.getAttribute('data-route-stop-row'));
+    await waitFor(() => document.querySelectorAll('[data-route-stop-row]').length === 2, 'selected Inbox stops');
+    const name = field(document, 'Route name');
+    const departAt = document.querySelector('[data-booking-field="departAt"]');
+    assert.ok(name instanceof HTMLInputElement && departAt instanceof HTMLInputElement);
+    assert.equal(name.value, 'Route · DEMO/Stop');
+    assert.deepEqual(stopIds(), [stopId, anchorId]);
+    assert.match(stopRow(document, anchorId).textContent ?? '', /Duration unknown|Work duration|DEMO\/Anchor/);
+    assert.equal(field(document, 'Departure point').value, nearer.id);
+    assert.equal(field(document, 'Return point').value, nearer.id);
+    await openRouteTab(document, 'Map and schedule');
+    assert.deepEqual(writes(), []);
+    const save = button(document, 'Save draft');
+    assert.equal(save.disabled, true);
+
+    const firstPreview = api.defer('/routes/preview', 'POST');
+    await editInput(departAt, '2026-11-06T08:00');
+    await waitFor(() => firstPreview.called, 'preview after choosing the departure');
+    const input = previewInput();
+    assert.equal(input.departAt, departure);
+    assert.deepEqual(input.stops, [
+      { deliveryId: stopId, workMinutes: 30, workDurationSource: 'remaining_estimate', workFingerprint: known.workFingerprint },
+      { deliveryId: anchorId, workMinutes: null, workDurationSource: 'remaining_estimate', workFingerprint: unknown.workFingerprint },
+    ]);
+    const template = saved.timeline.stops[0]; assert.ok(template);
+    const reply = {
+      ...saved, ...input, jobs: selectedJobs,
+      timeline: { ...saved.timeline, startPointId: nearer.id, endPointId: nearer.id, returnAt: null, returnTravelMinutes: null, returnTravelSource: null, totalMinutes: null,
+        stops: [{ ...template, fromPointId: nearer.id, eta: '2026-11-06T07:20:00.000Z', workStartAt: '2026-11-06T07:20:00.000Z', workEndAt: '2026-11-06T07:50:00.000Z' },
+          { ...template, deliveryId: anchorId, fromPointId: stopId, workMinutes: null, eta: null, workStartAt: null, workEndAt: null, travelMinutes: null, travelSource: null }] },
+    };
+    await act(async () => { firstPreview.reply(reply); });
+    assert.equal(save.disabled, true);
+    await click(button(document, 'Choose a crew for the route'));
+    assert.equal(document.activeElement, field(document, 'Crew').closest('label')?.querySelector('[role="combobox"]'));
+
+    const crewPreview = api.defer('/routes/preview', 'POST');
+    await select(field(document, 'Crew'), crewId);
+    await waitFor(() => crewPreview.called, 'preview after assigning the crew');
+    assert.equal(previewInput().crewId, crewId);
+    assert.equal(previewInput().vehicleId, null);
+    await act(async () => { crewPreview.reply({ ...reply, crewId }); });
+    assert.equal(save.disabled, true);
+
+    const vehiclePreview = api.defer('/routes/preview', 'POST');
+    await select(field(document, 'Vehicle'), vehicleId);
+    await waitFor(() => vehiclePreview.called, 'preview after assigning the vehicle');
+    assert.equal(previewInput().vehicleId, vehicleId);
+    await act(async () => { vehiclePreview.reply({ ...reply, crewId, vehicleId }); });
+    assert.equal(save.disabled, false);
+    const timeline = document.querySelector('[data-route-timeline]');
+    assert.ok(timeline);
+    assert.match(timeline.textContent ?? '', /08:20/);
+    assert.match(timeline.textContent ?? '', /08:50/);
+
+    const laterDeparture = '2026-11-06T08:00:00.000Z';
+    const rescheduledPreview = api.defer('/routes/preview', 'POST');
+    await editInput(departAt, '2026-11-06T09:00');
+    await waitFor(() => rescheduledPreview.called, 'preview after changing the shared departure time');
+    assert.equal(previewInput().departAt, laterDeparture);
+    const configured = { ...reply, crewId, vehicleId, departAt: laterDeparture,
+      timeline: { ...reply.timeline, departAt: laterDeparture, stops: reply.timeline.stops.map((entry) => entry.deliveryId === stopId
+        ? { ...entry, travelStartAt: laterDeparture, eta: '2026-11-06T08:20:00.000Z', workStartAt: '2026-11-06T08:20:00.000Z', workEndAt: '2026-11-06T08:50:00.000Z' }
+        : { ...entry, travelStartAt: '2026-11-06T08:50:00.000Z' }) } };
+    await act(async () => { rescheduledPreview.reply(configured); });
+    assert.match(timeline.textContent ?? '', /09:20/);
+    assert.match(timeline.textContent ?? '', /09:50/);
+    assert.doesNotMatch(timeline.textContent ?? '', /08:20|08:50/);
+
+    api.defer('/routes').reply(routeList);
+    api.defer('/routes/jobs', 'GET', '').reply(routeJobs);
+    const refreshedPreview = api.defer('/routes/preview', 'POST');
+    await click(button(document, 'Refresh drafts'));
+    await waitFor(() => refreshedPreview.called, 'refresh recalculates the configured route');
+    assert.deepEqual(stopIds(), [stopId, anchorId]);
+    assert.equal(field(document, 'Crew').value, crewId);
+    assert.equal(field(document, 'Vehicle').value, vehicleId);
+    assert.equal(departAt.value, '2026-11-06T09:00');
+    await act(async () => { refreshedPreview.reply(configured); });
+    assert.deepEqual(writes(), []);
+
+    const write = api.defer('/routes', 'POST');
+    api.defer(`/routes/${draftId}`).reply(configured);
+    await click(save);
+    await waitFor(() => write.called, 'one save for all Inbox stops');
+    assert.deepEqual(writes().map(({ pathname, method }) => ({ pathname, method })), [{ pathname: '/routes', method: 'POST' }]);
+    assert.deepEqual(routeDraftInputSchema.parse(writes()[0]?.body), previewInput());
+    await act(async () => { write.reply(configured); });
+    await waitFor(() => document.body.textContent?.includes('Route draft saved') === true, 'saved Inbox route');
+    await click(button(document, 'New draft'));
+    assert.deepEqual(stopIds(), []);
+    assert.equal(field(document, 'Route name').value, '');
+  } finally { await page.close(); }
+});
+
 void test('route work requires an explicit visit, keeps order-line identity, and preserves the choice and manual duration on Refresh', async () => {
   const firstVisitId = '50000000-0000-4000-8000-000000000071';
   const secondVisitId = '50000000-0000-4000-8000-000000000072';

@@ -54,10 +54,15 @@ function jobWithEntrance(job: RouteJob, entrance: NonNullable<EntranceReviewData
     pointSource: entrance.demoLabel ? 'public_demo' : 'confirmed_entrance' };
 }
 
-function draftFields(catalogs: Catalogs, draft?: RouteDraft): RouteFields {
-  const warehouse = catalogs.list.points[0]?.id ?? '';
+function estimatedStopFields(job: RouteJob): RouteFields['stops'][number] {
+  const { workMinutes, ...stop } = dayWorkStop(job);
+  return { ...stop, workMinutes: workMinutes?.toString() ?? '' };
+}
+
+function draftFields(catalogs: Catalogs, draft?: RouteDraft, initialJobs: readonly RouteJob[] = [], initialName = ''): RouteFields {
+  const warehouse = nearestRoutePoint(catalogs.list.points, initialJobs.find(({ point }) => point !== null)?.point ?? null)?.id ?? '';
   return {
-    name: draft?.name ?? '',
+    name: draft?.name ?? initialName,
     departAt: draft?.departAt ?? '',
     crewId: draft?.crewId ?? '',
     vehicleId: draft?.vehicleId ?? '',
@@ -67,15 +72,15 @@ function draftFields(catalogs: Catalogs, draft?: RouteDraft): RouteFields {
     stops: draft?.stops.map(({ deliveryId, appointmentId, workMinutes, workDurationSource, workFingerprint, customerWindow, pin }) => ({
       deliveryId, appointmentId, workMinutes: workMinutes === null ? '' : String(workMinutes), workDurationSource, workFingerprint, customerWindow,
       ...(pin ? { pin: { latitude: String(pin.latitude), longitude: String(pin.longitude), addressKey: pin.addressKey } } : {}),
-    })) ?? [],
+    })) ?? initialJobs.map(estimatedStopFields),
     estimates: draft?.manualEstimates.map((leg) => ({ ...leg, minutes: String(leg.minutes) })) ?? [],
     planning: draft?.planning ? routePlanningWithoutDriver(draft.planning) : emptyRoutePlanning,
   };
 }
 
-type RouteDraftsProps = { initialDraftId?: string; onDraftChange?: (id: string) => void; onOpenDelivery?: (deliveryId: string) => void };
+type RouteDraftsProps = { initialDraftId?: string; initialJobs?: readonly RouteJob[]; onDraftChange?: (id: string) => void; onOpenDelivery?: (deliveryId: string) => void };
 
-export function RouteDrafts({ initialDraftId = '', onDraftChange, onOpenDelivery }: RouteDraftsProps) {
+export function RouteDrafts({ initialDraftId = '', initialJobs, onDraftChange, onOpenDelivery }: RouteDraftsProps) {
   const t = useTranslations('routes');
   const locale = useLocale();
   const [catalogs, setCatalogs] = useState<Catalogs | null>(null);
@@ -179,15 +184,18 @@ export function RouteDrafts({ initialDraftId = '', onDraftChange, onOpenDelivery
     {catalogError ? <Notice tone="error">{errorMessage(catalogError, locale)}</Notice> : null}
     {catalogs ? <>
       {current?.error ? <Notice tone="error">{errorMessage(current.error, locale)}</Notice> : null}
-      {!selectedId || current?.value ? <RouteEditor key={editorKey} catalogs={catalogs} revision={revision} route={current?.value} onSaved={saved} onEntranceChanged={entranceChanged} onOpenDelivery={onOpenDelivery} /> : !current?.error ? <Pending /> : null}
+      {!selectedId || current?.value ? <RouteEditor key={editorKey} catalogs={catalogs} revision={revision} route={current?.value}
+        initialJobs={editorKey === 0 && !initialDraftId ? initialJobs : undefined} onSaved={saved} onEntranceChanged={entranceChanged}
+        onOpenDelivery={onOpenDelivery} /> : !current?.error ? <Pending /> : null}
     </> : !catalogError ? <Pending /> : <Empty title={t('unavailable')} />}
   </>;
 }
 
-function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, onOpenDelivery }: {
+function RouteEditor({ catalogs, revision, route, initialJobs = [], onSaved, onEntranceChanged, onOpenDelivery }: {
   catalogs: Catalogs;
   revision: number;
   route?: RouteDraft;
+  initialJobs?: readonly RouteJob[];
   onSaved: (draft: RouteDraft) => void;
   onEntranceChanged: (deliveryId: string, value: EntranceReviewData) => void;
   onOpenDelivery?: (deliveryId: string) => void;
@@ -196,6 +204,7 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
   const publicationText = useTranslations('routePublication');
   const locale = useLocale();
   const fieldPrefix = useId();
+  const crewFieldId = `${fieldPrefix}-crew`;
   const vehicleFieldId = `${fieldPrefix}-vehicle`;
   const participantsFieldId = `${fieldPrefix}-participants`;
   const preparationId = `${fieldPrefix}-preparation`;
@@ -209,13 +218,15 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
   const routeSettings = useRef<HTMLButtonElement>(null);
   const resourceSettings = useRef<HTMLButtonElement>(null);
   const manualSettings = useRef<HTMLButtonElement>(null);
-  const [mobilePaneOpen, setMobilePaneOpen] = useState(false);
-  const [pane, setPane] = useState<RoutePane>('add');
-  const [mapOpened, setMapOpened] = useState(false);
+  const [firstInboxStop] = useState(() => initialJobs[0]);
+  const initialName = firstInboxStop ? t('builderInboxName', { picking: firstInboxStop.pickingName }).slice(0, 120) : '';
+  const [mobilePaneOpen, setMobilePaneOpen] = useState(Boolean(firstInboxStop));
+  const [pane, setPane] = useState<RoutePane>(firstInboxStop ? 'map' : 'add');
+  const [mapOpened, setMapOpened] = useState(Boolean(firstInboxStop));
   const [settings, setSettings] = useState('');
   const [manualOpen, setManualOpen] = useState('');
-  const [fields, setFields] = useState(() => draftFields(catalogs, route));
-  const [addedJobs, setAddedJobs] = useState<RouteJob[]>([]);
+  const [fields, setFields] = useState(() => draftFields(catalogs, route, initialJobs, initialName));
+  const [addedJobs, setAddedJobs] = useState<RouteJob[]>(() => [...initialJobs]);
   const [comparison, setComparison] = useState<RouteComparison | null>(null);
   const [proposed, setProposed] = useState(false);
   const [selectedPoint, setSelectedPoint] = useState<string>('');
@@ -357,10 +368,7 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
       const first = appended[0];
       if (!first) return previous;
       const nearest = useNearestPoint && previous.stops.length === 0 ? nearestRoutePoint(points, first.point) : undefined;
-      const stops = appended.map((job) => {
-        const { deliveryId, workMinutes, workDurationSource, workFingerprint } = dayWorkStop(job);
-        return { deliveryId, workMinutes: workMinutes?.toString() ?? '', workDurationSource, workFingerprint };
-      });
+      const stops = appended.map(estimatedStopFields);
       return {
         ...previous,
         ...(nearest ? { startPointId: nearest.id, endPointId: nearest.id } : {}),
@@ -488,9 +496,12 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
   }
 
   const visitBlocker = fields.stops.find(({ deliveryId, appointmentId }) => routeStopRequiresAppointment(jobs.get(deliveryId), appointmentId));
+  const needsInboxResources = !!firstInboxStop && !route;
+  const crewRequired = needsInboxResources && !fields.crewId;
+  const vehicleRequired = needsInboxResources && !fields.vehicleId;
 
   async function save() {
-    if (!input.success || !saveKey || visitBlocker) return;
+    if (!input.success || !saveKey || visitBlocker || crewRequired || vehicleRequired) return;
     if (!requestId.current || requestId.current.key !== saveKey) requestId.current = { key: saveKey, id: crypto.randomUUID() };
     const result = route
       ? await mutate(`/routes/${route.id}`, routeDraftSchema, { ...input.data, version: route.version }, 'PATCH')
@@ -521,6 +532,8 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
   const saveBlocker = !selectedIds.length ? 'builderNeedsStops'
     : !fields.name.trim() ? 'builderNeedsName'
     : !fields.departAt ? 'builderNeedsDeparture'
+    : crewRequired ? 'builderNeedsCrew'
+    : vehicleRequired ? 'builderNeedsVehicle'
     : visitBlocker ? 'builderNeedsVisit'
     : !inputValid ? 'builderNeedsSettings' : null;
 
@@ -529,13 +542,15 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
       case 'builderNeedsStops': openNearby(); break;
       case 'builderNeedsName': nameInput.current?.focus(); break;
       case 'builderNeedsDeparture': departureField.current?.querySelector('button')?.focus(); break;
+      case 'builderNeedsCrew': document.getElementById(crewFieldId)?.focus(); break;
+      case 'builderNeedsVehicle': document.getElementById(vehicleFieldId)?.focus(); break;
       case 'builderNeedsVisit': if (visitBlocker) openStopDetails(visitBlocker.deliveryId, 'work'); break;
       case 'builderNeedsSettings': reviewInvalidSettings(); break;
     }
   }
 
-  return <><div hidden={published}><ActionForm disabled={published} dataVersion={route?.version} onResetDraft={() => setFields(draftFields(catalogs, route))}
-    submitLabel={t('save')} successMessage={t('saved')} submitDisabled={!inputValid || !publicationDirty || !!visitBlocker} showSubmissionError onSubmit={save}
+  return <><div hidden={published}><ActionForm disabled={published} dataVersion={route?.version} onResetDraft={() => setFields(draftFields(catalogs, route, initialJobs, initialName))}
+    submitLabel={t('save')} successMessage={t('saved')} submitDisabled={!inputValid || !publicationDirty || !!visitBlocker || crewRequired || vehicleRequired} showSubmissionError onSubmit={save}
     actionsClassName="sticky bottom-0 z-20 mt-4 rounded-lg border border-border bg-background px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-lg [&_.form-actions]:mt-0 [&_.form-actions]:gap-2 [&_.form-actions>button]:min-h-11 [&_.form-actions>button]:shrink-0"
     actionsContent={<div className="mr-auto flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
       <span className="whitespace-nowrap text-sm font-medium">{t('builderStopCount', { count: selectedIds.length })}</span>
@@ -546,11 +561,12 @@ function RouteEditor({ catalogs, revision, route, onSaved, onEntranceChanged, on
     <div className="@container grid min-w-0 gap-3 [&_.field]:my-0 [&_.field]:min-w-0 [&_:focus]:scroll-mb-28">
       <Card className="grid min-w-0 gap-3 p-3">
         <h2 className="sr-only">{t('setup')}</h2>
+        {needsInboxResources ? <p className="text-xs text-muted-foreground">{t('builderInboxSetup')}</p> : null}
         <div className="grid min-w-0 grid-cols-2 items-start gap-2 @min-[46rem]:grid-cols-4">
           <Field label={t('name')}><Input ref={nameInput} value={fields.name} maxLength={120} required onChange={(event) => update('name', event.target.value)} /></Field>
           <div ref={departureField}><DateTimeInput name="departAt" label={t('departure')} initialInstant={route?.departAt} onInstantChange={(value) => update('departAt', value)} /></div>
-            <Field label={t('crew')}><Combobox value={fields.crewId} onChange={(event) => update('crewId', event.target.value)}><option value="">{t('unassigned')}</option>{catalogs.crews.filter((crew) => crew.enabled || crew.id === fields.crewId).map((crew) => <option key={crew.id} value={crew.id}>{crew.name}</option>)}</Combobox></Field>
-            <Field label={t('vehicle')}><Combobox id={vehicleFieldId} value={fields.vehicleId} onChange={(event) => update('vehicleId', event.target.value)}><option value="">{t('unassigned')}</option>{catalogs.vehicles.filter((vehicle) => (vehicle.enabled && vehicle.operationalStatus === 'available') || vehicle.id === fields.vehicleId).map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicle.name}</option>)}</Combobox></Field>
+            <Field label={t('crew')}><Combobox id={crewFieldId} required={needsInboxResources} value={fields.crewId} onChange={(event) => update('crewId', event.target.value)}><option value="">{t('unassigned')}</option>{catalogs.crews.filter((crew) => crew.enabled || crew.id === fields.crewId).map((crew) => <option key={crew.id} value={crew.id}>{crew.name}</option>)}</Combobox></Field>
+            <Field label={t('vehicle')}><Combobox id={vehicleFieldId} required={needsInboxResources} value={fields.vehicleId} onChange={(event) => update('vehicleId', event.target.value)}><option value="">{t('unassigned')}</option>{catalogs.vehicles.filter((vehicle) => (vehicle.enabled && vehicle.operationalStatus === 'available') || vehicle.id === fields.vehicleId).map((vehicle) => <option key={vehicle.id} value={vehicle.id}>{vehicle.name}</option>)}</Combobox></Field>
         </div>
         {vehicleConflicts.length ? <Card className="grid gap-2 border-destructive/30 bg-destructive/5 p-3 sm:p-4">
           <h2 className="text-sm font-semibold">{publicationText('vehicleConflict', { vehicle: vehicleName ?? t('vehicle') })}</h2>

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { IdSchema, SourceItemSchema } from '../domain/model';
 import { actor } from '../identity/identity';
@@ -17,6 +17,12 @@ export class OperationsController {
   constructor(@Inject(Operations) private readonly operations:Operations,@Inject(DeliveryStore) private readonly store:DeliveryStore,@Inject(Files) private readonly files:Files,@Inject(Importer) private readonly importer:Importer,@Inject(DeliveryMap) private readonly deliveryMap:DeliveryMap,@Inject(SourceReview) private readonly sourceReview:SourceReview,@Inject(ResourceCalendar) private readonly resourceCalendar:ResourceCalendar) {}
   @Get('deliveries') list(@Query() query:unknown) { return this.operations.list(query); }
   @Get('deliveries/map') map(@Query() query:unknown) { return this.deliveryMap.get(query); }
+  @Get('deliveries/bulk-services/selection')
+  bulkServiceSelection(@Query() query: unknown) { return this.operations.bulkServiceSelection(query); }
+  @Post('deliveries/bulk-services/preview') @HttpCode(200)
+  bulkServicePreview(@Body() body: unknown) { return this.operations.bulkServicePreview(body); }
+  @Post('deliveries/bulk-services/apply') @HttpCode(200)
+  bulkServiceApply(@Body() body: unknown, @Req() request: unknown) { return this.operations.bulkServiceApply(body, actor(request)); }
   @Get('deliveries/:id') detail(@Param('id') id:string) { return this.store.detail(IdSchema.parse(id)); }
   @Get('deliveries/:id/source-review') sourceReviewDetail(@Param('id') id:string) { return this.sourceReview.get(IdSchema.parse(id)); }
   @Post('deliveries/:id/source-review') sourceReviewDecision(@Param('id') id:string,@Body() body:unknown,@Req() request:unknown) { return this.sourceReview.decide(IdSchema.parse(id),body,actor(request)); }

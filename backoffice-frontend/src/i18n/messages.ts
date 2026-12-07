@@ -9,6 +9,8 @@ import * as dataTable from './messages/data-table';
 import * as delivery from './messages/delivery';
 import * as deliveryFilters from './messages/delivery-filters';
 import * as deliveryList from './messages/delivery-list';
+import * as bulkServices from './messages/bulk-services';
+import * as inboxAddToRoute from './messages/inbox-add-to-route';
 import * as directory from './messages/directory';
 import * as documentUpload from './messages/document-upload';
 import * as documentFiles from './messages/document-files';
@@ -48,6 +50,8 @@ export function messagesForLocale(locale: Locale) {
     delivery: delivery[locale],
     deliveryFilters: deliveryFilters[locale],
     deliveryList: deliveryList[locale],
+    bulkServices: bulkServices[locale],
+    inboxAddToRoute: inboxAddToRoute[locale],
     directory: directory[locale],
     documentUpload: documentUpload[locale],
     documentFiles: documentFiles[locale],
