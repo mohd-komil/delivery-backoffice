@@ -17,7 +17,7 @@ import { planVisitWork } from '../src/domain/rules';
 import { hashPassword } from '../src/identity/identity';
 import { demoRouteAddressIds } from '../src/routing/demo-estimates';
 import { GoogleRoads } from '../src/routing/google-maps';
-import { RouteDetailSchema, RouteDraftListSchema, RouteJobsSchema, RoutePreviewSchema, RouteSuggestionSchema } from '../src/routing/http-contracts';
+import { RouteDetailSchema, RouteDraftListSchema, RouteJobSelectionSchema, RouteJobsSchema, RoutePreviewSchema, RouteSuggestionSchema } from '../src/routing/http-contracts';
 import { routeJob } from '../src/routing/service';
 
 class NearbyDatabase extends Database {
@@ -139,6 +139,55 @@ void test('Inbox nearby jobs and one-click drafts use isolated PostgreSQL, real 
       await expectStatus('/routes/jobs?radiusKm=10', 400);
       await expectStatus(`/routes/jobs?anchorId=${randomUUID()}`, 404);
       await expectStatus('/routes', 400, 'POST', { ...draft, stops: [draft.stops[0], draft.stops[0]] });
+    });
+
+    await context.test('exact Inbox selection reports every selected delivery and preserves unknown data and existing work', async () => {
+      const fixture = (await deliverySnapshot()).find(({ data }) => data.id === milano)?.data;
+      assert.ok(fixture);
+      const firstProduct = fixture.source.items[0];
+      assert.ok(firstProduct);
+      const booked = AppointmentSchema.parse({ id: randomUUID(), startsAt: '2026-11-12T08:30:00Z', endsAt: '2026-11-12T09:30:00Z',
+        status: 'booked', cancellationReason: null, returnRequestId: null, assignments: [], results: [] });
+      const missingDetails = { ...fixture, routePoint: undefined, source: { ...fixture.source, estimatedMinutes: null } };
+      const serviceRequired = { ...fixture, servicePlan: { defaultService: null, overrides: [{
+        sourceLineId: firstProduct.sourceLineId, service: 'delivery_only',
+      }] } };
+      const variants = [missingDetails, serviceRequired, { ...fixture, sourceReview: true }, { ...fixture, appointments: [booked] },
+        { ...fixture, source: { ...fixture.source, customer: { ...fixture.source.customer, address: null } } }];
+      const ids = variants.map(() => randomUUID());
+      const endpoint = '/routes/jobs/selection';
+      try {
+        for (const [index, variant] of variants.entries()) {
+          const record = DeliverySchema.parse({ ...variant, id: ids[index], source: { ...variant.source, pickingName: `DEMO/SELECTION/${index}` } });
+          await database.source.query('INSERT INTO delivery(id,source_instance,source_id,version,data) VALUES($1,$2,$3,$4,$5::jsonb)',
+            [record.id, 'route_selection', index + 1, record.version, JSON.stringify(record)]);
+        }
+        const before = await deliverySnapshot();
+        const missing = randomUUID();
+        const input = { deliveryIds: [missing, monza, ...ids, milano] };
+        const { items } = RouteJobSelectionSchema.parse(await expectStatus(endpoint, 200, 'POST', input));
+        assert.deepEqual(items.map(({ deliveryId }) => deliveryId), input.deliveryIds);
+        assert.deepEqual(items.map(({ status }) => status), ['not_found', 'ready', 'ready', 'service_required', 'source_review', 'reserved', 'unavailable', 'ready']);
+        assert.equal(items[0]?.pickingName, null);
+        assert.equal(items[0]?.job, null);
+        assert.equal(items[2]?.job?.point, null);
+        assert.equal(items[2]?.job?.suggestedWorkMinutes, null);
+        assert.equal(items[3]?.pickingName, 'DEMO/SELECTION/1');
+        assert.equal(items[3]?.job, null, 'Known work on one line cannot conceal an unknown service on another');
+        assert.equal(items[5]?.job, null, 'A stale Inbox selection cannot schedule a second visit');
+        assert.equal(items[7]?.job?.remaining.length, 3);
+        await expectStatus(endpoint, 401, 'POST', input, '');
+        await expectStatus(endpoint, 403, 'POST', input, cookie, 'http://127.0.0.1:3002');
+        for (const deliveryIds of [[], [milano, milano.toUpperCase()], ['invalid-id'], Array.from({ length: 31 }, () => randomUUID())]) {
+          await expectStatus(endpoint, 400, 'POST', { deliveryIds });
+        }
+        assert.deepEqual(await deliverySnapshot(), before);
+        const catalogue = RouteDraftListSchema.parse(await expectStatus('/routes', 200));
+        assert.deepEqual(catalogue.drafts, []);
+        assert.equal(roadCalls, 0);
+      } finally {
+        await database.source.query('DELETE FROM delivery WHERE id=ANY($1::uuid[])', [ids]);
+      }
     });
 
     await context.test('one request saves the anchor and selection without booking, including concurrent retries', async () => {

@@ -51,10 +51,12 @@ export function parseRoutePin(fields: RoutePinFields | undefined) {
   });
 }
 
+export const MAX_ROUTE_STOPS = 30;
+
 export const routeDraftInputSchema = z.object({
   name: z.string().trim().min(1).max(120), departAt: instant, crewId: z.uuid().nullable(), vehicleId: z.uuid().nullable(),
   useLocalEstimates: z.boolean().default(false),
-  startPointId: pointId, endPointId: pointId, stops: z.array(stop).min(1).max(30),
+  startPointId: pointId, endPointId: pointId, stops: z.array(stop).min(1).max(MAX_ROUTE_STOPS),
   manualEstimates: z.array(manualEstimate).max(100),
   planning: routePlanningSchema.optional(),
 });

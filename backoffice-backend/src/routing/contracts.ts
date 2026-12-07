@@ -55,6 +55,7 @@ export const RoutePlanningSchema = z.object({
   transferBufferMinutes: z.number().int().min(0).max(240).nullable(),
 }).strict();
 export const RouteSuggestionObjectiveSchema = z.enum(['travel_minutes', 'return_time']);
+export const MAX_ROUTE_STOPS = 30;
 
 export const RouteDraftInputSchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -71,7 +72,7 @@ export const RouteDraftInputSchema = z.object({
     workFingerprint: z.string().regex(/^[0-9a-f]{64}$/).optional(),
     customerWindow: RouteCustomerWindowSchema.optional(),
     pin: RoutePinSchema.optional(),
-  }).strict()).max(30).refine((stops) => new Set(stops.map(({ deliveryId }) => deliveryId.toLowerCase())).size === stops.length,
+  }).strict()).max(MAX_ROUTE_STOPS).refine((stops) => new Set(stops.map(({ deliveryId }) => deliveryId.toLowerCase())).size === stops.length,
     'Add each delivery only once'),
   manualEstimates: z.array(RouteManualEstimateSchema).max(100).refine((estimates) =>
     new Set(estimates.map(({ fromPointId, toPointId }) => directedRoutePair(fromPointId, toPointId))).size === estimates.length,

@@ -26,6 +26,8 @@ import { changeRequiredWork, changeWorkTimeAdjustments, changeWorkTimes, lineSer
 import { deliveryGeography } from '../domain/delivery-geography';
 import { calendarDestinationOptions, CalendarFilterCrewSchema, CalendarGeographyRowSchema } from './calendar-filters';
 import { DocumentationReadinessInput } from './contracts';
+import { bulkServiceApply, bulkServicePreview } from './bulk-services';
+import { inboxBulkServiceSelection } from './inbox-bulk-service-selection';
 
 const DataRow=z.object({data:z.unknown()});
 function calendarRange(input:unknown) {
@@ -134,6 +136,9 @@ export class Operations {
       });
     return this.store.detail(id);
   }
+  bulkServiceSelection(input: unknown) { return inboxBulkServiceSelection(input, this.store, this.points); }
+  bulkServicePreview(input: unknown) { return bulkServicePreview(input, this.store); }
+  bulkServiceApply(input: unknown, principal: OperatorActor) { return bulkServiceApply(input, principal, this.store); }
   async workTimes(id: string, input: unknown, principal: OperatorActor) {
     const { version, ...change } = ChangeWorkTimesInput.parse(input);
     await this.store.mutate(id, version, principal, { name: 'work_times.updated', details: (delivery) => ({

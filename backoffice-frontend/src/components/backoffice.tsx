@@ -22,7 +22,9 @@ import type { BookingConfirmation, BookingNextStatus } from './booking-sequence-
 import { InboxGeographyFilters, inboxGeographyQuery, selectSoleGeographyOptions, type InboxGeography } from './inbox-geography-filters';
 import { InboxDeliveryMap } from './inbox-delivery-map';
 import { appendInboxMapArea, type InboxMapArea } from '@/lib/inbox-map-area';
+import type { RouteJob } from '@/lib/route-drafts';
 import { DeliveryListTable } from './delivery-list-table';
+import { InboxBulkServices } from './inbox-bulk-services';
 import { DeliveryDocumentUploadDialog } from './delivery-document-upload';
 import { DeliveryFilters } from './delivery-view-filters';
 import { deliveryViewFilterQuery, deliveryViewScopeQuery, emptyDeliveryViewFilters, type DeliveryFilterView, type DeliveryViewFilters } from '@/lib/delivery-view-filters';
@@ -60,6 +62,7 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
   const filterText = useTranslations('deliveryFilters');
   const geographyText = useTranslations('inboxGeography');
   const mapText = useTranslations('inboxMap');
+  const inboxRouteText = useTranslations('inboxAddToRoute');
   const locale = useLocale();
   const workspaceSource = useWorkspaceSource();
   const sourceMessages = workspaceSourceMessages[workspaceSource];
@@ -81,6 +84,7 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
   const filterQuery = view === 'inbox' ? inboxFilterQuery(geography, area) : deliveryViewFilterQuery(viewFilters);
   const facetScope = view === 'inbox' ? inboxFilterQuery({}, area) : deliveryViewScopeQuery(viewFilters);
   const [selected, setSelected] = useState<string | null>(null);
+  const [bulkSelection, setBulkSelection] = useState<string[]>([]);
   const [documentUpload, setDocumentUpload] = useState<{ id: string; open: boolean } | null>(null);
   const [selectedTab, setSelectedTab] = useState<DeliveryTab>('overview');
   const [selectedFocus, setSelectedFocus] = useState<DeliveryFocus | undefined>(undefined);
@@ -93,6 +97,7 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
   const [nextPickingLookup, setNextPickingLookup] = useState<InboxLookup | null>(null);
   const [nextPickingRevision, setNextPickingRevision] = useState(0);
   const [routeDraftId, setRouteDraftId] = useState(initialRouteDraftId);
+  const [inboxRouteJobs, setInboxRouteJobs] = useState<RouteJob[] | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [listSnapshot, setListSnapshot] = useState<{ data: DeliveryList; view: View; geographyQuery: string; filterQuery: string; facetScope: string } | null>(null);
   const data = listSnapshot?.data;
@@ -278,17 +283,21 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
   }
 
   function rememberRouteDraft(id: string) {
+    setInboxRouteJobs(null);
     setRouteDraftId(id);
     writeWorkspaceLocation('routes', view, id);
   }
 
   function chooseView(next: View) {
+    setInboxRouteJobs(null);
+    setBulkSelection([]);
     dismissDeliveryPage();
     writeWorkspaceLocation('deliveries', next);
     pendingGeographySelection.current = null;
     setListState({ busy: true, error: null }); setView(next); setSection('deliveries'); setPage(1); setSelected(null); setRefreshKey((value) => value + 1);
   }
   function changeGeography(filters: InboxGeography, changed?: keyof InboxGeography) {
+    setBulkSelection([]);
     pendingGeographySelection.current = changed && filters[changed] !== undefined
       ? { view: 'inbox', query: inboxFilterQuery(filters, area), filters } : null;
     setGeography(filters); setPage(1); setListState({ busy: true, error: null });
@@ -304,12 +313,14 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
   }
   function changeArea(next: InboxMapArea | null) {
     if (inboxFilterQuery({}, area) === inboxFilterQuery({}, next)) return;
+    setBulkSelection([]);
     pendingGeographySelection.current = null;
     setArea(next); setPage(1); setListState({ busy: true, error: null });
   }
   function chooseSection(next: Section) {
     dismissDeliveryPage();
-    writeWorkspaceLocation(next, view);
+    writeWorkspaceLocation(next, view, inboxRouteJobs ? '' : routeDraftId);
+    if (next !== 'routes') setInboxRouteJobs(null);
     if (next === 'calendar') setCalendarOpened(true);
     setSection(next);
     setSelected(null);
@@ -318,6 +329,13 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
   function openRouteDraft(id: string) {
     dismissDeliveryPage();
     rememberRouteDraft(id);
+    setSelected(null);
+    setSection('routes');
+  }
+  function startInboxRoute(jobs: RouteJob[]) {
+    dismissDeliveryPage();
+    writeWorkspaceLocation('routes', 'inbox', '');
+    setInboxRouteJobs(jobs);
     setSelected(null);
     setSection('routes');
   }
@@ -386,6 +404,9 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
           </div>
           {view === 'inbox' && mapOpened ? <InboxDeliveryMap query={filterQuery} refreshKey={refreshKey} visible={showMap} onOpen={openDelivery} area={area} onAreaChange={changeArea} /> : null}
           <div hidden={showMap}>
+          {view === 'inbox' ? <InboxBulkServices selectedIds={bulkSelection} onSelectionChange={setBulkSelection} filterQuery={filterQuery}
+            total={viewData?.total ?? 0} disabled={listState.busy || listState.error !== null || listSnapshot?.filterQuery !== filterQuery}
+            onApplied={refresh} onOpenRoute={startInboxRoute} /> : null}
           {view === 'inbox' && area ? <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/30 p-3 text-xs">
             <div><p className="font-medium">{mapText('areaActive')}</p>
               {listSnapshot?.filterQuery === filterQuery && data?.area && data.area.excludedMissingCoordinates > 0 ? <p className="mt-1 text-muted-foreground">{mapText('excludedMissing', { count: data.area.excludedMissingCoordinates })}</p> : null}
@@ -399,12 +420,16 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
           {viewData?.items.length === 0 ? <Empty title={hasFilters ? geographyText('empty') : t('emptyView')}>{hasFilters ? view === 'inbox' ? geographyText('emptyHelp') : filterText('emptyHelp') : t('emptyViewHelp')}</Empty> : null}
           {data && data.items.length > 0 ? <div hidden={!viewSnapshot}>
             <DeliveryListTable items={data.items} selected={selected} onOpen={openDeliveryPage} onPlan={openInboxPlan}
+              bulkSelection={view === 'inbox' ? { ids: bulkSelection, onChange: setBulkSelection, disabled: listState.busy || listState.error !== null || listSnapshot?.filterQuery !== filterQuery } : undefined}
               onPrepareRoute={(id) => openDeliveryWorkspace({ id, tab: 'overview', openNearbyWork: true })} onUpload={(id) => setDocumentUpload({ id, open: true })} view={view}
               includeHistory={Boolean(viewFilters.crew || viewFilters.dateFrom || viewFilters.dateTo)}
               pagination={{ page: data.page, pageSize: data.pageSize, total: data.total, disabled: listState.busy, onPageChange: (next) => { setListState({ busy: true, error: null }); setPage(next); } }} />
           </div> : null}
           </div>
-        </> : section === 'participant-calendar' && participantId ? <ParticipantCalendar participantId={participantId} refreshKey={refreshKey} onOpen={openDelivery} /> : section === 'calendar' ? null : section === 'routes' ? <RouteDrafts initialDraftId={routeDraftId} onDraftChange={rememberRouteDraft} onOpenDelivery={openDelivery} /> : section === 'planning' ? <PlanningReferences /> : section === 'email' ? <EmailDelivery onOpen={(id) => openDelivery(id, 'visits')} /> : section === 'staffing' ? <Staffing onOpen={openDelivery} /> : section === 'directory' ? <Directory user={auth.user} initialTab={initialDirectoryTab} /> : section === 'skills' ? <SkillsDirectory user={auth.user} /> : section === 'vehicles' ? <VehiclesDirectory user={auth.user} /> : <Imports onChanged={refresh} workspaceSource={workspaceSource} />}
+        </> : section === 'participant-calendar' && participantId ? <ParticipantCalendar participantId={participantId} refreshKey={refreshKey} onOpen={openDelivery} /> : section === 'calendar' ? null : section === 'routes' ? <>
+          {inboxRouteJobs ? <Button type="button" size="sm" variant="outline" className="mb-3" onClick={() => chooseSection('deliveries')}>{inboxRouteText('back')}</Button> : null}
+          <RouteDrafts initialDraftId={inboxRouteJobs ? '' : routeDraftId} initialJobs={inboxRouteJobs ?? undefined} onDraftChange={rememberRouteDraft} onOpenDelivery={openDelivery} />
+        </> : section === 'planning' ? <PlanningReferences /> : section === 'email' ? <EmailDelivery onOpen={(id) => openDelivery(id, 'visits')} /> : section === 'staffing' ? <Staffing onOpen={openDelivery} /> : section === 'directory' ? <Directory user={auth.user} initialTab={initialDirectoryTab} /> : section === 'skills' ? <SkillsDirectory user={auth.user} /> : section === 'vehicles' ? <VehiclesDirectory user={auth.user} /> : <Imports onChanged={refresh} workspaceSource={workspaceSource} />}
         {calendarOpened ? <div hidden={section !== 'calendar'}><Calendar key={auth.user.id} userId={auth.user.id} active={section === 'calendar' && selected === null && deliveryPage === null} refreshKey={refreshKey} onOpen={openDelivery} onOpenRoute={openRouteDraft} /></div> : null}
         <footer className="page-footer">{t('metadataTitle')} <span>{t('footer')}</span></footer>
       </div>

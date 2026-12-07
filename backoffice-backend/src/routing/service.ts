@@ -6,6 +6,7 @@ import { rows } from '../database/database';
 import { destinationAddressKey } from '../domain/destination-address';
 import { IdSchema, InstantSchema, type Delivery, type OperatorActor } from '../domain/model';
 import { appointmentScopeReviewReason, customerConfirmationStatus, estimateWorkMinutes, lineServiceStatuses } from '../domain/rules';
+import { sourcePlanningBlocked } from '../domain/source-import';
 import { workTimeAdjustmentContext } from '../domain/work-time-adjustments';
 import { Participants } from '../operations/participants';
 import { storedDestinationOverride, type EffectiveDeliveryPoint } from '../operations/delivery-points';
@@ -18,7 +19,7 @@ import { getDemoRouteEstimates, getLocalDemoRouteEstimates, routeDepots } from '
 import { DestinationEntrances } from './entrances';
 import { GoogleRoads } from './google-maps';
 import { MAX_GOOGLE_ROUTE_STOPS, RoadRouteError } from './google-routes';
-import { RouteCatalogueQuerySchema, RouteJobsQuerySchema, type RouteJob, type RouteRoad, type RouteWarningSchema } from './http-contracts';
+import { RouteCatalogueQuerySchema, RouteJobSelectionInputSchema, RouteJobsQuerySchema, type RouteJob, type RouteJobSelection, type RouteRoad, type RouteWarningSchema } from './http-contracts';
 import { assessRoute, type RouteFinding, type RouteResources, type RouteWorkAssessment } from './feasibility';
 import { suggestRouteOrder } from './suggestion';
 import { locationPlanningProblems, locationPoint, locationPointContext, PlanningLocations } from '../planning/locations';
@@ -251,6 +252,32 @@ export class RouteDrafts {
       });
       return { jobs: anchor ? jobs.map((job) => ({ ...job, distanceKm: Math.round((job.distanceKm ?? 0) * 100) / 100 })) : jobs,
         anchorJob: anchor ?? null, anchorHasCoordinates: anchor ? true : null };
+    });
+  }
+
+  async selectJobs(input: unknown): Promise<RouteJobSelection> {
+    const { deliveryIds } = RouteJobSelectionInputSchema.parse(input);
+    return this.store.readSnapshot(async (manager) => {
+      const selected = await this.store.getMany(deliveryIds, manager);
+      const deliveries = new Map(selected.map((delivery) => [delivery.id.toLowerCase(), delivery]));
+      const points = await this.entrances.effectivePointsFor(selected, manager);
+      const items = deliveryIds.map((deliveryId): RouteJobSelection['items'][number] => {
+        const delivery = deliveries.get(deliveryId);
+        if (!delivery) return { deliveryId, pickingName: null, status: 'not_found', job: null };
+        const pickingName = delivery.source.pickingName;
+        const row = { deliveryId, pickingName };
+        if (delivery.completedAt !== null || delivery.appointments.some(({ status }) => status === 'in_progress')) {
+          return { ...row, status: 'unavailable', job: null };
+        }
+        if (delivery.sourceReview || sourcePlanningBlocked(delivery)) return { ...row, status: 'source_review', job: null };
+        if (bookedVisits(delivery).length > 0) return { ...row, status: 'reserved', job: null };
+        if (lineServiceStatuses(delivery).some(({ service }) => service === null)) return { ...row, status: 'service_required', job: null };
+        const effective = points.get(delivery.id);
+        const job = routeJob(delivery, effective?.pointSource === 'confirmed_entrance' ? effective.point : undefined, undefined, effective);
+        if (job.planningStatus === 'unavailable') return { ...row, status: 'unavailable', job: null };
+        return { ...row, status: 'ready', job };
+      });
+      return { items };
     });
   }
 
