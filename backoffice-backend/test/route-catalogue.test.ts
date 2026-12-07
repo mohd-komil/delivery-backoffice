@@ -131,6 +131,8 @@ void test('route catalogue pages all saved routes with real guards and a consist
       assert.deepEqual(first.drafts.map(({ id }) => id), [fixtureId(108), ...Array.from({ length: 9 }, (_, i) => fixtureId(i + 1))]);
       assert.equal(first.drafts[0]?.name, 'Published route');
       assert.equal(first.drafts[0]?.updatedAt, revisionTime);
+      assert.equal(first.drafts[0]?.status, 'published');
+      assert.ok(first.drafts.slice(1).every(({ status }) => status === 'draft'));
       const ids: string[] = [];
       for (let page = 1; page <= 11; page++) {
         const result = await catalogue(`?page=${page}`);
@@ -207,6 +209,17 @@ void test('route catalogue pages all saved routes with real guards and a consist
         if (index !== -1) database.source.subscribers.splice(index, 1);
       }
       assert.equal(roadCalls, 0);
+    });
+    await context.test('summaries read current route status rather than the original publication revision', async () => {
+      for (const status of ['in_progress', 'returning', 'returned', 'closed', 'cancelled'] as const) {
+        await database.source.query('UPDATE route_publication SET status=$2 WHERE id=$1', [fixtureId(108), status]);
+        const result = await catalogue('?search=Published');
+        assert.equal(result.drafts[0]?.status, status);
+      }
+      const legacy = await request('/routes');
+      assert.equal(legacy.response.status, 200);
+      const list = RouteDraftListSchema.parse(legacy.value);
+      assert.equal(list.drafts.find(({ id }) => id === fixtureId(108))?.status, 'cancelled');
     });
   } finally {
     try {

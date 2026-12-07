@@ -3,14 +3,15 @@
 import { Combobox } from './ui/combobox';
 
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { useLocale, useTranslations } from 'next-intl';
 import { z } from 'zod';
 import { Tabs } from 'radix-ui';
 import { apiRequest, errorMessage, mutate } from '@/lib/api';
 import { crewSchema, participantSchema, vehicleSchema, type Crew, type Participant, type Vehicle } from '@/lib/contracts';
 import { dayWorkStop } from '@/lib/day-work-suggestion';
-import { nearestRoutePoint, parseRoutePin, routeJobHasStoredPoint, routeStopRequiresAppointment, routeDraftInputSchema, routeDraftSchema, routeJobsSchema, routeListSchema, routePlanningWithoutDriver, routePreviewSchema, type RouteDraft, type RouteJob, type RouteList, type RouteManualContext, type RoutePinFields, type RoutePreview } from '@/lib/route-drafts';
+import { nearestRoutePoint, parseRoutePin, routeJobHasStoredPoint, routeStopRequiresAppointment, routeDraftInputSchema, routeDraftSchema, routeJobsSchema, routeListSchema, routePlanningWithoutDriver, routePreviewSchema, type RouteDraft, type RouteDraftSummary, type RouteJob, type RouteList, type RouteManualContext, type RoutePinFields, type RoutePreview } from '@/lib/route-drafts';
+import { publicationDetailSchema, type PublicationDetail } from '@/lib/route-publication';
 import type { EntranceReviewData } from '@/lib/delivery-entrance';
 import { formatDateTime } from '@/lib/time';
 import { DateTimeInput } from './date-time-fields';
@@ -25,13 +26,13 @@ import { Card } from './ui/card';
 import { Input } from './ui/input';
 import { emptyRoutePlanning, RouteFeasibility, RouteResourceFields } from './route-planning-controls';
 import { RouteOrderSuggestion, type RouteComparison } from './route-order-suggestion';
-import { RoutePublication } from './route-publication';
+import { PublishedRoute, RoutePublication } from './route-publication';
 import { RouteDraftSelect } from './route-draft-select';
 import type { RoutePlanning, RouteWindow } from '@/lib/route-drafts';
 
 type Catalogs = { list: RouteList; jobs: RouteJob[]; crews: Crew[]; vehicles: Vehicle[]; participants: Participant[] };
 type RoutePane = 'add' | 'details' | 'map';
-type LoadedDraft = { id: string; value?: RouteDraft; error?: unknown };
+type LoadedRoute = { id: string; record?: { draft: RouteDraft; publication: PublicationDetail | null }; error?: unknown };
 type RouteFields = {
   name: string;
   departAt: string;
@@ -89,7 +90,7 @@ export function RouteDrafts({ initialDraftId = '', initialJobs, onDraftChange, o
   const [loadedRevision, setLoadedRevision] = useState(-1);
   const [selectedId, setSelectedId] = useState(initialDraftId);
   const [editorKey, setEditorKey] = useState(0);
-  const [loadedDraft, setLoadedDraft] = useState<LoadedDraft | null>(null);
+  const [loadedRoute, setLoadedRoute] = useState<LoadedRoute | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -116,19 +117,37 @@ export function RouteDrafts({ initialDraftId = '', initialJobs, onDraftChange, o
   useEffect(() => {
     if (!selectedId) return;
     const controller = new AbortController();
-    void apiRequest(`/routes/${selectedId}`, routeDraftSchema, { signal: controller.signal }).then((value) => {
+    const options = { signal: controller.signal };
+    void Promise.all([
+      apiRequest(`/routes/${selectedId}`, routeDraftSchema, options),
+      apiRequest(`/routes/${selectedId}/publication`, publicationDetailSchema.nullable(), options),
+    ]).then(([draft, publication]) => {
       if (controller.signal.aborted) return;
-      setLoadedDraft((previous) => previous?.id === value.id && previous.value && previous.value.version > value.version ? previous : { id: value.id, value });
+      setLoadedRoute((previous) => {
+        const record = previous?.id === selectedId ? previous.record : undefined;
+        const earlierPublication = record?.publication;
+        return { id: selectedId, record: {
+          draft: record && record.draft.version > draft.version ? record.draft : draft,
+          publication: earlierPublication && (!publication || earlierPublication.version > publication.version) ? earlierPublication : publication,
+        } };
+      });
     }, (error: unknown) => {
       if (controller.signal.aborted) return;
-      setLoadedDraft((previous) => ({ id: selectedId, value: previous?.id === selectedId ? previous.value : undefined, error }));
+      setLoadedRoute((previous) => ({ id: selectedId, record: previous?.id === selectedId ? previous.record : undefined, error }));
     });
     return () => controller.abort();
   }, [selectedId, revision]);
 
-  const current = selectedId && loadedDraft?.id === selectedId ? loadedDraft : null;
+  const current = selectedId && loadedRoute?.id === selectedId ? loadedRoute : null;
+  const record = current?.record;
+  const listedRoute = catalogs?.list.drafts.find((draft) => draft.id === selectedId);
+  const selectedRoute: RouteDraftSummary | undefined = record ? {
+    ...(listedRoute ?? { ...record.draft, stopCount: record.draft.stops.length }),
+    status: record.publication?.status ?? 'draft',
+  } : listedRoute;
 
   function selectDraft(id: string) {
+    setLoadedRoute(null);
     setSelectedId(id);
     onDraftChange?.(id);
     setEditorKey((value) => value + 1);
@@ -137,16 +156,23 @@ export function RouteDrafts({ initialDraftId = '', initialJobs, onDraftChange, o
   function saved(value: RouteDraft) {
     setSelectedId(value.id);
     onDraftChange?.(value.id);
-    setLoadedDraft({ id: value.id, value });
+    setLoadedRoute({ id: value.id, record: { draft: value, publication: null } });
     setCatalogs((previous) => previous && ({
       ...previous,
       list: { ...previous.list, drafts: [{
-        id: value.id, name: value.name, departAt: value.departAt, version: value.version, stopCount: value.stops.length, updatedAt: value.updatedAt,
+        id: value.id, name: value.name, departAt: value.departAt, version: value.version, stopCount: value.stops.length, updatedAt: value.updatedAt, status: 'draft',
       }, ...previous.list.drafts.filter((draft) => draft.id !== value.id)] },
     }));
   }
 
   function refresh() { setRevision((value) => value + 1); }
+
+  function published(publication: PublicationDetail) {
+    setLoadedRoute((previous) => previous?.record && previous.id === publication.id
+      ? { id: previous.id, record: { draft: previous.record.draft, publication } }
+      : previous);
+    refresh();
+  }
 
   function entranceChanged(deliveryId: string, value: EntranceReviewData) {
     const { entrance, addressKey } = value;
@@ -154,8 +180,8 @@ export function RouteDrafts({ initialDraftId = '', initialJobs, onDraftChange, o
     const useEntrance = (job: RouteJob): RouteJob => job.deliveryId === deliveryId && job.addressKey === addressKey
       ? jobWithEntrance(job, entrance) : job;
     setCatalogs((previous) => previous && { ...previous, jobs: previous.jobs.map(useEntrance) });
-    setLoadedDraft((previous) => previous?.value
-      ? { ...previous, value: { ...previous.value, jobs: previous.value.jobs.map(useEntrance) } }
+    setLoadedRoute((previous) => previous?.record
+      ? { ...previous, record: { ...previous.record, draft: { ...previous.record.draft, jobs: previous.record.draft.jobs.map(useEntrance) } } }
       : previous);
     refresh();
   }
@@ -163,12 +189,9 @@ export function RouteDrafts({ initialDraftId = '', initialJobs, onDraftChange, o
   return <>
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
       <PageHeadingTitle title={t('title')} topic="routes" />
-      {catalogs ? <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+      {catalogs ? <div className="flex min-w-0 flex-1 flex-wrap items-end justify-end gap-2">
         <div className="min-w-40 flex-1 sm:max-w-80">
-          <RouteDraftSelect value={selectedId} revision={revision} selectedDraft={catalogs.list.drafts.find((draft) => draft.id === selectedId) ?? (current?.value ? {
-            ...current.value, stopCount: current.value.stops.length,
-          } : undefined)}
-            onChange={selectDraft} />
+          <RouteDraftSelect value={selectedId} revision={revision} selectedDraft={selectedRoute} onChange={selectDraft} />
         </div>
         <Button type="button" size="sm" variant="outline" onClick={() => selectDraft('')}>{t('newDraft')}</Button>
         <Button type="button" variant="outline"
@@ -184,20 +207,26 @@ export function RouteDrafts({ initialDraftId = '', initialJobs, onDraftChange, o
     {catalogError ? <Notice tone="error">{errorMessage(catalogError, locale)}</Notice> : null}
     {catalogs ? <>
       {current?.error ? <Notice tone="error">{errorMessage(current.error, locale)}</Notice> : null}
-      {!selectedId || current?.value ? <RouteEditor key={editorKey} catalogs={catalogs} revision={revision} route={current?.value}
-        initialJobs={editorKey === 0 && !initialDraftId ? initialJobs : undefined} onSaved={saved} onEntranceChanged={entranceChanged}
-        onOpenDelivery={onOpenDelivery} /> : !current?.error ? <Pending /> : null}
+      {record?.publication ? <PublishedRoute key={selectedId} publication={record.publication} revision={revision}
+        catalogs={{ participants: catalogs.participants, crews: catalogs.crews, vehicles: catalogs.vehicles, points: catalogs.list.points }}
+        onOpenDelivery={onOpenDelivery} />
+        : !selectedId || record ? <RouteEditor key={editorKey} catalogs={catalogs} revision={revision} route={record?.draft}
+          initialJobs={editorKey === 0 && !initialDraftId ? initialJobs : undefined} onSaved={saved} onEntranceChanged={entranceChanged}
+          onPublished={published} publicationStatusFailed={Boolean(current?.error)} onOpenDelivery={onOpenDelivery} />
+          : !current?.error ? <div className="rounded-lg border border-border bg-card"><Pending>{t('loadingRoute')}</Pending></div> : null}
     </> : !catalogError ? <Pending /> : <Empty title={t('unavailable')} />}
   </>;
 }
 
-function RouteEditor({ catalogs, revision, route, initialJobs = [], onSaved, onEntranceChanged, onOpenDelivery }: {
+function RouteEditor({ catalogs, revision, route, initialJobs = [], onSaved, onEntranceChanged, onPublished, publicationStatusFailed, onOpenDelivery }: {
   catalogs: Catalogs;
   revision: number;
   route?: RouteDraft;
   initialJobs?: readonly RouteJob[];
   onSaved: (draft: RouteDraft) => void;
   onEntranceChanged: (deliveryId: string, value: EntranceReviewData) => void;
+  onPublished: (publication: PublicationDetail) => void;
+  publicationStatusFailed: boolean;
   onOpenDelivery?: (deliveryId: string) => void;
 }) {
   const t = useTranslations('routes');
@@ -230,8 +259,6 @@ function RouteEditor({ catalogs, revision, route, initialJobs = [], onSaved, onE
   const [comparison, setComparison] = useState<RouteComparison | null>(null);
   const [proposed, setProposed] = useState(false);
   const [selectedPoint, setSelectedPoint] = useState<string>('');
-  const [published, setPublished] = useState(false);
-  const markPublished = useCallback(() => setPublished(true), []);
   const pointsChosen = useRef(Boolean(route));
   const requestId = useRef<{ key: string; id: string } | null>(null);
   const geometryKey = JSON.stringify([
@@ -279,7 +306,7 @@ function RouteEditor({ catalogs, revision, route, initialJobs = [], onSaved, onE
   const saveKey = input.success && inputValid ? JSON.stringify(input.data) : '';
   const previewKey = saveKey;
   useEffect(() => {
-    if (!previewKey || published) return;
+    if (!previewKey) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       void apiRequest('/routes/preview', routePreviewSchema, { method: 'POST', body: previewKey, signal: controller.signal }).then((value) => {
@@ -289,7 +316,7 @@ function RouteEditor({ catalogs, revision, route, initialJobs = [], onSaved, onE
       });
     }, 180);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [previewKey, geometryKey, revision, published]);
+  }, [previewKey, geometryKey, revision]);
 
   const pointName = (id: string) => {
     const job = jobs.get(id);
@@ -549,7 +576,7 @@ function RouteEditor({ catalogs, revision, route, initialJobs = [], onSaved, onE
     }
   }
 
-  return <><div hidden={published}><ActionForm disabled={published} dataVersion={route?.version} onResetDraft={() => setFields(draftFields(catalogs, route, initialJobs, initialName))}
+  return <><ActionForm dataVersion={route?.version} onResetDraft={() => setFields(draftFields(catalogs, route, initialJobs, initialName))}
     submitLabel={t('save')} successMessage={t('saved')} submitDisabled={!inputValid || !publicationDirty || !!visitBlocker || crewRequired || vehicleRequired} showSubmissionError onSubmit={save}
     actionsClassName="sticky bottom-0 z-20 mt-4 rounded-lg border border-border bg-background px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-lg [&_.form-actions]:mt-0 [&_.form-actions]:gap-2 [&_.form-actions>button]:min-h-11 [&_.form-actions>button]:shrink-0"
     actionsContent={<div className="mr-auto flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -685,5 +712,5 @@ function RouteEditor({ catalogs, revision, route, initialJobs = [], onSaved, onE
         </AccordionItem>
       </Accordion>
     </div>
-  </ActionForm></div><RoutePublication preparationId={preparationId} participantsFieldId={participantsFieldId} onReviewParticipants={reviewParticipants} route={route} dirty={publicationDirty} revision={revision} participants={catalogs.participants} operationCatalogs={{ participants: catalogs.participants, crews: catalogs.crews, vehicles: catalogs.vehicles, points: catalogs.list.points }} onPublished={markPublished} onOpenDelivery={onOpenDelivery} vehicleName={catalogs.vehicles.find((vehicle) => vehicle.id === route?.vehicleId)?.name} /></>;
+  </ActionForm><RoutePublication preparationId={preparationId} participantsFieldId={participantsFieldId} onReviewParticipants={reviewParticipants} route={route} dirty={publicationDirty || publicationStatusFailed} revision={revision} participants={catalogs.participants} onPublished={onPublished} onOpenDelivery={onOpenDelivery} vehicleName={catalogs.vehicles.find((vehicle) => vehicle.id === route?.vehicleId)?.name} /></>;
 }

@@ -19,9 +19,9 @@ import { Field, Notice, Pending } from './ui';
 type ApplyPayload = ReturnType<typeof bulkServiceApplyPayload>;
 type PreviewDraft = { scope: string; data: BulkServicePreview; checked: string[] };
 
-export function InboxBulkServices({ selectedIds, onSelectionChange, filterQuery, total, disabled, onApplied, onOpenRoute }: {
+export function InboxBulkServices({ selectedIds, onSelectionChange, filterQuery, total, pageIds = [], refreshKey = 0, disabled, onApplied, onOpenRoute }: {
   selectedIds: string[]; onSelectionChange: (ids: string[]) => void; filterQuery: string;
-  total: number; disabled: boolean; onApplied: () => void;
+  total: number; pageIds?: string[]; refreshKey?: number; disabled: boolean; onApplied: () => void;
   onOpenRoute?: (jobs: RouteJob[]) => void;
 }) {
   const t = useTranslations('bulkServices');
@@ -37,14 +37,19 @@ export function InboxBulkServices({ selectedIds, onSelectionChange, filterQuery,
   const [rejectedScope, setRejectedScope] = useState<string | null>(null);
   const [failedApply, setFailedApply] = useState(false);
   const [previewPage, setPreviewPage] = useState(1);
+  const [matchingSelection, setMatchingSelection] = useState<{ ids: string[]; filterQuery: string; refreshKey: number } | null>(null);
   const request = useRef<AbortController | null>(null);
   const submitting = useRef(false);
   const attempt = useRef<WorkCommandAttempt<ApplyPayload> | null>(null);
   // Preview versions are checked atomically by the server. An ordinary list refresh
   // must not discard an uncertain command's retry identity.
   const scope = JSON.stringify([selectedIds, service]);
-  const latest = useRef({ scope, filterQuery });
-  useLayoutEffect(() => { latest.current = { scope, filterQuery }; }, [scope, filterQuery]);
+  const latest = useRef({ scope, filterQuery, refreshKey });
+  useLayoutEffect(() => { latest.current = { scope, filterQuery, refreshKey }; }, [scope, filterQuery, refreshKey]);
+  const pageSelected = pageIds.length > 0 && pageIds.length === selectedIds.length && pageIds.every((id, index) => id === selectedIds[index]);
+  const allMatchingSelected = matchingSelection?.ids === selectedIds
+    && matchingSelection.filterQuery === filterQuery && matchingSelection.refreshKey === refreshKey && selectedIds.length === total;
+  const tooManyMatches = total > BULK_SERVICE_LIMIT;
   const stale = draft !== null && (draft.scope !== scope || rejectedScope === scope);
   const retrying = failedApply && !stale;
   const payload = draft ? bulkServiceApplyPayload(draft.data, draft.checked) : null;
@@ -52,18 +57,21 @@ export function InboxBulkServices({ selectedIds, onSelectionChange, filterQuery,
   const failureMessage = error instanceof ApiError && (error.status === 413 || error.code === 'BULK_SERVICE_SELECTION_TOO_LARGE')
     ? t('tooLarge') : errorMessage(error, locale);
 
-  useEffect(() => () => { request.current?.abort(); }, [scope, filterQuery]);
+  useEffect(() => () => { request.current?.abort(); }, [scope, filterQuery, refreshKey]);
 
   async function selectMatching() {
-    if (busy || disabled) return;
+    if (busy || disabled || tooManyMatches || allMatchingSelected) return;
     const filter = filterQuery;
+    const previousScope = scope;
     const controller = new AbortController();
     request.current?.abort(); request.current = controller;
     setBusy('selection'); setError(null);
     try {
       const result = await apiRequest(`/deliveries/bulk-services/selection${filter ? `?${filter}` : ''}`, bulkServiceSelectionSchema, { signal: controller.signal });
-      if (controller.signal.aborted || latest.current.filterQuery !== filter) return;
+      if (controller.signal.aborted || latest.current.filterQuery !== filter
+        || latest.current.scope !== previousScope || latest.current.refreshKey !== refreshKey) return;
       if (result.total > result.limit) { setError(new Error(t('limit', { limit: result.limit }))); return; }
+      setMatchingSelection({ ids: result.deliveryIds, filterQuery: filter, refreshKey });
       onSelectionChange(result.deliveryIds);
     } catch (failure) {
       if (!controller.signal.aborted) setError(failure);
@@ -120,16 +128,24 @@ export function InboxBulkServices({ selectedIds, onSelectionChange, filterQuery,
   return <section aria-label={title} className="mb-4 space-y-3 rounded-lg border border-border bg-muted/20 p-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><h3 className="text-sm font-semibold">{title}</h3><p className="mt-1 text-xs text-muted-foreground" role="status">{t('selected', { count: selectedIds.length })}</p></div>
-      <div className="flex flex-wrap gap-2">
-        {total > 0 ? <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal text-left" disabled={disabled || busy !== null} onClick={() => { void selectMatching(); }}>
-          {busy === 'selection' ? t('selecting') : t('selectMatching', { count: total })}
+      <div className="flex min-w-0 flex-wrap gap-2">
+        {pageIds.length > 0 ? <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal text-left"
+          disabled={disabled || busy !== null || pageSelected} onClick={() => { setError(null); onSelectionChange(pageIds); }}>
+          {t(pageSelected ? 'pageSelected' : 'selectOnlyPage', { count: pageIds.length })}
+        </Button> : null}
+        {total > pageIds.length ? <Button type="button" variant="outline" size="sm" className="h-auto min-h-8 max-w-full whitespace-normal text-left"
+          disabled={disabled || busy !== null || tooManyMatches || allMatchingSelected} onClick={() => { void selectMatching(); }}>
+          {busy === 'selection' ? t('selecting') : t(allMatchingSelected ? 'matchingSelected' : 'selectMatching', { count: total })}
         </Button> : null}
         <Button type="button" variant="ghost" size="sm" disabled={!selectedIds.length || busy !== null} onClick={() => onSelectionChange([])}>{t('clear')}</Button>
-        <Button type="button" size="sm" variant={onOpenRoute ? 'outline' : 'default'} disabled={!selectedIds.length || disabled || busy !== null} onClick={() => { setError(null); setOpen(true); }}>{t('title')}</Button>
-        {onOpenRoute ? <InboxAddToRoute selectedIds={selectedIds} disabled={disabled || busy !== null} onOpenRoute={onOpenRoute} /> : null}
       </div>
     </div>
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <Button type="button" size="sm" variant={onOpenRoute ? 'outline' : 'default'} disabled={!selectedIds.length || disabled || busy !== null} onClick={() => { setError(null); setOpen(true); }}>{t('title')}</Button>
+      {onOpenRoute ? <InboxAddToRoute selectedIds={selectedIds} disabled={disabled || busy !== null} onOpenRoute={onOpenRoute} /> : null}
+    </div>
     <p className="text-xs text-muted-foreground">{t('selectionHelp', { limit: BULK_SERVICE_LIMIT })}</p>
+    {tooManyMatches ? <Notice>{t('limit', { limit: BULK_SERVICE_LIMIT })}</Notice> : null}
     {!open && error ? <Notice tone="error">{failureMessage}</Notice> : null}
     <Dialog open={open} onOpenChange={changeOpen}>
       <DialogContent className="dialog w-[calc(100vw-2rem)] max-w-4xl max-h-[85dvh] overflow-y-auto" aria-describedby={descriptionId}>

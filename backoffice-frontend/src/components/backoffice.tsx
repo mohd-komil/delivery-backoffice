@@ -410,7 +410,8 @@ export function Backoffice({ participantId, initialSection = 'deliveries', initi
           {view === 'inbox' && mapOpened ? <InboxDeliveryMap query={filterQuery} refreshKey={refreshKey} visible={showMap} onOpen={openDelivery} area={area} onAreaChange={changeArea} /> : null}
           <div hidden={showMap}>
           {view === 'inbox' ? <InboxBulkServices selectedIds={bulkSelection} onSelectionChange={setBulkSelection} filterQuery={filterQuery}
-            total={viewData?.total ?? 0} disabled={listState.busy || listState.error !== null || listSnapshot?.filterQuery !== filterQuery}
+            total={viewData?.total ?? 0} pageIds={viewData?.items.map(({ id }) => id)} refreshKey={refreshKey}
+            disabled={listState.busy || listState.error !== null || listSnapshot?.filterQuery !== filterQuery}
             onApplied={refresh} onOpenRoute={startInboxRoute} /> : null}
           {view === 'inbox' && area ? <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-muted/30 p-3 text-xs">
             <div><p className="font-medium">{mapText('areaActive')}</p>

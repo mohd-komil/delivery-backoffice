@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { savedRouteStatusSchema } from './route-status';
 import { remainingWorkEstimateSchema } from './contracts';
 import { coordinateFromText, mapCoordinatesSchema as coordinates } from './map-coordinates';
 import { geocodingMetadataSchema } from './delivery-geocoding';
@@ -135,7 +136,10 @@ export const routeDraftSchema = routeDraftInputSchema.extend({
   ...routePreviewSchema.shape,
 });
 export type RouteDraft = z.infer<typeof routeDraftSchema>;
-const routeDraftSummarySchema = z.object({ id: z.uuid(), name: z.string(), departAt: instant, version: z.number().int().positive(), stopCount: z.number().int().nonnegative(), updatedAt: instant });
+const routeDraftSummarySchema = z.object({
+  id: z.uuid(), name: z.string(), departAt: instant, version: z.number().int().positive(), stopCount: z.number().int().nonnegative(), updatedAt: instant,
+  status: savedRouteStatusSchema.optional(),
+});
 export type RouteDraftSummary = z.infer<typeof routeDraftSummarySchema>;
 export const routeCatalogueSchema = z.object({
   drafts: z.array(routeDraftSummarySchema),

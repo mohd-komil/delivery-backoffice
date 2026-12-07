@@ -4,7 +4,7 @@ import type { EntityManager } from 'typeorm';
 import { z } from 'zod';
 import { rows } from '../database/database';
 import { destinationAddressKey } from '../domain/destination-address';
-import { IdSchema, InstantSchema, type Delivery, type OperatorActor } from '../domain/model';
+import { IdSchema, type Delivery, type OperatorActor } from '../domain/model';
 import { appointmentScopeReviewReason, customerConfirmationStatus, estimateWorkMinutes, lineServiceStatuses } from '../domain/rules';
 import { sourcePlanningBlocked } from '../domain/source-import';
 import { workTimeAdjustmentContext } from '../domain/work-time-adjustments';
@@ -19,7 +19,7 @@ import { getDemoRouteEstimates, getLocalDemoRouteEstimates, routeDepots } from '
 import { DestinationEntrances } from './entrances';
 import { GoogleRoads } from './google-maps';
 import { MAX_GOOGLE_ROUTE_STOPS, RoadRouteError } from './google-routes';
-import { RouteCatalogueQuerySchema, RouteJobSelectionInputSchema, RouteJobsQuerySchema, type RouteJob, type RouteJobSelection, type RouteRoad, type RouteWarningSchema } from './http-contracts';
+import { RouteCatalogueQuerySchema, RouteDraftSummarySchema, RouteJobSelectionInputSchema, RouteJobsQuerySchema, type RouteJob, type RouteJobSelection, type RouteRoad, type RouteWarningSchema } from './http-contracts';
 import { assessRoute, type RouteFinding, type RouteResources, type RouteWorkAssessment } from './feasibility';
 import { suggestRouteOrder } from './suggestion';
 import { locationPlanningProblems, locationPoint, locationPointContext, PlanningLocations } from '../planning/locations';
@@ -38,15 +38,14 @@ const RouteDraftRowSchema = z.object({
 });
 type RouteDraftRow = z.infer<typeof RouteDraftRowSchema>;
 const draftColumns = 'id, version, data, create_fingerprint AS "createFingerprint", created_at AS "createdAt", updated_at AS "updatedAt"';
-const DraftSummaryRowSchema = RouteDraftRowSchema.pick({ id: true, version: true, updatedAt: true }).extend({
-  name: z.string(), departAt: InstantSchema, stopCount: z.number().int().nonnegative(),
-});
+const DraftSummaryRowSchema = RouteDraftSummarySchema.extend({ updatedAt: z.date() });
 const effectiveDraftNameSql = "COALESCE(p.data->'draft',d.data)->>'name'";
 // PostgreSQL 18/UTF8: case-fold accented letters even when the database uses the C locale.
 const draftNameMatchesSql = `POSITION(casefold($1::text COLLATE pg_catalog.pg_unicode_fast)
   IN casefold((${effectiveDraftNameSql}) COLLATE pg_catalog.pg_unicode_fast)) > 0`;
 const draftSummarySql = `SELECT d.id,d.version,COALESCE(revision.at,p.created_at,d.updated_at) AS "updatedAt",
   ${effectiveDraftNameSql} AS name,
+  COALESCE(p.status,'draft') AS status,
   COALESCE(p.data->'draft',d.data)->>'departAt' AS "departAt",
   jsonb_array_length(COALESCE(p.data->'draft',d.data)->'stops') AS "stopCount"
   FROM route_draft d LEFT JOIN route_publication p ON p.id=d.id

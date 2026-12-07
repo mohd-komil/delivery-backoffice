@@ -3,7 +3,7 @@ import test from 'node:test';
 import { act, createElement } from 'react';
 import { appointmentSchema, participantSchema, templateSchema, workScopeSchema } from '../src/lib/contracts';
 import { routeDraftSchema } from '../src/lib/route-drafts';
-import { publicationRequestSchema, publicationReviewSchema, publicationSummarySchema } from '../src/lib/route-publication';
+import { publicationRequestSchema, publicationReviewSchema, publicationSummarySchema, type PublicationDetail } from '../src/lib/route-publication';
 import { ApiFixture, button, click, detailFixture, domHarness, editInput, hasToast, waitFor } from './refresh-fixtures';
 
 const routeId = '91000000-0000-4000-8000-000000000001';
@@ -145,10 +145,10 @@ void test('enabled Publish requires explicit acknowledgement and reuses its requ
   api.defer(`/routes/${routeId}/publish`, 'POST').reply({ message: 'Temporary connection failure' }, 503);
   api.defer(`/routes/${routeId}/publish`, 'POST').reply(summary);
   const page = await domHarness(api);
-  let completed = 0;
-  const onPublished = () => { completed++; };
+  const publications: PublicationDetail[] = [];
+  const onPublished = (value: PublicationDetail) => { publications.push(value); };
   try {
-    const { RoutePublication } = await import('../src/components/route-publication');
+    const { PublishedRoute, RoutePublication } = await import('../src/components/route-publication');
     await page.render(createElement(RoutePublication, { route, dirty: false, revision: 0, participants: [person], onPublished }));
     await prepare(page);
     await click(button(page.container, 'Review publication'));
@@ -158,29 +158,30 @@ void test('enabled Publish requires explicit acknowledgement and reuses its requ
     await click(button(page.container, 'Publish reviewed route'));
     await waitFor(() => page.container.textContent?.includes('Temporary connection failure') === true, 'retryable failure');
     await click(button(page.container, 'Publish reviewed route'));
-    await waitFor(() => completed === 1, 'publication');
+    await waitFor(() => publications.length === 1, 'publication');
     const commands = api.calls.filter((entry) => entry.pathname.endsWith('/publish'));
     assert.equal(commands.length, 2);
     assert.deepEqual(commands[0]?.body, commands[1]?.body, 'Lost responses must not generate a new publication request');
     assert.equal(hasToast(page.dom.window.document, 'Route published'), true);
+    const publication = publications[0];
+    assert.ok(publication?.review);
+    await page.render(createElement(PublishedRoute, { publication, revision: 0, catalogs: { participants: [person], crews: [], vehicles: [], points: [] } }));
     assert.match(page.container.textContent ?? '', /already been published/);
     assert.equal(Array.from(page.container.querySelectorAll('button')).some((entry) => entry.textContent === 'Publish reviewed route'), false);
   } finally { await page.close(); }
 });
 
-void test('unsaved changes prevent review and an existing publication is read back without new mutations', async () => {
+void test('unsaved changes prevent review and a saved publication is shown if operations cannot load', async () => {
   const api = new ApiFixture(); api.templates = [template];
   const page = await domHarness(api);
-  let readBack = 0;
-  const onPublished = () => { readBack++; };
   try {
-    const { RoutePublication } = await import('../src/components/route-publication');
-    await page.render(createElement(RoutePublication, { route, dirty: true, revision: 0, participants: [person], onPublished }));
+    const { PublishedRoute, RoutePublication } = await import('../src/components/route-publication');
+    await page.render(createElement(RoutePublication, { route, dirty: true, revision: 0, participants: [person], onPublished: () => undefined }));
     await prepare(page);
     assert.equal(button(page.container, 'Review publication').disabled, true);
-    api.defer(`/routes/${routeId}/publication`).reply({ ...summary, review: review(true) });
-    await page.render(createElement(RoutePublication, { route, dirty: true, revision: 1, participants: [person], onPublished }));
-    await waitFor(() => readBack === 1, 'existing publication');
+    await page.render(createElement(PublishedRoute, { publication: { ...summary, review: review(true) }, revision: 1,
+      catalogs: { participants: [person], crews: [], vehicles: [], points: [] } }));
+    await waitFor(() => page.container.textContent?.includes('Customer confirmation at publication') === true, 'existing publication fallback');
     assert.match(page.container.textContent ?? '', /already been published/);
     assert.match(page.container.textContent ?? '', /Customer confirmation at publication/);
     assert.match(page.container.textContent ?? '', /Order 1 · Line 10/);

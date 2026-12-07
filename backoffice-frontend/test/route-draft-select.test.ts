@@ -6,7 +6,8 @@ import { ApiFixture, button, click, domHarness, editInput, waitFor } from './ref
 
 function draft(number: number): RouteDraftSummary {
   return { id: `50000000-0000-4000-8000-${String(number).padStart(12, '0')}`, name: `Route ${number}`,
-    departAt: '2026-11-19T08:00:00.000Z', version: 1, stopCount: number, updatedAt: '2026-11-18T08:00:00.000Z' };
+    departAt: '2026-11-19T08:00:00.000Z', version: 1, stopCount: number, updatedAt: '2026-11-18T08:00:00.000Z',
+    status: number === 102 ? 'in_progress' : 'draft' };
 }
 
 function catalogue(page: number, total: number, drafts: RouteDraftSummary[], totalDrafts = total) {
@@ -40,6 +41,7 @@ void test('route selector pages remotely, searches all routes, guards stale repl
     await page.render(createElement(Form));
     const document = page.dom.window.document;
     const trigger = document.querySelector('[role="combobox"]'); assert.ok(trigger instanceof HTMLButtonElement);
+    assert.equal(trigger.getAttribute('aria-label'), 'Saved routes');
     api.defer('/routes/catalogue', 'GET', firstQuery).reply(catalogue(1, 123, first));
     await click(trigger);
     await waitFor(() => document.querySelectorAll('[cmdk-item]').length === 10, 'ten saved routes');
@@ -49,6 +51,7 @@ void test('route selector pages remotely, searches all routes, guards stale repl
     assert.equal(button(document, 'Previous').disabled, true);
     assert.ok(document.querySelector('[cmdk-input]') instanceof HTMLInputElement);
     assert.equal(document.querySelectorAll('[cmdk-item]').length, 10, 'Unsaved draft is a separate pinned action');
+    assert.equal(document.querySelector('[cmdk-item] .badge')?.textContent, 'Draft');
 
     api.defer('/routes/catalogue', 'GET', secondQuery).reply(catalogue(2, 123, second));
     const nextButton = button(document, 'Next');
@@ -76,6 +79,7 @@ void test('route selector pages remotely, searches all routes, guards stale repl
     stale.reply(catalogue(1, 1, [draft(101)], 123));
     await waitFor(() => api.calls.filter((call) => call.search.includes('search=')).length === 2, 'two server searches');
     assert.match(document.querySelector('[cmdk-item]')?.textContent ?? '', /Route 102/);
+    assert.equal(document.querySelector('[cmdk-item] .badge')?.textContent, 'On route');
     assert.equal(document.querySelector('nav'), null, 'One filtered page has no needless navigation');
     assert.strictEqual(document.querySelector('[cmdk-input]'), search, 'Searching preserves input and focus');
     await act(async () => { search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); });
@@ -129,7 +133,7 @@ void test('route selector pages remotely, searches all routes, guards stale repl
     assert.match(trigger.textContent ?? '', /Route 102/);
     api.defer('/routes/catalogue', 'GET', '?page=1&pageSize=10&search=Nothing').reply(catalogue(1, 0, [], 8));
     await click(button(document, 'Try again'));
-    await waitFor(() => document.body.textContent?.includes('No route drafts found.') === true, 'empty search result');
+    await waitFor(() => document.body.textContent?.includes('No saved routes found.') === true, 'empty search result');
     assert.strictEqual(document.querySelector('[cmdk-input]'), failingSearch, 'An empty search stays editable');
     assert.equal(document.querySelectorAll('[cmdk-item]').length, 0);
     const unsaved = document.querySelector('button[aria-label="Unsaved draft"]'); assert.ok(unsaved instanceof HTMLButtonElement);
