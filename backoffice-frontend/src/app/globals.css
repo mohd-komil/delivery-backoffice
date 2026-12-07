@@ -13,6 +13,9 @@
   --danger: #ffeded; --radius: 0.5rem; --sidebar-width: 248px;
   --navigation-duration: 280ms; --navigation-ease: cubic-bezier(.22, 1, .36, 1);
   --info: #edf5ff; --info-foreground: #005bb5;
+  --nav-teal: #e1f6f1; --nav-teal-foreground: #08675a;
+  --nav-violet: #f2ecff; --nav-violet-foreground: #6b3abb;
+  --nav-slate: #ecf1f7; --nav-slate-foreground: #46566d;
   --scrollbar-thumb: #8a8a8a; --scrollbar-thumb-hover: #666666; --scrollbar-thumb-active: #404040;
 }
 .dark {
@@ -24,6 +27,9 @@
   --success: #102418; --success-foreground: #62c885; --warning: #2b2110; --warning-foreground: #edbb68;
   --danger: #2d1515;
   --info: #10243a; --info-foreground: #78baff;
+  --nav-teal: #102c26; --nav-teal-foreground: #67d3bd;
+  --nav-violet: #241a37; --nav-violet-foreground: #c5a5ff;
+  --nav-slate: #202b37; --nav-slate-foreground: #a5bacd;
   --scrollbar-thumb: #707070; --scrollbar-thumb-hover: #a3a3a3; --scrollbar-thumb-active: #d4d4d4;
   color-scheme: dark;
 }
@@ -108,7 +114,6 @@
   .desktop-sidebar .nav-label { max-height: 24px; white-space: nowrap; }
   .desktop-sidebar .demo-stamp { max-height: 16px; white-space: nowrap; }
   .desktop-sidebar .workspace-label { max-height: 64px; }
-  .desktop-sidebar :is(.nav-item, .view-nav) > span:first-child { flex-shrink: 0; transition: width var(--navigation-duration) var(--navigation-ease); }
   .navigation-drawer { @apply inset-y-0 left-0 flex h-dvh w-[min(320px,calc(100vw-32px))] flex-col overflow-y-auto border-y-0 border-l-0 p-4; }
   .brand { @apply flex items-center gap-3 px-3 text-xl leading-tight font-semibold tracking-wide no-underline; }
   .brand-mark { @apply grid h-9 w-9 shrink-0 place-items-center rounded-md bg-primary pb-1 text-3xl leading-none font-semibold text-primary-foreground; }
@@ -119,12 +124,19 @@
   .spaced { @apply mt-7; }
   .sidebar nav, .navigation-drawer nav { @apply flex shrink-0 flex-col gap-1; }
   .nav-item, .view-nav { @apply flex min-h-9 w-full items-center gap-3 rounded-md border-0 bg-transparent px-3 py-2.5 text-left text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground; }
-  .nav-item > span:first-child { @apply w-5 text-base; }
+  .nav-icon { @apply inline-grid size-5 shrink-0 place-items-center rounded-sm; }
+  .nav-icon[data-tone=blue] { color: var(--info-foreground); background: var(--info); }
+  .nav-icon[data-tone=teal] { color: var(--nav-teal-foreground); background: var(--nav-teal); }
+  .nav-icon[data-tone=violet] { color: var(--nav-violet-foreground); background: var(--nav-violet); }
+  .nav-icon[data-tone=slate] { color: var(--nav-slate-foreground); background: var(--nav-slate); }
+  .nav-icon[data-tone=amber] { color: var(--warning-foreground); background: var(--warning); }
+  .nav-icon[data-tone=red] { color: var(--destructive); background: var(--danger); }
+  .nav-icon[data-tone=green] { color: var(--success-foreground); background: var(--success); }
+  :is(.nav-item, .view-nav)[aria-current=page] .nav-icon { box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 32%, transparent); }
   .nav-item.selected, .view-nav.active { @apply bg-accent text-foreground; }
   .nav-end { @apply ml-auto text-[10px] font-normal tabular-nums; }
   .nav-item.selected .nav-end { @apply rounded bg-background px-1.5 py-0.5; }
   .view-nav { @apply gap-2.5 py-2 text-[11px]; }
-  .view-nav > span:first-child { @apply w-4 text-sm; }
   .sidebar-bottom { @apply mt-auto px-2 pt-7; }
   .demo-stamp { @apply text-[8px] font-medium tracking-widest text-muted-foreground; }
   .sidebar-bottom > p { @apply mt-2 text-[10px] leading-relaxed text-muted-foreground; }
@@ -141,7 +153,6 @@
   .workspace[data-sidebar-collapsed="true"] .desktop-sidebar :is(.brand-copy, .nav-text, .nav-end, .profile-copy) { max-width: 0; margin: 0; padding: 0; opacity: 0; visibility: hidden; }
   .workspace[data-sidebar-collapsed="true"] .desktop-sidebar :is(.workspace-label, .nav-label, .demo-stamp, .sidebar-bottom > p) { max-height: 0; margin: 0; padding: 0; border-width: 0; opacity: 0; visibility: hidden; }
   .workspace[data-sidebar-collapsed="true"] .desktop-sidebar :is(.nav-item, .view-nav) { @apply min-h-10 justify-start gap-0 px-3.5; }
-  .workspace[data-sidebar-collapsed="true"] .desktop-sidebar :is(.nav-item, .view-nav) > span:first-child { @apply w-5; }
   .workspace[data-sidebar-collapsed="true"] .desktop-sidebar nav + .nav-label + nav { @apply mt-4 border-t border-border pt-4; }
   .workspace[data-sidebar-collapsed="true"] .sidebar-bottom { @apply px-0 pt-3; }
   .workspace[data-sidebar-collapsed="true"] .profile { @apply flex-col; gap: 5px; }

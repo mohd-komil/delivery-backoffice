@@ -242,14 +242,14 @@ export type WorkspaceSection = typeof workspaceSections[number];
 export type DeliveryTab = 'overview' | 'visits' | 'issues' | 'files' | 'history';
 export type DeliveryFocus = { issueId: string | null; appointmentId: string | null; sourceLineId: number | null; resultId?: string | null };
 export const views = [
-  { id: 'inbox', icon: '◫' },
-  { id: 'planned', icon: '▦' },
-  { id: 'assigned', icon: '↗' },
-  { id: 'in_progress', icon: '◷' },
-  { id: 'partially_completed', icon: '◐' },
-  { id: 'return_required', icon: '↶' },
-  { id: 'issues', icon: '⚑' },
-  { id: 'completed', icon: '✓' },
+  { id: 'inbox' },
+  { id: 'planned' },
+  { id: 'assigned' },
+  { id: 'in_progress' },
+  { id: 'partially_completed' },
+  { id: 'return_required' },
+  { id: 'issues' },
+  { id: 'completed' },
 ] as const;
 export type View = typeof views[number]['id'];
 export const geographySchema = z.object({ city: nullableText, province: nullableText, postalCode: nullableText, source: z.enum(['synthetic_fixture', 'odoo']).nullable() });

@@ -7,6 +7,7 @@ import { Tooltip } from 'radix-ui';
 import { motion, MotionConfig } from 'motion/react';
 import { Button } from './ui/button';
 import { Dialog, DialogContent, DialogTitle } from './ui/dialog';
+import { WorkspaceNavIcon, type WorkspaceNavIconName } from './workspace-nav-icon';
 
 const preferenceKey = 'backoffice.sidebar.collapsed';
 const NavigationContext = createContext({ compact: false, onNavigate: () => {} });
@@ -79,12 +80,12 @@ export function WorkspaceShell({ navigation, header, children }: { navigation: R
 }
 
 export function WorkspaceNav({ href, onClick, className, label, icon, count }: {
-  href: string | undefined; onClick: () => void; className: string; label: string; icon: string; count?: number | string;
+  href: string | undefined; onClick: () => void; className: string; label: string; icon: WorkspaceNavIconName; count?: number | string;
 }) {
   const { compact, onNavigate } = useContext(NavigationContext);
   const [tooltipOpen, setTooltipOpen] = useState(false);
   const selected = className.split(' ').some((name) => name === 'selected' || name === 'active');
-  const content = <><span aria-hidden="true">{icon}</span><span className="nav-text">{label}</span>{count !== undefined ? <span className="nav-end">{count}</span> : null}</>;
+  const content = <><WorkspaceNavIcon name={icon} /><span className="nav-text">{label}</span>{count !== undefined ? <span className="nav-end">{count}</span> : null}</>;
   return <Tooltip.Root open={compact && tooltipOpen} onOpenChange={setTooltipOpen}>
     <Tooltip.Trigger asChild>{href
       ? <Link href={href} className={className} aria-label={label} aria-current={selected ? 'page' : undefined} onClick={onNavigate}>{content}</Link>
